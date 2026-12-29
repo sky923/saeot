@@ -1145,18 +1145,13 @@ bool IsCurrentProcessOfficeClickToRun() noexcept {
     return isC2r;
 }
 
-namespace {
-
-struct ClickToRunWinProbeCtx {
-    DWORD pid = 0;
-    bool  hasVisibleMainFrame = false;
-    bool  hasVisibleSplash = false;
-};
-
 bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept {
     if (!cls || !cls[0]) return false;
+    // Strictly genuine Office document/workspace main frames — NEVER MsoSplash, NUIDialog,
+    // Safe Mode prompts, Activation/Sign-in dialogs, or modal "Opening..." dialogs!
     static const wchar_t* kMainClasses[] = {
         L"XLMAIN",
+        L"XLMAINPV",
         L"OpusApp",
         L"PPTFrameClass",
         L"rctrl_renwnd32",
@@ -1164,8 +1159,7 @@ bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept {
         L"OMain",
         L"MSWinPub",
         L"VISIOA",
-        L"JWinProjMainClass",
-        L"NUIDialog"
+        L"JWinProjMainClass"
     };
     for (const wchar_t* c : kMainClasses) {
         if (_wcsicmp(cls, c) == 0) return true;
@@ -1173,22 +1167,109 @@ bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept {
     return false;
 }
 
+namespace {
+
+struct ClickToRunWinProbeCtx {
+    DWORD pid = 0;
+    bool  isKnownOfficeApp = false;
+    bool  hasMainFrameWindow = false;
+    bool  hasVisibleMainFrame = false;
+    bool  hasProtectedViewFrame = false;
+    bool  hasVisibleSplash = false;
+    HWND  visibleMainFrameHwnd = nullptr;
+};
+
+// Trivially-initialized POD table (zero static constructors / zero PE .tls!) tracking how long
+// each Office PID has continuously shown a visible, WM_NULL-responsive main frame without splash.
+struct C2rVisibleSettleEntry {
+    DWORD     pid             = 0;
+    uint64_t  createTime100ns = 0ULL;
+    ULONGLONG firstReadyTick  = 0ULL;
+    ULONGLONG lastSeenTick    = 0ULL;
+};
+SRWLOCK g_c2rSettleLock = SRWLOCK_INIT;
+C2rVisibleSettleEntry g_c2rSettleEntries[64]{};
+
+uint64_t UpdateC2rVisibleSettleMs(DWORD pid, uint64_t createTime100ns, bool currentlyReady) noexcept {
+    const ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&g_c2rSettleLock);
+    int matchIdx = -1;
+    int freeIdx  = -1;
+    int oldestIdx = 0;
+    ULONGLONG oldestTick = ULLONG_MAX;
+
+    for (int i = 0; i < 64; ++i) {
+        auto& e = g_c2rSettleEntries[i];
+        if (e.pid == pid) {
+            matchIdx = i;
+            break;
+        }
+        if (e.pid == 0 && freeIdx < 0) {
+            freeIdx = i;
+        }
+        if (e.lastSeenTick < oldestTick) {
+            oldestTick = e.lastSeenTick;
+            oldestIdx  = i;
+        }
+    }
+
+    uint64_t settledMs = 0ULL;
+    if (!currentlyReady) {
+        if (matchIdx >= 0) {
+            g_c2rSettleEntries[matchIdx].firstReadyTick = 0ULL;
+            g_c2rSettleEntries[matchIdx].lastSeenTick   = now;
+        }
+    } else {
+        const int idx = (matchIdx >= 0) ? matchIdx : ((freeIdx >= 0) ? freeIdx : oldestIdx);
+        auto& e = g_c2rSettleEntries[idx];
+        const bool sameInstance =
+            (e.pid == pid) &&
+            (createTime100ns == 0ULL || e.createTime100ns == 0ULL || e.createTime100ns == createTime100ns);
+        if (!sameInstance || e.firstReadyTick == 0ULL || now < e.firstReadyTick) {
+            e.pid             = pid;
+            e.createTime100ns = createTime100ns;
+            e.firstReadyTick  = now;
+            e.lastSeenTick    = now;
+            settledMs         = 0ULL;
+        } else {
+            e.lastSeenTick = now;
+            settledMs      = now - e.firstReadyTick;
+        }
+    }
+
+    ReleaseSRWLockExclusive(&g_c2rSettleLock);
+    return settledMs;
+}
+
 BOOL CALLBACK CheckClickToRunWinForPidProc(HWND hwnd, LPARAM lParam) {
     auto* ctx = reinterpret_cast<ClickToRunWinProbeCtx*>(lParam);
     DWORD winPid = 0;
     GetWindowThreadProcessId(hwnd, &winPid);
     if (winPid != ctx->pid) return TRUE;
-    if (!IsWindowVisible(hwnd)) return TRUE;
 
     wchar_t cls[64]{};
     GetClassNameW(hwnd, cls, _countof(cls));
+
+    const bool visible = (IsWindowVisible(hwnd) != FALSE);
     if (_wcsicmp(cls, L"MsoSplash") == 0) {
-        ctx->hasVisibleSplash = true;
+        if (visible) {
+            ctx->hasVisibleSplash = true;
+        }
         return TRUE;
     }
-    if (_wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0) {
+    if (_wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0 ||
+        _wcsicmp(cls, L"NUIDialog") == 0) {
         return TRUE;
     }
+
+    if (IsOfficeMainFrameWindowClass(cls)) {
+        ctx->hasMainFrameWindow = true;
+        if (_wcsicmp(cls, L"XLMAINPV") == 0) {
+            ctx->hasProtectedViewFrame = true;
+        }
+    }
+
+    if (!visible) return TRUE;
 
     RECT rc{};
     if (!GetWindowRect(hwnd, &rc)) return TRUE;
@@ -1198,17 +1279,28 @@ BOOL CALLBACK CheckClickToRunWinForPidProc(HWND hwnd, LPARAM lParam) {
 
     if (IsOfficeMainFrameWindowClass(cls)) {
         ctx->hasVisibleMainFrame = true;
+        if (!ctx->visibleMainFrameHwnd) {
+            ctx->visibleMainFrameHwnd = hwnd;
+        }
         return TRUE;
     }
 
-    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    if ((style & WS_CAPTION) != 0 && w >= 200 && h >= 120) {
-        ctx->hasVisibleMainFrame = true;
+    // For non-Office third-party Detours/C2R binaries only (never for known Office apps where
+    // modal Safe Mode / License / "Opening..." dialogs carry WS_CAPTION!), allow a real captioned window.
+    if (!ctx->isKnownOfficeApp) {
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & WS_CAPTION) != 0 && w >= 200 && h >= 120) {
+            ctx->hasVisibleMainFrame = true;
+            if (!ctx->visibleMainFrameHwnd) {
+                ctx->visibleMainFrameHwnd = hwnd;
+            }
+        }
     }
     return TRUE;
 }
 
-uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
+uint64_t QueryProcessUptimeAndCreateTime(DWORD pid, uint64_t* outCreateTime100ns = nullptr) noexcept {
+    if (outCreateTime100ns) *outCreateTime100ns = 0ULL;
     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) return 0ULL;
     FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
@@ -1221,6 +1313,7 @@ uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
         c.HighPart = ftCreate.dwHighDateTime;
         n.LowPart = ftNow.dwLowDateTime;
         n.HighPart = ftNow.dwHighDateTime;
+        if (outCreateTime100ns) *outCreateTime100ns = c.QuadPart;
         if (n.QuadPart >= c.QuadPart) {
             uptimeMs = (n.QuadPart - c.QuadPart) / 10000ULL;
         }
@@ -1229,60 +1322,355 @@ uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
     return uptimeMs;
 }
 
+bool HasStandaloneCmdSwitch(const std::wstring& cmdLine, const wchar_t* const* switches, size_t count) noexcept {
+    if (cmdLine.empty()) return false;
+    size_t i = 0;
+    const size_t n = cmdLine.size();
+    bool firstToken = true;
+    while (i < n) {
+        while (i < n && (cmdLine[i] == L' ' || cmdLine[i] == L'\t')) ++i;
+        if (i >= n) break;
+        std::wstring tok;
+        bool inQuotes = false;
+        while (i < n) {
+            wchar_t ch = cmdLine[i++];
+            if (ch == L'"') {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && (ch == L' ' || ch == L'\t')) {
+                break;
+            } else {
+                tok.push_back(static_cast<wchar_t>(std::towlower(ch)));
+            }
+        }
+        if (firstToken) {
+            firstToken = false;
+            continue;
+        }
+        if (tok.size() >= 2u && (tok[0] == L'/' || tok[0] == L'-')) {
+            const wchar_t* sw = tok.c_str() + 1;
+            for (size_t k = 0; k < count; ++k) {
+                if (wcscmp(sw, switches[k]) == 0) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool IsOfficeStartupBoostParentProcess(DWORD pid) noexcept {
+    const DWORD parentPid = GetParentProcessId(pid);
+    if (parentPid <= 4) return false;
+    std::wstring parentPath, parentBaseLower;
+    if (!GetProcessFullImagePath(parentPid, parentPath, &parentBaseLower) || parentBaseLower.empty()) {
+        return false;
+    }
+    // Office Startup Boost scheduled tasks launch via sdxhelper.exe / OfficeClickToRun.exe / taskeng.exe
+    // (never explorer.exe or normal user shells).
+    return parentBaseLower == L"sdxhelper.exe" ||
+           parentBaseLower == L"officeclicktorun.exe" ||
+           parentBaseLower == L"taskeng.exe";
+}
+
+bool DoesOfficeAppPreloadOart(const std::wstring& baseLower) noexcept {
+    return baseLower == L"excel.exe" ||
+           baseLower == L"winword.exe" ||
+           baseLower == L"powerpnt.exe" ||
+           baseLower == L"outlook.exe" ||
+           baseLower == L"mspub.exe" ||
+           baseLower == L"visio.exe" ||
+           baseLower == L"winproj.exe";
+}
+
+// Inspects whether another live, active (non-/Embedding, non-AppContainer, non-Suspended,
+// non-Startup-Boost) process with the exact same executable basename exists in this session.
+// Used ONLY during hidden Pre-Frame-1 probing to avoid injecting into a transient 300ms
+// single-instance handoff stub or colliding with a closing/lingering prior instance!
+void QueryOtherMainSameAppProcess(DWORD pid, bool& outFoundOther, bool& outOtherVisible) noexcept {
+    outFoundOther   = false;
+    outOtherVisible = false;
+
+    std::wstring targetPath, targetBaseLower;
+    if (!GetProcessFullImagePath(pid, targetPath, &targetBaseLower) || targetBaseLower.empty()) {
+        return;
+    }
+    DWORD targetSession = 0;
+    if (!ProcessIdToSessionId(pid, &targetSession) || targetSession == 0) {
+        return;
+    }
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const DWORD otherPid = pe.th32ProcessID;
+            if (otherPid <= 4 || otherPid == pid) continue;
+            if (_wcsicmp(pe.szExeFile, targetBaseLower.c_str()) != 0) continue;
+
+            DWORD otherSession = 0;
+            if (!ProcessIdToSessionId(otherPid, &otherSession) || otherSession != targetSession) {
+                continue;
+            }
+
+            HANDLE hOther = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, otherPid);
+            if (!hOther) continue;
+
+            DWORD exitCode = STILL_ACTIVE;
+            const bool stillAlive =
+                (!GetExitCodeProcess(hOther, &exitCode) || exitCode == STILL_ACTIVE) &&
+                (WaitForSingleObject(hOther, 0) != WAIT_OBJECT_0);
+            bool otherAc = false, otherLpac = false;
+            if (stillAlive) {
+                QueryProcessTokenContainerFlags(hOther, otherAc, otherLpac);
+            }
+            CloseHandle(hOther);
+            if (!stillAlive || otherAc || otherLpac) continue;
+
+            // Ignore sleeping/paused Office Startup Boost processes so a background boosted
+            // EXCEL.EXE never falsely blocks a real interactive EXCEL.EXE from Pre-Frame-1 hook!
+            if (IsProcessSuspendedOrUninitialized(otherPid)) {
+                continue;
+            }
+
+            std::wstring otherCmd;
+            if (QueryProcessCommandLineW(otherPid, otherCmd)) {
+                if (IsOfficeEmbeddingCommandLine(otherCmd)) continue;
+                if (IsOfficeStartupBoostCommandLine(otherCmd) && !HasVisibleTopLevelWindowForPid(otherPid)) {
+                    continue;
+                }
+            } else if (IsOfficeStartupBoostParentProcess(otherPid) && !HasVisibleTopLevelWindowForPid(otherPid)) {
+                continue;
+            }
+
+            outFoundOther = true;
+            if (HasVisibleTopLevelWindowForPid(otherPid)) {
+                outOtherVisible = true;
+            } else {
+                outOtherVisible = false;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
 } // namespace
+
+bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept {
+    static constexpr const wchar_t* kSw[] = { L"embedding" };
+    return HasStandaloneCmdSwitch(cmdLine, kSw, _countof(kSw));
+}
+
+bool IsOfficeStartupBoostCommandLine(const std::wstring& cmdLine) noexcept {
+    static constexpr const wchar_t* kSw[] = {
+        L"startupboost",
+        L"boost",
+        L"prelaunch",
+        L"preload",
+        L"warmup",
+        L"b",
+        L"automation"
+    };
+    return HasStandaloneCmdSwitch(cmdLine, kSw, _countof(kSw));
+}
+
+bool IsOfficeExplicitNewInstanceCommandLine(const std::wstring& cmdLine) noexcept {
+    static constexpr const wchar_t* kSw[] = { L"x" };
+    return HasStandaloneCmdSwitch(cmdLine, kSw, _countof(kSw));
+}
+
+bool IsOfficeStartupBoostPid(DWORD pid) noexcept {
+    if (pid <= 4) return false;
+    if (HasVisibleTopLevelWindowForPid(pid)) return false;
+    std::wstring cmdLine;
+    if (QueryProcessCommandLineW(pid, cmdLine) && IsOfficeStartupBoostCommandLine(cmdLine)) {
+        return true;
+    }
+    return IsOfficeStartupBoostParentProcess(pid);
+}
+
+bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexcept {
+    // 1. NEVER inject while Office's MsoSplash ("Opening - Excel/Word/PowerPoint") is visible!
+    if (snap.hasVisibleSplash) {
+        return false;
+    }
+
+    // 2. Fast Post-Visible & WM_NULL-Idle Fallback Gate (covers woken Startup Boost processes,
+    //    already-open Office windows, launches where MsoSplash stays up until ShowWindow, and
+    //    close->immediate reopen once #2 shows its own visible & idle XLMAIN!):
+    if (snap.hasVisibleMainFrame) {
+        if (!snap.mainFrameResponsive) {
+            return false;
+        }
+        if (snap.uptimeMs >= 5000ULL) {
+            return true;
+        }
+        return (snap.uptimeMs >= 250ULL) && (snap.visibleSettledMs >= 50ULL);
+    }
+
+    // 3. Office Startup Boost protection (Microsoft 365 v25xx-v2612+):
+    //    NEVER inject Pre-Frame-1 into a sleeping background Startup Boost warmup while hidden;
+    //    Step 2 unlocks cleanly once the user opens a document and XLMAIN becomes visible & idle!
+    if (snap.isStartupBoost) {
+        return false;
+    }
+
+    // 4. Single-instance close-linger & transient-handoff-stub guard (Pre-Frame-1 ONLY):
+    //    While another active main process of the same Office app exists in this session:
+    //    - If that other process has NO visible window (closing/lingering ~2.3s), defer hidden
+    //      Pre-Frame-1 (either #1 exits first -> Step 5 unlocks 0ms, or #2 becomes visible -> Step 2 unlocks!).
+    //    - If that other process IS visible, defer normal launches (transient 300ms single-instance
+    //      handoff stub!), while allowing explicit 2nd instances (`EXCEL.EXE /x`) Pre-Frame-1 cleanly!
+    //    - Protected View /Embedding / AppContainer children remain unaffected by their host!
+    if (snap.hasOtherMainSameAppProcess &&
+        !snap.isEmbeddingChild &&
+        !snap.isAppContainer &&
+        !snap.hasProtectedViewFrame) {
+        const bool allowExplicitSecond = snap.isExplicitNewInstance && snap.otherMainHasVisibleWindow;
+        if (!allowExplicitSecond) {
+            return false;
+        }
+    }
+
+    // 5. Primary 0ms Pre-Frame-1 "Golden Window":
+    //    Wait until BOTH a genuine Office main frame window (XLMAIN / XLMAINPV / OpusApp /
+    //    PPTFrameClass — never NUIDialog!, even while IsWindowVisible == FALSE) AND the full
+    //    settled Office UI module stack (dwrite.dll + mso.dll + gdiplus.dll + [oart.dll when
+    //    expected] + uiautomationcore.dll/gfx.dll) are loaded! Attaches ~200-350ms BEFORE Frame #1
+    //    paints so Titlebar, Ribbon, Formula Bar, Headers, Cells & Status Bar render in macOS
+    //    FreeType from pixel #1 with 0ms delay and zero visual flicker!
+    //    (Combined with v2.12.2-beta.7's ANSI_CHARSET + Office GetTextFaceW/GetTextMetricsW parity,
+    //    eliminating the 620x Formula Bar recursion stack overflow completely!)
+    const bool oartSatisfied = !snap.expectsOart || snap.hasOart;
+    if (snap.hasMainFrameWindow &&
+        snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+        oartSatisfied && snap.hasUiAutomationOrGfx) {
+        if (snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) {
+            return snap.uptimeMs >= 400ULL;
+        }
+        return true;
+    }
+
+    // 6. Headless Protected View / `/Embedding` child fallback (>= 2500ms uptime):
+    if ((snap.isEmbeddingChild || snap.isAppContainer || snap.hasProtectedViewFrame) &&
+        snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+        snap.uptimeMs >= 2500ULL) {
+        return true;
+    }
+
+    return false;
+}
 
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (pid <= 4) return false;
     if (IsProcessSuspendedOrUninitialized(pid)) return false;
 
-    // 1. Primary "Golden Window" check (pre-Frame-1):
-    //    Once BOTH dwrite.dll (mapped at its canonical high base) AND an Office runtime core
-    //    module (mso.dll / mso20win32client.dll / mso30win32client.dll / mso40uiwin32client.dll)
-    //    are loaded, AppVIsvSubsystems*.dll / C2R*.dll / .detourc bootstrap is 100% complete!
-    //    In Excel / Word / PowerPoint this occurs at ~130-260 ms — 450-700 ms BEFORE XLMAIN /
-    //    OpusApp / PPTFrameClass shows and paints Frame #1 — so injecting now renders 100% of
-    //    the Ribbon, Formula Bar, Grid, and Document Canvas in macOS FreeType from pixel #1!
-    bool hasDWrite = false;
-    bool hasOfficeCore = false;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snap != INVALID_HANDLE_VALUE) {
-        MODULEENTRY32W me{};
-        me.dwSize = sizeof(me);
-        if (Module32FirstW(snap, &me)) {
-            do {
-                if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
-                    hasDWrite = true;
-                } else if (_wcsicmp(me.szModule, L"mso.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso20win32client.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso30win32client.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso40uiwin32client.dll") == 0) {
-                    hasOfficeCore = true;
-                }
-                if (hasDWrite && hasOfficeCore) {
-                    break;
-                }
-            } while (Module32NextW(snap, &me));
-        }
-        CloseHandle(snap);
-    }
-    if (hasDWrite && hasOfficeCore) {
-        return true;
-    }
+    std::wstring targetPath, targetBaseLower;
+    const bool hasPath = GetProcessFullImagePath(pid, targetPath, &targetBaseLower);
+    const bool isKnownOffice = hasPath && IsOfficeClickToRunAppProcessName(targetBaseLower);
 
-    // 2. Fallback window check (non-MSO Click-to-Run / Detours executables or before dwrite.dll loads):
-    //    Wait while MsoSplash is visible; unlock once a real non-splash frame window is visible.
-    ClickToRunWinProbeCtx winCtx{ pid, false, false };
+    uint64_t createTime100ns = 0ULL;
+    const uint64_t uptimeMs = QueryProcessUptimeAndCreateTime(pid, &createTime100ns);
+
+    ClickToRunReadinessSnapshot snap{};
+    snap.expectsOart = isKnownOffice ? DoesOfficeAppPreloadOart(targetBaseLower) : false;
+    snap.uptimeMs    = uptimeMs;
+
+    // Step 1: Inspect top-level windows FIRST (zero module snapshots during MsoSplash or early init!).
+    ClickToRunWinProbeCtx winCtx{ pid, isKnownOffice, false, false, false, false, nullptr };
     EnumWindows(CheckClickToRunWinForPidProc, reinterpret_cast<LPARAM>(&winCtx));
-    if (winCtx.hasVisibleSplash) {
+    snap.hasVisibleSplash      = winCtx.hasVisibleSplash;
+    snap.hasMainFrameWindow    = winCtx.hasMainFrameWindow;
+    snap.hasVisibleMainFrame   = winCtx.hasVisibleMainFrame;
+    snap.hasProtectedViewFrame = winCtx.hasProtectedViewFrame;
+
+    if (snap.hasVisibleSplash) {
+        UpdateC2rVisibleSettleMs(pid, createTime100ns, false);
         return false;
     }
-    if (winCtx.hasVisibleMainFrame) {
-        return true;
+
+    // Step 2: Fast Post-Visible WM_NULL-Idle fallback (zero module snapshots!).
+    if (snap.hasVisibleMainFrame && winCtx.visibleMainFrameHwnd) {
+        DWORD_PTR wmNullRes = 0;
+        const bool responsive =
+            SendMessageTimeoutW(winCtx.visibleMainFrameHwnd, WM_NULL, 0, 0,
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 120, &wmNullRes) != 0;
+        snap.mainFrameResponsive = responsive;
+        snap.visibleSettledMs    = UpdateC2rVisibleSettleMs(pid, createTime100ns, responsive);
+        return EvaluateClickToRunReadiness(snap);
     }
 
-    // 3. Fallback for headless/Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding")
-    //    that lack an MSO core DLL or visible frame: require dwrite.dll + >= 1000 ms uptime.
-    return hasDWrite && (QueryProcessUptimeMs(pid) >= 1000ULL);
+    UpdateC2rVisibleSettleMs(pid, createTime100ns, false);
+
+    // Step 3: No hidden main frame yet AND < 2500ms -> fast exit with ZERO module snapshots during
+    // early App-V/C2R bootstrap!
+    if (!snap.hasMainFrameWindow && snap.uptimeMs < 2500ULL) {
+        return false;
+    }
+
+    // Step 4: Check command-line / parent metadata so Startup Boost & blocked close-linger/stubs
+    // bail out cleanly BEFORE taking any module snapshot!
+    std::wstring cmdLine;
+    if (QueryProcessCommandLineW(pid, cmdLine)) {
+        snap.isEmbeddingChild      = IsOfficeEmbeddingCommandLine(cmdLine);
+        snap.isStartupBoost        = IsOfficeStartupBoostCommandLine(cmdLine);
+        snap.isExplicitNewInstance = IsOfficeExplicitNewInstanceCommandLine(cmdLine);
+    }
+    if (!snap.isStartupBoost && !snap.isEmbeddingChild && IsOfficeStartupBoostParentProcess(pid)) {
+        snap.isStartupBoost = true;
+    }
+    if (snap.isStartupBoost) {
+        return false;
+    }
+    if (HANDLE hLim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        bool isAc = false, isLpac = false;
+        QueryProcessTokenContainerFlags(hLim, isAc, isLpac);
+        snap.isAppContainer = isAc || isLpac;
+        CloseHandle(hLim);
+    }
+    if (!snap.hasMainFrameWindow && !snap.isEmbeddingChild && !snap.isAppContainer && !snap.hasProtectedViewFrame) {
+        return false;
+    }
+    if (!snap.isEmbeddingChild && !snap.isAppContainer && !snap.hasProtectedViewFrame) {
+        QueryOtherMainSameAppProcess(pid, snap.hasOtherMainSameAppProcess, snap.otherMainHasVisibleWindow);
+        if (snap.hasOtherMainSameAppProcess &&
+            !(snap.isExplicitNewInstance && snap.otherMainHasVisibleWindow)) {
+            return false;
+        }
+    }
+
+    // Step 5: Verify full settled pre-Frame-1 rendering module stack is loaded before unlocking!
+    HANDLE snapMod = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapMod != INVALID_HANDLE_VALUE) {
+        MODULEENTRY32W me{};
+        me.dwSize = sizeof(me);
+        if (Module32FirstW(snapMod, &me)) {
+            do {
+                if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
+                    snap.hasDWrite = true;
+                } else if (_wcsicmp(me.szModule, L"mso.dll") == 0) {
+                    snap.hasMso = true;
+                } else if (_wcsicmp(me.szModule, L"gdiplus.dll") == 0) {
+                    snap.hasGdiPlus = true;
+                } else if (_wcsicmp(me.szModule, L"oart.dll") == 0) {
+                    snap.hasOart = true;
+                } else if (_wcsicmp(me.szModule, L"uiautomationcore.dll") == 0 ||
+                           _wcsicmp(me.szModule, L"gfx.dll") == 0) {
+                    snap.hasUiAutomationOrGfx = true;
+                }
+                if (snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+                    (!snap.expectsOart || snap.hasOart) && snap.hasUiAutomationOrGfx) {
+                    break;
+                }
+            } while (Module32NextW(snapMod, &me));
+        }
+        CloseHandle(snapMod);
+    }
+
+    return EvaluateClickToRunReadiness(snap);
 }
 
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
@@ -1503,6 +1891,225 @@ bool IsInteractiveMsiInstallerPid(DWORD pid) {
     std::wstring cmdLine;
     if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
     return IsInteractiveMsiInstallerCommandLine(cmdLine);
+}
+
+bool IsInteractiveJavaUiCommandLine(const std::wstring& cmdLine, const std::wstring& exePath) noexcept {
+    if (cmdLine.empty() && exePath.empty()) return false;
+
+    const std::wstring lowerCmd = ToLowerW(cmdLine);
+    const std::wstring lowerExe = ToLowerW(exePath);
+
+    // Strictly reject explicit headless mode and common CLI/build-daemon invocations.
+    if (lowerCmd.find(L"java.awt.headless=true") != std::wstring::npos) {
+        return false;
+    }
+
+    static const wchar_t* const kHeadlessMarkers[] = {
+        L"org.gradle.",
+        L"gradle-launcher",
+        L"org.apache.maven.",
+        L"maven-wrapper",
+        L"org.codehaus.plexus.",
+        L"org.jetbrains.jps.",
+        L"org.jetbrains.kotlin.daemon.",
+        L"com.intellij.compiler.",
+        L"com.sun.tools.",
+        L"sun.tools.jps",
+        L"sun.tools.jstack",
+        L"sun.tools.jmap",
+        L"kotlin.cli.",
+    };
+    for (const wchar_t* m : kHeadlessMarkers) {
+        if (lowerCmd.find(m) != std::wstring::npos) {
+            return false;
+        }
+    }
+
+    // Reject standalone informational switches (-version, --version, -showversion, -help, -XshowSettings)
+    if (!lowerCmd.empty()) {
+        size_t i = 0;
+        const size_t n = lowerCmd.size();
+        int tokIndex = 0;
+        while (i < n) {
+            while (i < n && (lowerCmd[i] == L' ' || lowerCmd[i] == L'\t')) ++i;
+            if (i >= n) break;
+            std::wstring tok;
+            bool inQuotes = false;
+            while (i < n) {
+                wchar_t ch = lowerCmd[i++];
+                if (ch == L'"') {
+                    inQuotes = !inQuotes;
+                } else if (!inQuotes && (ch == L' ' || ch == L'\t')) {
+                    break;
+                } else {
+                    tok.push_back(ch);
+                }
+            }
+            if (tokIndex > 0 && !tok.empty()) {
+                if (tok == L"-version" || tok == L"--version" || tok == L"-showversion" ||
+                    tok == L"-help" || tok == L"--help" || tok == L"-?" ||
+                    tok.rfind(L"-xshowsettings", 0) == 0) {
+                    return false;
+                }
+            }
+            ++tokIndex;
+        }
+    }
+
+    // Interactive Swing / AWT / JetBrains Patch Updater indicators:
+    static const wchar_t* const kGuiCmdMarkers[] = {
+        L"com.intellij.updater.runner",
+        L"-didea.updater.log=",
+        L"-dswing.defaultlaf=",
+        L"-dawt.toolkit",
+        L"-dawt.usesystemaafontsettings",
+        L"-dswing.aatext",
+        L"-dsun.java2d.",
+        L"com.intellij.idea.main",
+    };
+    for (const wchar_t* m : kGuiCmdMarkers) {
+        if (lowerCmd.find(m) != std::wstring::npos) {
+            return true;
+        }
+    }
+
+    // JetBrains Patch Updater copies JBR into ...\tmp\patch-update\jre\bin\java.exe
+    if (lowerExe.find(L"\\patch-update\\jre\\") != std::wstring::npos ||
+        lowerExe.find(L"/patch-update/jre/") != std::wstring::npos ||
+        lowerCmd.find(L"\\patch-update\\jre\\") != std::wstring::npos ||
+        lowerCmd.find(L"/patch-update/jre/") != std::wstring::npos) {
+        return true;
+    }
+
+    return false;
+}
+
+bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath) {
+    std::wstring cmdLine;
+    const bool hasCmd = QueryProcessCommandLineW(pid, cmdLine);
+    if (!hasCmd && exePath.empty()) return false;
+    return IsInteractiveJavaUiCommandLine(cmdLine, exePath);
+}
+
+bool IsInteractiveWinPowerShellCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+
+    // Tokenize Windows command line arguments (respecting double-quoted argv[0] and parameters)
+    std::vector<std::wstring> tokens;
+    const size_t n = cmdLine.size();
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && std::iswspace(cmdLine[i])) ++i;
+        if (i >= n) break;
+        std::wstring tok;
+        bool inQuotes = false;
+        while (i < n) {
+            const wchar_t ch = cmdLine[i];
+            if (ch == L'"') {
+                inQuotes = !inQuotes;
+                ++i;
+                continue;
+            }
+            if (!inQuotes && std::iswspace(ch)) break;
+            tok.push_back(ch);
+            ++i;
+        }
+        if (!tok.empty()) {
+            tokens.push_back(ToLowerW(std::move(tok)));
+        }
+    }
+    if (tokens.empty()) return false;
+
+    bool hasNoExit = false;
+    bool hasScriptOrCommand = false;
+    bool expectValue = false;
+    bool expectWindowStyleValue = false;
+
+    for (size_t idx = 1; idx < tokens.size(); ++idx) {
+        const std::wstring& raw = tokens[idx];
+        if (expectWindowStyleValue) {
+            expectWindowStyleValue = false;
+            if (raw == L"hidden" || raw == L"h") {
+                return false;
+            }
+            continue;
+        }
+        if (expectValue) {
+            expectValue = false;
+            continue;
+        }
+
+        const bool isSwitch = (!raw.empty() && (raw[0] == L'-' || raw[0] == L'/'));
+        if (!isSwitch) {
+            // Bare script path or command argument (e.g. `powershell.exe script.ps1`)
+            hasScriptOrCommand = true;
+            continue;
+        }
+
+        std::wstring sw = raw.substr(1);
+        if (!sw.empty() && sw[0] == L'-') sw.erase(0, 1);
+        std::wstring inlineVal;
+        const size_t sep = sw.find_first_of(L":=");
+        if (sep != std::wstring::npos) {
+            inlineVal = sw.substr(sep + 1);
+            sw.resize(sep);
+        }
+
+        // Always non-interactive switches (even if -NoExit is also supplied)
+        if (sw == L"noninteractive" || sw == L"noni" || sw == L"nonint" ||
+            sw == L"help" || sw == L"?" || sw == L"version" || sw == L"v") {
+            return false;
+        }
+        if (sw == L"windowstyle" || sw == L"w") {
+            if (!inlineVal.empty()) {
+                if (inlineVal == L"hidden" || inlineVal == L"h") return false;
+            } else {
+                expectWindowStyleValue = true;
+            }
+            continue;
+        }
+
+        // Interactive / session-preserving flags
+        if (sw == L"noexit" || sw == L"noe") {
+            hasNoExit = true;
+            continue;
+        }
+        if (sw == L"nologo" || sw == L"nol" ||
+            sw == L"noprofile" || sw == L"nop" ||
+            sw == L"sta" || sw == L"mta") {
+            continue;
+        }
+        if (sw == L"executionpolicy" || sw == L"ep" || sw == L"ex" ||
+            sw == L"inputformat" || sw == L"if" ||
+            sw == L"outputformat" || sw == L"of" ||
+            sw == L"configurationname" || sw == L"config" ||
+            sw == L"psconsolefile" || sw == L"psc" ||
+            sw == L"workingdirectory" || sw == L"wd") {
+            if (inlineVal.empty()) expectValue = true;
+            continue;
+        }
+
+        // One-shot script/command flags (terminate after executing unless -NoExit is set)
+        if (sw == L"command" || sw == L"c" ||
+            sw == L"encodedcommand" || sw == L"enc" || sw == L"ec" || sw == L"e" ||
+            sw == L"encodedarguments" || sw == L"ea" ||
+            sw == L"file" || sw == L"f") {
+            hasScriptOrCommand = true;
+            // All remaining tokens belong to the script/command unless -NoExit already appeared
+            break;
+        }
+    }
+
+    if (hasScriptOrCommand && !hasNoExit) {
+        return false;
+    }
+    return true;
+}
+
+bool IsInteractiveWinPowerShellPid(DWORD pid) {
+    std::wstring cmdLine;
+    if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
+    return IsInteractiveWinPowerShellCommandLine(cmdLine);
 }
 
 namespace {

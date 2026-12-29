@@ -819,6 +819,46 @@ struct ScopedDWriteBatchApply {
     }
 };
 
+// Returns true strictly when `addr` resides inside dwrite.dll or DWriteCore.dll
+// (or saeot_tests.exe during unit tests). Prevents VTableSlotTable from ever inline-patching
+// app-implemented custom COM wrappers (e.g. Microsoft Office mso.dll / oart.dll / gfx.dll /
+// EXCEL.EXE or 3rd-party COM add-in IDWriteFontFallback/IDWriteFontFace objects) or triggering
+// mid-render MinHook SuspendThread freezes on foreign modules!
+static bool IsAddressInDWriteModule(const void* addr) noexcept {
+    if (!addr) return false;
+    HMODULE hOwner = nullptr;
+    if (!GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(addr), &hOwner) || !hOwner) {
+        return false;
+    }
+    const HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
+    if (hDw && hOwner == hDw) return true;
+    const HMODULE hDwCore = GetModuleHandleW(L"DWriteCore.dll");
+    if (hDwCore && hOwner == hDwCore) return true;
+
+    // Fallback for rare processes loading a second private copy of DWriteCore.dll (e.g. plugin SDK):
+    wchar_t modPath[MAX_PATH * 2]{};
+    const DWORD pathLen = GetModuleFileNameW(hOwner, modPath, _countof(modPath));
+    if (pathLen > 0 && pathLen < _countof(modPath)) {
+        const wchar_t* base = wcsrchr(modPath, L'\\');
+        base = base ? (base + 1) : modPath;
+        if (_wcsicmp(base, L"dwrite.dll") == 0 || _wcsicmp(base, L"dwritecore.dll") == 0) {
+            return true;
+        }
+    }
+
+    int testSt = g_isTestRunnerState.load(std::memory_order_acquire);
+    if (testSt < 0) {
+        testSt = (GetCurrentProcessNameLower() == L"saeot_tests.exe") ? 1 : 0;
+        g_isTestRunnerState.store(testSt, std::memory_order_release);
+    }
+    if (testSt != 0 && hOwner == GetModuleHandleW(nullptr)) {
+        return true;
+    }
+    return false;
+}
+
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
     using Fn = Ret(STDMETHODCALLTYPE*)(Args...);
@@ -828,11 +868,14 @@ struct VTableSlotTable {
 
     template <size_t Slot>
     static Ret STDMETHODCALLTYPE Thunk(Args... args) {
+        if (IsHookProcessTerminating()) {
+            return origs[Slot](args...);
+        }
         return Tag::Call(origs[Slot], args...);
     }
 
     static bool HookLocked(void* target) {
-        if (!target) return false;
+        if (!target || !IsAddressInDWriteModule(target)) return false;
         size_t freeSlot = kMaxSlots;
         for (size_t i = 0; i < kMaxSlots; ++i) {
             if (targets[i] == target) return true;
@@ -4242,6 +4285,131 @@ static int EvaluatePolicyForDWriteMapChars(
     return 0;
 }
 
+// Computes isotropic fallback scale for "Saeot Symbols" when a non-augmented (e.g. OTF/CFF)
+// monospace base font falls back via IDWriteFontFallback::MapCharacters/MapCharacters1.
+// Caller MUST already hold FontFallbackTlsGuard!
+static float ComputeMonospaceDWriteFallbackScale(
+    bool isCore,
+    IDWriteFontCollection* baseFontCollection,
+    const wchar_t* baseFamilyName,
+    DWRITE_FONT_WEIGHT baseWeight,
+    DWRITE_FONT_STYLE baseStyle,
+    DWRITE_FONT_STRETCH baseStretch,
+    DWRITE_FONT_AXIS_VALUE const* fontAxisValues,
+    UINT32 fontAxisValueCount,
+    bool isMapChars1,
+    IDWriteFont* mappedSymFont,
+    IDWriteFontFace5* mappedSymFace5,
+    const std::wstring& slice,
+    UINT32 mappedLen,
+    UINT32& outClampLen) noexcept
+{
+    outClampLen = mappedLen;
+    if (!baseFamilyName || baseFamilyName[0] == L'\0' || slice.empty() || mappedLen == 0u) {
+        return 1.0f;
+    }
+    if (!mappedSymFont && !mappedSymFace5) {
+        return 1.0f;
+    }
+
+    IDWriteFontCollection* col = AcquireSystemCollectionForFallback(isCore, baseFontCollection, isMapChars1);
+    if (!col) return 1.0f;
+
+    IDWriteFontFace* baseFace = nullptr;
+    if (isMapChars1) {
+        IDWriteFontFace5* bf5 = FindMatchingFontFace5InCollection(col, baseFamilyName, fontAxisValues, fontAxisValueCount);
+        baseFace = bf5;
+    } else {
+        IDWriteFont* bf = FindMatchingFontInCollection(col, baseFamilyName, baseWeight, baseStyle, baseStretch);
+        if (bf) {
+            bf->CreateFontFace(&baseFace);
+            bf->Release();
+        }
+    }
+    col->Release();
+    if (!baseFace) return 1.0f;
+
+    DWRITE_FONT_METRICS baseMetrics{};
+    baseFace->GetMetrics(&baseMetrics);
+    float monoRatio = 0.0f;
+    if (baseMetrics.designUnitsPerEm > 0u) {
+        static constexpr UINT32 kAsciiProbe[8] = { 'A', 'M', 'W', 'i', 'l', '0', 'a', 'e' };
+        UINT16 gids[8]{};
+        DWRITE_GLYPH_METRICS gms[8]{};
+        if (SUCCEEDED(baseFace->GetGlyphIndicesW(kAsciiProbe, 8u, gids)) &&
+            SUCCEEDED(baseFace->GetDesignGlyphMetrics(gids, 8u, gms, FALSE))) {
+            UINT32 cnt = 0u, minAw = 0xFFFFFFFFu, maxAw = 0u, sumAw = 0u;
+            for (int i = 0; i < 8; ++i) {
+                if (gids[i] == 0u || gms[i].advanceWidth == 0u) continue;
+                minAw = std::min(minAw, gms[i].advanceWidth);
+                maxAw = std::max(maxAw, gms[i].advanceWidth);
+                sumAw += gms[i].advanceWidth;
+                ++cnt;
+            }
+            if (cnt >= 6u && (maxAw - minAw) <= 1u) {
+                monoRatio = (static_cast<float>(sumAw) / static_cast<float>(cnt)) /
+                            static_cast<float>(baseMetrics.designUnitsPerEm);
+            }
+        }
+    }
+    baseFace->Release();
+
+    if (monoRatio < 0.25f || monoRatio > 1.05f) {
+        return 1.0f;
+    }
+
+    IDWriteFontFace* symFace = nullptr;
+    if (mappedSymFace5) {
+        symFace = mappedSymFace5;
+        symFace->AddRef();
+    } else if (mappedSymFont) {
+        mappedSymFont->CreateFontFace(&symFace);
+    }
+    if (!symFace) return 1.0f;
+
+    float resultScale = 1.0f;
+    DWRITE_FONT_METRICS symMetrics{};
+    symFace->GetMetrics(&symMetrics);
+    if (symMetrics.designUnitsPerEm > 0u) {
+        size_t u0 = 0;
+        const UINT32 cp0 = DecodeUtf16At(slice, 0, u0);
+        UINT16 gid0 = 0;
+        DWRITE_GLYPH_METRICS gm0{};
+        if (SUCCEEDED(symFace->GetGlyphIndicesW(&cp0, 1u, &gid0)) && gid0 != 0u &&
+            SUCCEEDED(symFace->GetDesignGlyphMetrics(&gid0, 1u, &gm0, FALSE)) &&
+            gm0.advanceWidth > 0u) {
+            const float symRatio = static_cast<float>(gm0.advanceWidth) /
+                                   static_cast<float>(symMetrics.designUnitsPerEm);
+            resultScale = ComputeMonospaceSymbolFallbackScale(monoRatio, symRatio);
+
+            // If scaling down for monospace, split before any subsequent symbol with a materially
+            // different advance width so each symbol gets its exact 1-cell scale.
+            if (resultScale < 0.999f) {
+                const size_t limit = std::min<size_t>(slice.size(), mappedLen);
+                size_t pos = u0;
+                while (pos < limit) {
+                    size_t ul = 0;
+                    const UINT32 cp = DecodeUtf16At(slice, pos, ul);
+                    UINT16 g = 0;
+                    DWRITE_GLYPH_METRICS gm{};
+                    if (FAILED(symFace->GetGlyphIndicesW(&cp, 1u, &g)) || g == 0u ||
+                        FAILED(symFace->GetDesignGlyphMetrics(&g, 1u, &gm, FALSE))) {
+                        break;
+                    }
+                    const int32_t diff = static_cast<int32_t>(gm.advanceWidth) - static_cast<int32_t>(gm0.advanceWidth);
+                    if (diff < -8 || diff > 8) {
+                        outClampLen = static_cast<UINT32>(pos);
+                        break;
+                    }
+                    pos += ul;
+                }
+            }
+        }
+    }
+    symFace->Release();
+    return resultScale;
+}
+
 struct TagFallbackMapChars0 {
     template <typename OrigFn>
     static HRESULT Call(
@@ -4337,6 +4505,57 @@ struct TagFallbackMapChars0 {
                     }
                 } else if (splitLen > 0 && splitLen < *mappedLength) {
                     *mappedLength = splitLen;
+                }
+            }
+        }
+
+        bool mappedIsSaeotSymbols = appliedSaeot;
+        bool appliedMonoSymScale = false;
+        if (*mappedFont != nullptr && scale != nullptr &&
+            effBaseFamilyName && effBaseFamilyName[0] != L'\0') {
+            bool checkMonoSym = mappedIsSaeotSymbols;
+            if (!checkMonoSym) {
+                std::wstring mappedFam;
+                if (ReadFontPrimaryFamilyName(*mappedFont, mappedFam) && !mappedFam.empty()) {
+                    if (_wcsicmp(mappedFam.c_str(), kSaeotSymbolsFamilyName) == 0) {
+                        mappedIsSaeotSymbols = true;
+                        checkMonoSym = true;
+                    } else if (!AreSameFontFamilyByAlias(mappedFam, effBaseFamilyName)) {
+                        if (slice.empty()) {
+                            ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                        }
+                        if (!slice.empty()) {
+                            size_t u0 = 0;
+                            const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                            const SaeotSymbolCategory cat0 = ClassifySaeotSymbol(cp0);
+                            const bool isEmojiVs = (cat0 == SaeotSymbolCategory::AppleKeyboard &&
+                                                    u0 < slice.size() && slice[u0] == 0xFE0Fu);
+                            if (cat0 != SaeotSymbolCategory::None && !isEmojiVs) {
+                                checkMonoSym = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (checkMonoSym) {
+                if (slice.empty()) {
+                    ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                }
+                if (!slice.empty()) {
+                    UINT32 monoClampLen = *mappedLength;
+                    const float monoScale = ComputeMonospaceDWriteFallbackScale(
+                        isCore, baseFontCollection, effBaseFamilyName,
+                        effBaseWeight, baseStyle, baseStretch,
+                        nullptr, 0u, false,
+                        *mappedFont, nullptr,
+                        slice, *mappedLength, monoClampLen);
+                    if (monoScale < 0.999f) {
+                        *scale = monoScale;
+                        appliedMonoSymScale = true;
+                        if (monoClampLen > 0u && monoClampLen < *mappedLength) {
+                            *mappedLength = monoClampLen;
+                        }
+                    }
                 }
             }
         }
@@ -4469,7 +4688,7 @@ struct TagFallbackMapChars0 {
         if (*mappedFont) {
             std::wstring finalFam;
             if (ReadFontPrimaryFamilyName(*mappedFont, finalFam) && !finalFam.empty()) {
-                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                if (scale && !mappedIsSaeotSymbols && !appliedMonoSymScale && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
                     const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
                     const bool alreadyScaledByBuilder =
@@ -4590,6 +4809,57 @@ struct TagFallbackMapChars1 {
                     }
                 } else if (splitLen > 0 && splitLen < *mappedLength) {
                     *mappedLength = splitLen;
+                }
+            }
+        }
+
+        bool mappedIsSaeotSymbols = appliedSaeot;
+        bool appliedMonoSymScale = false;
+        if (*mappedFontFace != nullptr && scale != nullptr &&
+            effBaseFamilyName && effBaseFamilyName[0] != L'\0') {
+            bool checkMonoSym = mappedIsSaeotSymbols;
+            if (!checkMonoSym) {
+                std::wstring mappedFam;
+                if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam) && !mappedFam.empty()) {
+                    if (_wcsicmp(mappedFam.c_str(), kSaeotSymbolsFamilyName) == 0) {
+                        mappedIsSaeotSymbols = true;
+                        checkMonoSym = true;
+                    } else if (!AreSameFontFamilyByAlias(mappedFam, effBaseFamilyName)) {
+                        if (slice.empty()) {
+                            ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                        }
+                        if (!slice.empty()) {
+                            size_t u0 = 0;
+                            const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                            const SaeotSymbolCategory cat0 = ClassifySaeotSymbol(cp0);
+                            const bool isEmojiVs = (cat0 == SaeotSymbolCategory::AppleKeyboard &&
+                                                    u0 < slice.size() && slice[u0] == 0xFE0Fu);
+                            if (cat0 != SaeotSymbolCategory::None && !isEmojiVs) {
+                                checkMonoSym = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (checkMonoSym) {
+                if (slice.empty()) {
+                    ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                }
+                if (!slice.empty()) {
+                    UINT32 monoClampLen = *mappedLength;
+                    const float monoScale = ComputeMonospaceDWriteFallbackScale(
+                        isCore, baseFontCollection, effBaseFamilyName,
+                        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                        effAxes, effAxisCount, true,
+                        nullptr, *mappedFontFace,
+                        slice, *mappedLength, monoClampLen);
+                    if (monoScale < 0.999f) {
+                        *scale = monoScale;
+                        appliedMonoSymScale = true;
+                        if (monoClampLen > 0u && monoClampLen < *mappedLength) {
+                            *mappedLength = monoClampLen;
+                        }
+                    }
                 }
             }
         }
@@ -4728,7 +4998,7 @@ struct TagFallbackMapChars1 {
         if (*mappedFontFace) {
             std::wstring finalFam;
             if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, finalFam) && !finalFam.empty()) {
-                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                if (scale && !mappedIsSaeotSymbols && !appliedMonoSymScale && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
                     const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
                     const bool alreadyScaledByBuilder =
@@ -4775,19 +5045,21 @@ static void HookFontFallbackVTableIfNew(IDWriteFontFallback* fb) {
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    void** fbVtbl = reinterpret_cast<void**>(vtblPtr);
-    // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
-    TblFallbackMapChars0::HookLocked(fbVtbl[3]);
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        void** fbVtbl = reinterpret_cast<void**>(vtblPtr);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
+        TblFallbackMapChars0::HookLocked(fbVtbl[3]);
 
-    IDWriteFontFallback1* fb1 = nullptr;
-    if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
-        void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
-        if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
-        fb1->Release();
+        IDWriteFontFallback1* fb1 = nullptr;
+        if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
+            void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
+            if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
+            fb1->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenFallbackVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -5769,15 +6041,17 @@ static void HookTextFormatVTableIfNew(IDWriteTextFormat* tf) {
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
     }
-    ScopedDWriteBatchApply batch;
-    IDWriteTextFormat1* tf1 = nullptr;
-    if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
-        void** tf1Vtbl = *reinterpret_cast<void***>(tf1);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+IDWriteTextFormat(25)+6 = slot 34
-        if (tf1Vtbl) TblTextFormat1SetFontFallback::HookLocked(tf1Vtbl[34]);
-        tf1->Release();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        IDWriteTextFormat1* tf1 = nullptr;
+        if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
+            void** tf1Vtbl = *reinterpret_cast<void***>(tf1);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+IDWriteTextFormat(25)+6 = slot 34
+            if (tf1Vtbl) TblTextFormat1SetFontFallback::HookLocked(tf1Vtbl[34]);
+            tf1->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == nullptr) {
             g_seenTextFormatVtables[i].store(vtblPtr, std::memory_order_release);
@@ -5797,21 +6071,23 @@ static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
     }
-    ScopedDWriteBatchApply batch;
-    void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
-    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
-    // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
-    // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
-    TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
-    TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
-    IDWriteTextLayout2* tl2 = nullptr;
-    if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
-        void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+TF(25)+TL(39)+TL1(4)+7 = slot 78
-        if (tl2Vtbl) TblTextLayout2SetFontFallback::HookLocked(tl2Vtbl[78]);
-        tl2->Release();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
+        // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
+        // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
+        TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
+        TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
+        IDWriteTextLayout2* tl2 = nullptr;
+        if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
+            void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+TF(25)+TL(39)+TL1(4)+7 = slot 78
+            if (tl2Vtbl) TblTextLayout2SetFontFallback::HookLocked(tl2Vtbl[78]);
+            tl2->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == nullptr) {
             g_seenTextLayoutVtables[i].store(vtblPtr, std::memory_order_release);
@@ -6395,16 +6671,18 @@ static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
-    // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
-    // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
-    // IDWriteLocalFontFileLoader::GetFilePathFromKey         = slot 5
-    void** vtbl = reinterpret_cast<void**>(vtblPtr);
-    TblLocalCreateStream::HookLocked(vtbl[3]);
-    TblLocalGetFilePathLen::HookLocked(vtbl[4]);
-    TblLocalGetFilePath::HookLocked(vtbl[5]);
-    batch.Commit();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
+        // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
+        // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
+        // IDWriteLocalFontFileLoader::GetFilePathFromKey         = slot 5
+        void** vtbl = reinterpret_cast<void**>(vtblPtr);
+        TblLocalCreateStream::HookLocked(vtbl[3]);
+        TblLocalGetFilePathLen::HookLocked(vtbl[4]);
+        TblLocalGetFilePath::HookLocked(vtbl[5]);
+        batch.Commit();
+    }
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenLocalLoaderVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -6433,45 +6711,47 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    // Verified against Windows 11 SDK 10.0.26100.0:
-    // IDWriteFontFace::TryGetFontTable              = slot 12
-    // IDWriteFontFace::ReleaseFontTable             = slot 13
-    // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
-    // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
-    // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
-    // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
-    // CRITICAL INVARIANT: Never install TryGetFontTable unless ReleaseFontTable succeeded,
-    // and activate both atomically inside one MH_ApplyQueued() batch!
-    void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
-    const bool releaseHookOk = TblReleaseFontTable::HookLocked(vtbl0[13]);
-    if (releaseHookOk) {
-        TblTryGetFontTable::HookLocked(vtbl0[12]);
-    }
-    TblGetRecMode0::HookLocked(vtbl0[15]);
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        // Verified against Windows 11 SDK 10.0.26100.0:
+        // IDWriteFontFace::TryGetFontTable              = slot 12
+        // IDWriteFontFace::ReleaseFontTable             = slot 13
+        // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
+        // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
+        // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
+        // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
+        // CRITICAL INVARIANT: Never install TryGetFontTable unless ReleaseFontTable succeeded,
+        // and activate both atomically inside one MH_ApplyQueued() batch!
+        void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
+        const bool releaseHookOk = TblReleaseFontTable::HookLocked(vtbl0[13]);
+        if (releaseHookOk) {
+            TblTryGetFontTable::HookLocked(vtbl0[12]);
+        }
+        TblGetRecMode0::HookLocked(vtbl0[15]);
 
-    IDWriteFontFace1* ff1 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace1), reinterpret_cast<void**>(&ff1))) && ff1) {
-        void** vtbl1 = *reinterpret_cast<void***>(ff1);
-        if (vtbl1) TblGetRecMode1::HookLocked(vtbl1[27]);
-        ff1->Release();
-    }
+        IDWriteFontFace1* ff1 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace1), reinterpret_cast<void**>(&ff1))) && ff1) {
+            void** vtbl1 = *reinterpret_cast<void***>(ff1);
+            if (vtbl1) TblGetRecMode1::HookLocked(vtbl1[27]);
+            ff1->Release();
+        }
 
-    IDWriteFontFace2* ff2 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
-        void** vtbl2 = *reinterpret_cast<void***>(ff2);
-        if (vtbl2) TblGetRecMode2::HookLocked(vtbl2[34]);
-        ff2->Release();
-    }
+        IDWriteFontFace2* ff2 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
+            void** vtbl2 = *reinterpret_cast<void***>(ff2);
+            if (vtbl2) TblGetRecMode2::HookLocked(vtbl2[34]);
+            ff2->Release();
+        }
 
-    IDWriteFontFace3* ff3 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
-        void** vtbl3 = *reinterpret_cast<void***>(ff3);
-        if (vtbl3) TblGetRecMode3::HookLocked(vtbl3[44]);
-        ff3->Release();
-    }
+        IDWriteFontFace3* ff3 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
+            void** vtbl3 = *reinterpret_cast<void***>(ff3);
+            if (vtbl3) TblGetRecMode3::HookLocked(vtbl3[44]);
+            ff3->Release();
+        }
 
-    batch.Commit();
+        batch.Commit();
+    }
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenFaceVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -6934,8 +7214,11 @@ static HRESULT WINAPI Hook_DWriteCreateFactory(
     REFIID iid,
     IUnknown** factory)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDWriteCreateFactory(factoryType, iid, factory);
+    }
     HRESULT hr = g_origDWriteCreateFactory(factoryType, iid, factory);
-    if (SUCCEEDED(hr) && factory && *factory) {
+    if (SUCCEEDED(hr) && factory && *factory && !IsHookProcessTerminating()) {
         HookFactoryVTableOnce(*factory);
     }
     return hr;
@@ -6946,8 +7229,11 @@ static HRESULT WINAPI Hook_DWriteCoreCreateFactory(
     REFIID iid,
     IUnknown** factory)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDWriteCoreCreateFactory(factoryType, iid, factory);
+    }
     HRESULT hr = g_origDWriteCoreCreateFactory(factoryType, iid, factory);
-    if (SUCCEEDED(hr) && factory && *factory) {
+    if (SUCCEEDED(hr) && factory && *factory && !IsHookProcessTerminating()) {
         HookFactoryVTableOnce(*factory);
     }
     return hr;

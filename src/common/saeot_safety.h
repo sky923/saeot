@@ -241,6 +241,36 @@ SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid = 0);
 // Broadcasts WM_SETTINGCHANGE / WM_FONTCHANGE and triggers top-level windows to repaint immediately.
 void BroadcastSystemFontRefresh();
 
+// Detects poisoned Microsoft Office Font Bitmap Cache (`%APPDATA%\Microsoft\Office\fbc*.tmp`) payloads
+// whose 1-bit monochrome entries were turned into solid black bars (>= 85% 0x00 bytes) by pre-v2.12.2-beta.4
+// 32bpp->1bpp BitBlt conversion, and deletes ONLY corrupted `fbc*.tmp` files (preserving healthy caches).
+bool IsCorruptedOfficeFontBitmapCacheBytes(const uint8_t* data, size_t size) noexcept;
+uint32_t PurgeCorruptedOfficeFontBitmapCaches(const std::wstring* explicitDir = nullptr) noexcept;
+
+// Evaluates a stack-frame module sequence (innermost -> outermost) to detect Microsoft Office's
+// Font Dropdown 1bpp monochrome FontBitmapCache (`fbc*.tmp`) initialization inside `mso98win32client.dll`
+// painted by `mso40uiwin32client.dll` NetUI. Returning true allows Office to use its built-in 32-bit
+// direct-draw Font Dropdown path so every font preview renders with full anti-aliased FreeType text
+// instead of jagged 1-bit bi-level monochrome bitmaps.
+bool ShouldBypassOfficeFontBitmapCacheFromStack(
+    const void* const* frameModules,
+    size_t count,
+    const void* mso98Mod,
+    const void* mso40Mod) noexcept;
+
+// Preserves originally requested GDI charset & font-family metadata inside GetTextMetricsW() for
+// substituted HFONTs in Microsoft Office apps (Excel/Word/PowerPoint/etc.). Excel's GdiFontInit
+// stores realized tm.tmCharSet (+0x52) and tm.tmPitchAndFamily>>4 (+0x51) into its font table while
+// FindFontComparator compares them strictly against the requested XLFONT; a mismatch (e.g. 0xFE vs
+// ANSI_CHARSET/HANGEUL_CHARSET or FF_DONTCARE vs FF_SWISS) causes Formula Bar RICHED20::TxNotify to
+// recurse ~620x until the 1020 KB main-thread stack overflows. Preserves all geometric metrics and
+// lower 4 TMPF_* pitch/format bits untouched from the physical substituted font.
+void ApplyOfficeSubFontTextMetricsParity(
+    BYTE& tmCharSet,
+    BYTE& tmPitchAndFamily,
+    BYTE origCharSet,
+    BYTE origPitchAndFamily) noexcept;
+
 // Appends a timestamped diagnostic message to %ProgramData%\Saeot\logs\saeot.log.
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...);
 

@@ -90,7 +90,25 @@ set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party/freetype EXCLUDE_FROM_ALL)
 if(NOT SAEOT_ARCH_ARM64)
-    add_subdirectory(third_party/minhook EXCLUDE_FROM_ALL)
+    # Build MinHook directly with our atomic EnableHookLL implementation (src/hook/minhook_hook_atomic.c)
+    # using InterlockedExchange64 / InterlockedExchange16 while keeping the third_party/minhook
+    # submodule 100% pristine for deterministic CI and local builds!
+    set(SAEOT_MINHOOK_HDE_SRC
+        "$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde/hde64.c,${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde/hde32.c>"
+    )
+    add_library(minhook STATIC
+        third_party/minhook/src/buffer.c
+        src/hook/minhook_hook_atomic.c
+        third_party/minhook/src/trampoline.c
+        ${SAEOT_MINHOOK_HDE_SRC}
+    )
+    target_include_directories(minhook PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include
+    )
+    target_include_directories(minhook PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde
+    )
 endif()
 
 # ============================================================================
@@ -115,6 +133,7 @@ add_library(saeot_common STATIC
     src/common/saeot_i18n_zh_tw.cpp
     src/common/saeot_process_probe.h
     src/common/saeot_process_probe.cpp
+    src/common/saeot_psreadline_compat.h
     src/common/saeot_symbols_font.h
     src/common/saeot_symbols_font.cpp
     src/common/saeot_font_sub.h
@@ -183,12 +202,16 @@ set(SAEOT_HOOK_SOURCES
     src/hook/chromium_pua_hook.cpp
     src/hook/d2d_gdiplus_hook.h
     src/hook/d2d_gdiplus_hook.cpp
+    src/hook/freetype_hook.h
+    src/hook/freetype_hook.cpp
     src/hook/titlebar_hook.h
     src/hook/titlebar_hook.cpp
     src/hook/tsf_subword_hook.h
     src/hook/tsf_subword_hook.cpp
     src/hook/process_hook.h
     src/hook/process_hook.cpp
+    src/hook/psreadline_hook.h
+    src/hook/psreadline_hook.cpp
     src/hook/dllmain.cpp
     src/hook/saeot_hook.rc
 )
@@ -205,6 +228,11 @@ if(SAEOT_ARCH_ARM64)
     target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common gdi32 user32 advapi32)
 else()
     target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common minhook gdi32 user32 advapi32)
+    if(MSVC)
+        # Mark x64/x86 hook DLLs Hardware-enforced Stack Protection (Intel CET / AMD Shadow Stack)
+        # compatible so modern Windows 11 24H2+ / Microsoft 365 v26xx CET-enabled hosts load them cleanly!
+        target_link_options(${SAEOT_HOOK_NAME} PRIVATE /CETCOMPAT)
+    endif()
 endif()
 
 # ============================================================================

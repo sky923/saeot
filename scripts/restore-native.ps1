@@ -112,12 +112,13 @@ Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingType" -Value $FontSmoothi
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingGamma" -Value $FontSmoothingGamma -Type DWord
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingOrientation" -Value $FontSmoothingOrientation -Type DWord
 
-# 3b. "Saeot Symbols" 임시 심볼 폰트, Excel COM Add-in 및 HKCU 섀도우 미러 / FontLink 항목 정리
+# 3b. "Saeot Symbols" 임시 심볼 폰트, Excel COM Add-in, 손상된 Office 폰트 비트맵 캐시(fbc*.tmp) 및 HKCU 섀도우 미러 / FontLink 항목 정리
 Remove-Item -Path "HKCU:\Software\Microsoft\Office\Excel\Addins\Saeot.ExcelFontAddin" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\WOW6432Node\Microsoft\Office\Excel\Addins\Saeot.ExcelFontAddin" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Classes\CLSID\{8E4A9D3F-6B2C-4F18-9A7D-3C5E1B82F401}" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Classes\WOW6432Node\CLSID\{8E4A9D3F-6B2C-4F18-9A7D-3C5E1B82F401}" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Classes\Saeot.ExcelFontAddin" -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem "$env:APPDATA\Microsoft\Office\fbc*.tmp" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Saeot Symbols (TrueType)" -ErrorAction SilentlyContinue
 try {
     $cuFontsKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts", $true)

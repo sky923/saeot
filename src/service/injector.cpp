@@ -21,12 +21,15 @@ namespace {
 constexpr int kMaxRetryAttempts = 5;
 
 struct PidState {
+    uint64_t  createTime100ns   = 0ULL;
     int       attempts          = 0;
     int       deferredCount     = 0;
     ULONGLONG nextRetryTick     = 0;
     bool      settled           = false;
     bool      isCig             = false;
+    bool      isAntiCheatSkip   = false;
     bool      remoteLoadQueued  = false;
+    bool      inFlight          = false;
 };
 
 std::mutex g_injCacheMutex;
@@ -36,8 +39,40 @@ std::unordered_set<DWORD> g_c2rWaitingPids;
 std::atomic<int> g_activeC2rWaiters{ 0 };
 constexpr int kMaxConcurrentC2rWaiters = 8;
 
+uint64_t QueryPidCreateTime100ns(DWORD pid) noexcept {
+    if (pid <= 4) return 0ULL;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0ULL;
+    FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+    uint64_t ct = 0ULL;
+    if (GetProcessTimes(h, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        ULARGE_INTEGER u{};
+        u.LowPart  = ftCreate.dwLowDateTime;
+        u.HighPart = ftCreate.dwHighDateTime;
+        ct = u.QuadPart;
+    }
+    CloseHandle(h);
+    return ct;
+}
+
+// Caller MUST hold g_injCacheMutex. Resets stale PidState automatically whenever Windows
+// recycles an exited PID for a freshly-launched process (common on close -> immediate re-open!).
+PidState& GetOrResetPidStateLocked(DWORD pid, uint64_t liveCreateTime100ns) {
+    PidState& st = g_pidStates[pid];
+    if (liveCreateTime100ns != 0ULL && st.createTime100ns != 0ULL &&
+        st.createTime100ns != liveCreateTime100ns) {
+        st = PidState{};
+        g_cigProtectedPids.erase(pid);
+    }
+    if (liveCreateTime100ns != 0ULL) {
+        st.createTime100ns = liveCreateTime100ns;
+    }
+    return st;
+}
+
 struct ClickToRunWaitArgs {
     DWORD pid = 0;
+    uint64_t expectedCreateTime100ns = 0ULL;
     std::wstring nameLower;
     std::wstring hook64Path;
     std::wstring helper32Path;
@@ -69,34 +104,70 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window":
-    // as soon as BOTH dwrite.dll AND an Office core DLL (mso*.dll) finish loading
-    // (typically t = 130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints
-    // Frame #1!), inject immediately so 100% of Ribbon, Formula Bar, Grid, and Document
-    // Canvas render in macOS FreeType from pixel #1 with zero stale ClearType patches!
-    constexpr int kMaxPolls = 160; // 160 * 25ms = 4000ms
-    for (int i = 0; i < kMaxPolls; ++i) {
+    // Adaptive low-overhead polling (zero cross-process module snapshots during startup!):
+    // - First 3.0s: 20ms polls (150 iterations) so we detect XLMAIN visible + WM_NULL-idle and
+    //   complete the >= 50ms two-probe settle within ~60-80ms of window appearance!
+    // - Next 17.0s: 100ms polls (170 iterations) for large/network workbooks & slow COM add-ins.
+    constexpr int kFastPolls  = 150; // 150 * 20ms  = 3000ms
+    constexpr int kTotalPolls = 320; // + 170 * 100ms = 20000ms total
+    for (int i = 0; i < kTotalPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
         }
         if (!IsPidStillAlive(args->pid)) {
             return 0;
         }
+        if (args->expectedCreateTime100ns != 0ULL) {
+            const uint64_t liveCt = QueryPidCreateTime100ns(args->pid);
+            if (liveCt != 0ULL && liveCt != args->expectedCreateTime100ns) {
+                return 0; // PID was recycled by a different process; stop cleanly
+            }
+        }
+        bool waitOtherThread = false;
         {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             auto it = g_pidStates.find(args->pid);
-            if (it != g_pidStates.end() && it->second.settled) {
-                return 0;
+            if (it != g_pidStates.end()) {
+                const bool sameInstance =
+                    (args->expectedCreateTime100ns == 0ULL ||
+                     it->second.createTime100ns == 0ULL ||
+                     it->second.createTime100ns == args->expectedCreateTime100ns);
+                if (sameInstance) {
+                    if (it->second.settled || it->second.remoteLoadQueued) {
+                        return 0;
+                    }
+                    if (it->second.inFlight) {
+                        waitOtherThread = true;
+                    }
+                }
             }
+        }
+        if (waitOtherThread) {
+            Sleep(20);
+            continue;
+        }
+        // Check sleeping Office Startup Boost background warmup on poll 0 and every 10th poll
+        // (avoids per-20ms command-line / parent-PID overhead on normal interactive launches).
+        if ((i == 0 || (i % 10) == 0) && IsOfficeStartupBoostPid(args->pid)) {
+            return 0;
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
             TryInjectSinglePid(
                 args->pid, args->nameLower,
                 args->hook64Path, args->helper32Path, args->hook32Path,
                 args->userExclusions);
-            return 0;
+            bool done = false;
+            {
+                std::lock_guard<std::mutex> lock(g_injCacheMutex);
+                auto it = g_pidStates.find(args->pid);
+                done = (it != g_pidStates.end() &&
+                        (it->second.settled || it->second.remoteLoadQueued || it->second.attempts > 0));
+            }
+            if (done) {
+                return 0;
+            }
         }
-        Sleep(25);
+        Sleep(i < kFastPolls ? 20 : 100);
     }
     return 0;
 }
@@ -111,10 +182,11 @@ void ScheduleClickToRunGoldenWindowInject(
     const std::atomic<bool>* keepRunning)
 {
     if (pid <= 4) return;
+    const uint64_t liveCt = QueryPidCreateTime100ns(pid);
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        auto it = g_pidStates.find(pid);
-        if (it != g_pidStates.end() && it->second.settled) return;
+        PidState& st = GetOrResetPidStateLocked(pid, liveCt);
+        if (st.settled || st.remoteLoadQueued) return;
         if (g_c2rWaitingPids.count(pid) != 0) return;
         if (g_activeC2rWaiters.load(std::memory_order_acquire) >= kMaxConcurrentC2rWaiters) return;
         g_c2rWaitingPids.insert(pid);
@@ -122,7 +194,7 @@ void ScheduleClickToRunGoldenWindowInject(
     g_activeC2rWaiters.fetch_add(1, std::memory_order_acq_rel);
 
     auto* args = new ClickToRunWaitArgs{
-        pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning
+        pid, liveCt, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning
     };
     if (!QueueUserWorkItem(ClickToRunGoldenWindowWaitWorker, args, WT_EXECUTELONGFUNCTION)) {
         delete args;
@@ -350,6 +422,14 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
         if (IsMsiInstallerProcessName(baseLower)) {
             return IsInteractiveMsiInstallerPid(pid) || HasVisibleTopLevelWindowForPid(pid);
         }
+        if (IsJavaConsoleLauncherProcessName(baseLower)) {
+            if (IsInteractiveJavaUiPid(pid, fullPath) || HasVisibleTopLevelWindowForPid(pid)) {
+                return true;
+            }
+        }
+        if (IsWinPowerShellProcessName(baseLower)) {
+            return IsInteractiveWinPowerShellPid(pid);
+        }
     }
 
     // Skip suspended (CREATE_SUSPENDED / AppCompat Fondue hold / UWP frozen) or uninitialized processes
@@ -383,48 +463,78 @@ void TryInjectSinglePid(
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
 
     const ULONGLONG now = GetTickCount64();
+    const uint64_t liveCreateTime100ns = QueryPidCreateTime100ns(pid);
     bool alreadyQueuedRemoteLoad = false;
+    bool deferBackoffActive = false;
     int attemptNum = 0;
 
+    // CRITICAL MUTUAL EXCLUSION (eliminates concurrent double-injection into EXCEL.EXE):
+    // ClickToRunGoldenWindowWaitWorker (threadpool), ETW worker, WinEvent callback, and periodic
+    // sweeps can all target the same PID simultaneously. Atomically claim per-PID `inFlight` here
+    // so AT MOST ONE thread can probe & call CreateRemoteThread(LoadLibraryW) for `pid` at a time!
+    // Also resets stale PidState if Windows rapidly recycled this PID after a close -> reopen!
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        PidState& st = g_pidStates[pid];
-        if (st.settled) return;
+        PidState& st = GetOrResetPidStateLocked(pid, liveCreateTime100ns);
+        if (st.settled || st.inFlight) return;
         if (st.attempts >= kMaxRetryAttempts) {
             st.settled = true;
             return;
         }
         if (st.attempts > 0 && now < st.nextRetryTick) return;
-        // If previously deferred (attempts == 0) waiting for startup bootstrap, allow an
-        // immediate wake-up as soon as the process shows a visible top-level window OR
-        // enters the Office Click-to-Run Golden Window (dwrite.dll + mso*.dll loaded)!
-        if (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick) {
-            const bool officeReady = IsOfficeClickToRunAppProcessName(nameLower) &&
-                                     IsProcessReadyForClickToRunInjection(pid);
-            if (!officeReady && !HasVisibleTopLevelWindowForPid(pid)) {
-                return;
-            }
-        }
+        deferBackoffActive = (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick);
+        st.inFlight = true;
         alreadyQueuedRemoteLoad = st.remoteLoadQueued;
     }
 
-    auto markSettled = [&](bool isCig) {
+    struct InFlightGuard {
+        DWORD targetPid;
+        ~InFlightGuard() {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            auto it = g_pidStates.find(targetPid);
+            if (it != g_pidStates.end()) {
+                it->second.inFlight = false;
+            }
+        }
+    } inFlightGuard{ pid };
+
+    // Evaluate deferred early wake-up OUTSIDE g_injCacheMutex (avoids holding global mutex during
+    // EnumWindows / SendMessageTimeoutW):
+    // - For Office Click-to-Run apps, strictly honor IsProcessReadyForClickToRunInjection (NEVER wake
+    //   early just because MsoSplash or a freshly-shown non-settled XLMAIN became visible!).
+    // - For standard GUI apps, wake early as soon as a real visible top-level window appears.
+    if (deferBackoffActive) {
+        if (IsOfficeClickToRunAppProcessName(nameLower)) {
+            if (!IsProcessReadyForClickToRunInjection(pid)) {
+                return;
+            }
+        } else if (!HasVisibleTopLevelWindowForPid(pid) &&
+                   !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
+            return;
+        }
+    }
+
+    auto markSettled = [&](bool isCig, bool isAntiCheat = false) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         st.settled = true;
         st.isCig = isCig;
+        if (isAntiCheat) {
+            st.isAntiCheatSkip = true;
+            st.createTime100ns = 0ULL; // Never open handles again to settled anti-cheat games!
+        }
         if (isCig) g_cigProtectedPids.insert(pid);
     };
 
-    auto markDeferred = [&](int maxDeferCount = 8, bool fastClickToRun = false) {
+    auto markDeferred = [&](int maxDeferCount = 8, bool fastClickToRun = false, bool neverSettle = false) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
-        st.deferredCount++;
+        if (st.deferredCount < 1000000) st.deferredCount++;
         const ULONGLONG waitMs = fastClickToRun
-            ? ((st.deferredCount <= 12) ? 50ULL : (st.deferredCount <= 24 ? 200ULL : 500ULL))
+            ? ((st.deferredCount <= 25) ? 20ULL : (st.deferredCount <= 50 ? 50ULL : 200ULL))
             : ((st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL));
         st.nextRetryTick = GetTickCount64() + waitMs;
-        if (st.deferredCount >= maxDeferCount) {
+        if (!neverSettle && st.deferredCount >= maxDeferCount) {
             st.settled = true;
         }
     };
@@ -455,7 +565,7 @@ void TryInjectSinglePid(
         acEv.detail   = L"Skipped anti-cheat launcher or anti-cheat-protected game process cleanly (zero VM/thread probe)";
         acEv.target   = &acInfo;
         LogDiagEventOnce(acEv);
-        markSettled(false);
+        markSettled(false, /*isAntiCheat=*/true);
         return;
     }
     if (IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -475,16 +585,18 @@ void TryInjectSinglePid(
         return;
     }
 
-    // Do NOT inject or burn retry attempts on suspended / pre-init processes (e.g. CREATE_SUSPENDED,
-    // AppCompat/Fondue .NET 3.5 installer holds, or UWP suspended apps). Wait until resumed!
+    // Do NOT inject, burn retries, or permanently settle suspended / pre-init processes
+    // (including CREATE_SUSPENDED, AppCompat holds, suspended UWP apps, and Microsoft 365
+    // Office Startup Boost pre-warmed paused EXCEL.EXE / WINWORD.EXE processes!).
+    // Keeping neverSettle=true lets WinEvent EVENT_OBJECT_SHOW wake us immediately when resumed!
     if (!alreadyQueuedRemoteLoad && IsProcessSuspendedOrUninitialized(pid)) {
-        markDeferred();
+        markDeferred(/*maxDeferCount=*/8, /*fastClickToRun=*/false, /*neverSettle=*/true);
         return;
     }
 
     // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) processes (e.g. Excel,
     // Word, PowerPoint opening a document directly), wait until AppVIsvSubsystems*.dll & .detourc
-    // finish startup bootstrap (visible window OR dwrite.dll/mso.dll loaded) before injecting!
+    // finish startup bootstrap (settled pre-Frame-1 window OR visible window) before injecting!
     bool isClickToRunTarget = IsOfficeClickToRunAppProcessName(nameLower);
     if (!isClickToRunTarget && !targetPath.empty()) {
         PeExecInfo c2rPe{};
@@ -493,10 +605,13 @@ void TryInjectSinglePid(
         }
     }
     if (!alreadyQueuedRemoteLoad && isClickToRunTarget && !IsProcessReadyForClickToRunInjection(pid)) {
-        markDeferred(/*maxDeferCount=*/60, /*fastClickToRun=*/true);
-        // Also ensure our 25ms Golden-Window waiter is active even if triggered via WinEvent/sweep without ETW!
-        ScheduleClickToRunGoldenWindowInject(
-            pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, nullptr);
+        const bool isBoostSleeping = IsOfficeStartupBoostPid(pid);
+        markDeferred(/*maxDeferCount=*/60, /*fastClickToRun=*/!isBoostSleeping, /*neverSettle=*/true);
+        if (!isBoostSleeping) {
+            // Ensure our 20ms Golden-Window waiter is active even if triggered via WinEvent/sweep without ETW!
+            ScheduleClickToRunGoldenWindowInject(
+                pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, nullptr);
+        }
         return;
     }
 
@@ -1129,12 +1244,35 @@ bool IsMultiProcessGuiPid(DWORD pid) {
     return instances >= 2;
 }
 
-bool IsPidSettledOrBackingOff(DWORD pid) {
-    std::lock_guard<std::mutex> lock(g_injCacheMutex);
-    auto it = g_pidStates.find(pid);
-    if (it == g_pidStates.end()) return false;
-    if (it->second.settled) return true;
-    return it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick;
+bool IsPidSettledOrBackingOff(DWORD pid, bool verifyCreateTime) {
+    uint64_t cachedCreateTime = 0ULL;
+    bool antiCheatSkip = false;
+    bool provisionallySettled = false;
+    {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        auto it = g_pidStates.find(pid);
+        if (it == g_pidStates.end()) return false;
+        cachedCreateTime = it->second.createTime100ns;
+        antiCheatSkip    = it->second.isAntiCheatSkip;
+        provisionallySettled =
+            it->second.settled ||
+            it->second.inFlight ||
+            (it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick);
+    }
+    if (!provisionallySettled) return false;
+    if (verifyCreateTime && !antiCheatSkip && cachedCreateTime != 0ULL) {
+        const uint64_t liveCt = QueryPidCreateTime100ns(pid);
+        if (liveCt != 0ULL && liveCt != cachedCreateTime) {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            auto it = g_pidStates.find(pid);
+            if (it != g_pidStates.end() && it->second.createTime100ns == cachedCreateTime) {
+                g_pidStates.erase(it);
+                g_cigProtectedPids.erase(pid);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 LONG GetActiveCigProtectedCount() {
@@ -1233,7 +1371,7 @@ void InjectGuiProcessByPid(
     }
 
     for (DWORD targetPid : targets) {
-        if (IsPidSettledOrBackingOff(targetPid)) continue;
+        if (IsPidSettledOrBackingOff(targetPid, /*verifyCreateTime=*/true)) continue;
         auto nameIt = pidToName.find(targetPid);
         if (nameIt == pidToName.end()) continue;
         if (IsProcessExcluded(nameIt->second, userExclusions)) continue;
@@ -1255,7 +1393,7 @@ void InjectGuiProcessByPidEarly(
     const std::atomic<bool>* keepRunning)
 {
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
-    if (IsPidSettledOrBackingOff(pid)) return;
+    if (IsPidSettledOrBackingOff(pid, /*verifyCreateTime=*/true)) return;
 
     DWORD procSession = 0;
     if (!ProcessIdToSessionId(pid, &procSession) || procSession == 0) return;
@@ -1299,18 +1437,50 @@ void InjectGuiProcessByPidEarly(
         if (!isInteractiveMsi) {
             return;
         }
+    } else if (IsJavaConsoleLauncherProcessName(nameLower)) {
+        // Early-inject interactive CUI Java GUI launches (e.g. JetBrains IDE Patch Updater
+        // `com.intellij.updater.Runner` / `-Dswing.defaultlaf=...` / `patch-update\jre\bin\java.exe`)
+        // at t~10ms BEFORE awt.dll / fontmanager.dll / freetype.dll initialize and cache glyphs,
+        // while keeping headless CLI java invocations (gradle, maven, javac, -version) untouched!
+        bool isInteractiveJava = IsInteractiveJavaUiPid(pid, fullPath);
+        if (!isInteractiveJava) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractiveJava = IsInteractiveJavaUiPid(pid, fullPath);
+        }
+        if (!isInteractiveJava) {
+            return;
+        }
+    } else if (IsWinPowerShellProcessName(nameLower)) {
+        // Early-inject interactive Windows PowerShell 5.1 sessions in ultra-lightweight
+        // Console-Only Mode (zero FreeType / GDI / DWrite hooks) so PSReadLine 2.0.0's
+        // U+2189..U+FFE6 buffer-cell width bug never causes caret drift in Windows Terminal,
+        // while keeping one-shot scripts (-Command/-File/-EncodedCommand/-NonInteractive) untouched!
+        bool isInteractivePs = IsInteractiveWinPowerShellPid(pid);
+        if (!isInteractivePs) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractivePs = IsInteractiveWinPowerShellPid(pid);
+        }
+        if (!isInteractivePs) {
+            return;
+        }
     } else {
         PeExecInfo pe{};
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
             return;
         }
-        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, do NOT inject
-        // at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule our non-blocking
-        // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
-        // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
+        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, NEVER inject
+        // during early startup, MsoSplash, or hidden XLMAIN; schedule our gentle 100ms post-visible
+        // settled waiter so we attach ONLY after XLMAIN/OpusApp/PPTFrameClass is visibly shown,
+        // WM_NULL-responsive (idle message pump, Resiliency startup marker cleared), and settled!
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
-            ScheduleClickToRunGoldenWindowInject(
-                pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
+            if (!IsOfficeStartupBoostPid(pid)) {
+                ScheduleClickToRunGoldenWindowInject(
+                    pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
+            }
             return;
         }
         if (IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -1355,7 +1525,6 @@ void ScanAndInjectNewGuiProcesses(
             DWORD pid = pe.th32ProcessID;
             alivePids.insert(pid);
             if (pid <= 4 || pid == GetCurrentProcessId()) continue;
-            if (IsPidSettledOrBackingOff(pid)) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
             if (IsProcessExcluded(nameLower, userExclusions)) {
@@ -1363,6 +1532,7 @@ void ScanAndInjectNewGuiProcesses(
                 g_pidStates[pid].settled = true;
                 continue;
             }
+            if (IsPidSettledOrBackingOff(pid)) continue;
             candidates.emplace_back(pid, std::move(nameLower));
         } while (Process32NextW(snap, &pe));
     }
@@ -1421,6 +1591,25 @@ void ScanAndInjectNewGuiProcesses(
             continue;
         }
 
+        // Skip CUI/background processes that were recently scanned and still have no visible UI window
+        // (avoids re-scanning long-lived headless daemons every 2s while letting WinEvent wake up in 0ms!).
+        {
+            bool skipDeferredSweep = false;
+            {
+                std::lock_guard<std::mutex> lock(g_injCacheMutex);
+                auto it = g_pidStates.find(c.first);
+                if (it != g_pidStates.end() &&
+                    it->second.attempts == 0 &&
+                    it->second.deferredCount > 0 &&
+                    GetTickCount64() < it->second.nextRetryTick) {
+                    skipDeferredSweep = true;
+                }
+            }
+            if (skipDeferredSweep && !HasVisibleTopLevelWindowForPid(c.first)) {
+                continue;
+            }
+        }
+
         // Generalized PE-header + rendering-module classification:
         // Automatically catches EVERY freshly-launched GUI app (P4Merge, Qt apps, Chromium/Electron/CEF/
         // QtWebEngine renderers, WinUI/WPF/Win32 tools) even when launched from excluded CLI tools like git/p4/pwsh,
@@ -1428,11 +1617,13 @@ void ScanAndInjectNewGuiProcesses(
         if (IsGeneralizedGuiOrFontProcess(c.first, fullPath, true)) {
             TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
         } else {
-            // Re-check later during full reconciliation in case a launcher later loads GUI/font DLLs
+            // Defer background sweeps for 10s WITHOUT incrementing `attempts` (previously setting
+            // attempts=1 poisoned IsPidSettledOrBackingOff and blocked WinEvent EVENT_OBJECT_CREATE /
+            // EVENT_OBJECT_SHOW from injecting CUI-launched GUI apps like java.exe for 10 seconds!).
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             PidState& st = g_pidStates[c.first];
             if (st.attempts == 0) {
-                st.attempts = 1;
+                if (st.deferredCount < 1000000) st.deferredCount++;
                 st.nextRetryTick = GetTickCount64() + 10000ULL;
             }
         }

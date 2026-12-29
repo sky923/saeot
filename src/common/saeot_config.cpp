@@ -1161,9 +1161,10 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"saeot_setup.exe",
         L"saeot_tests.exe",
         // Headless CLI, build tools, indexers & background workers (never need GUI font hooks -> saves massive RAM/CPU)
+        // Note: interactive powershell.exe is selectively gated in Console-Only Mode (PSReadLine 2.0.0 caret fix),
+        // while non-interactive powershell.exe scripts (-Command/-File/-EncodedCommand/-NonInteractive) stay excluded!
         L"cmd.exe",
         L"pwsh.exe",
-        L"powershell.exe",
         L"git.exe",
         L"p4.exe",
         L"svn.exe",
@@ -1366,7 +1367,7 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
 
         // 4. Headless CLI, Build Tools & Background System Workers
         addGroup(BuiltInExclusionCategory::CliAndBackground, {
-            L"cmd.exe", L"pwsh.exe", L"powershell.exe", L"git.exe", L"p4.exe", L"svn.exe",
+            L"cmd.exe", L"pwsh.exe", L"git.exe", L"p4.exe", L"svn.exe",
             L"hg.exe", L"ssh.exe", L"node.exe", L"python.exe", L"pythonw.exe",
             L"cl.exe", L"link.exe", L"lib.exe", L"ninja.exe", L"cmake.exe", L"msbuild.exe",
             L"mspdbsrv.exe", L"searchindexer.exe", L"searchprotocolhost.exe", L"searchfilterhost.exe",
@@ -1408,6 +1409,14 @@ bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept {
 
 bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"msiexec.exe";
+}
+
+bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"java.exe";
+}
+
+bool IsWinPowerShellProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"powershell.exe";
 }
 
 bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept {
@@ -1680,8 +1689,8 @@ uint32_t ComputeOpenTypeChecksum(const uint8_t* data, size_t len) noexcept {
     return sum;
 }
 
-constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000004ULL; // v4: EBDT stripped + gasp 0x000A + Saeot Symbols (TTF/Var/TTC)
-constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000003ULL; // v3: gasp 0x000A + Saeot Symbols (TTF/Var/TTC unhinted symmetric)
+constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000005ULL; // v5: EBDT stripped + gasp 0x000A + monospace 1-cell Saeot Symbols (TTF/Var/TTC)
+constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000004ULL; // v4: gasp 0x000A + monospace 1-cell Saeot Symbols (TTF/Var/TTC unhinted symmetric)
 
 uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize, uint32_t ftLow, uint32_t ftHigh, uint64_t salt) noexcept {
     uint64_t h = 14695981039346656037ULL ^ salt;

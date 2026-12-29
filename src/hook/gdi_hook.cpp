@@ -3,6 +3,7 @@
 #include "hook_state.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_external_freetype.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_gdi_scaling.h"
 #include "../common/saeot_gsub_dlig_guard.h"
@@ -75,10 +76,12 @@ using FnCreateFontA = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWOR
 using FnGetStockObject = HGDIOBJ(WINAPI*)(int);
 using FnGetTextFaceAliasW = int(WINAPI*)(HDC, int, LPWSTR);
 using FnGetTextFaceW = int(WINAPI*)(HDC, int, LPWSTR);
+using FnGetTextMetricsW = BOOL(WINAPI*)(HDC, LPTEXTMETRICW);
 using FnDeleteObject = BOOL(WINAPI*)(HGDIOBJ);
 using FnSystemParametersInfoW      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+using FnGetSystemMetrics           = int(WINAPI*)(int);
 using FnGetThemeSysFont            = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
 using FnGetThemeFont               = HRESULT(WINAPI*)(HANDLE, HDC, int, int, int, LOGFONTW*);
 using FnGetThemeColor              = HRESULT(WINAPI*)(HANDLE, int, int, int, COLORREF*);
@@ -173,10 +176,13 @@ static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Full     = nullptr;
 static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Gdi      = nullptr;
 static FnGetTextFaceW          g_origGetTextFaceW_Full          = nullptr;
 static FnGetTextFaceW          g_origGetTextFaceW_Gdi           = nullptr;
+static FnGetTextMetricsW       g_origGetTextMetricsW_Full       = nullptr;
+static FnGetTextMetricsW       g_origGetTextMetricsW_Gdi        = nullptr;
 static FnDeleteObject          g_origDeleteObject_Gdi           = nullptr;
 static FnSystemParametersInfoW      g_origSystemParametersInfoW      = nullptr;
 static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
 static FnSystemParametersInfoForDpi g_origSystemParametersInfoForDpi = nullptr;
+static FnGetSystemMetrics           g_origGetSystemMetrics           = nullptr;
 static FnGetThemeSysFont            g_origGetThemeSysFont            = nullptr;
 static FnGetThemeFont               g_origGetThemeFont               = nullptr;
 static FnGetThemeColor              g_pGetThemeColor                 = nullptr;
@@ -288,10 +294,13 @@ static void* g_targetGetTextFaceAliasW_Full     = nullptr;
 static void* g_targetGetTextFaceAliasW_Gdi      = nullptr;
 static void* g_targetGetTextFaceW_Full          = nullptr;
 static void* g_targetGetTextFaceW_Gdi           = nullptr;
+static void* g_targetGetTextMetricsW_Full       = nullptr;
+static void* g_targetGetTextMetricsW_Gdi        = nullptr;
 static void* g_targetDeleteObject_Gdi           = nullptr;
 static void* g_targetSystemParametersInfoW      = nullptr;
 static void* g_targetSystemParametersInfoA      = nullptr;
 static void* g_targetSystemParametersInfoForDpi = nullptr;
+static void* g_targetGetSystemMetrics           = nullptr;
 static void* g_targetGetThemeSysFont            = nullptr;
 static void* g_targetGetThemeFont               = nullptr;
 static void* g_targetDrawThemeTextEx            = nullptr;
@@ -711,8 +720,10 @@ static bool DecodeDynFallbackSentinel(uint32_t gidx, uint64_t& outFaceKey, uint3
 }
 
 struct SubHfontPolicyEntry {
-    LONG                 gen    = -999999;
-    uint64_t             lfHash = 0;
+    LONG                 gen                = -999999;
+    uint64_t             lfHash             = 0;
+    BYTE                 origCharSet        = DEFAULT_CHARSET;
+    BYTE                 origPitchAndFamily = 0;
     wchar_t              origRequestedFace[LF_FACESIZE]{};
     RuntimeFontSubPolicy policy;
 };
@@ -735,13 +746,18 @@ static void RecordSubHfontPolicy(
     HFONT hf,
     LONG gen,
     const wchar_t* origRequestedFace,
-    const RuntimeFontSubPolicy& policy)
+    const RuntimeFontSubPolicy& policy,
+    BYTE origCharSet = DEFAULT_CHARSET,
+    BYTE origPitchAndFamily = 0)
 {
     const bool hasOrigFace = (origRequestedFace && origRequestedFace[0] != L'\0');
-    if (!hf || (!policy.hasPolicy && !hasOrigFace)) return;
+    const bool hasOrigMeta = (origCharSet != DEFAULT_CHARSET) || ((origPitchAndFamily & 0xF0u) != 0u);
+    if (!hf || (!policy.hasPolicy && !hasOrigFace && !hasOrigMeta)) return;
     SubHfontPolicyEntry entry{};
-    entry.gen    = gen;
-    entry.policy = policy;
+    entry.gen                = gen;
+    entry.origCharSet        = origCharSet;
+    entry.origPitchAndFamily = origPitchAndFamily;
+    entry.policy             = policy;
     LOGFONTW curLf{};
     if (GetObjectW(hf, sizeof(curLf), &curLf) == sizeof(curLf)) {
         entry.lfHash = ComputeSubHfontLfHash(curLf);
@@ -752,7 +768,7 @@ static void RecordSubHfontPolicy(
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
     if (g_subHfontPolicies.size() >= 1024u) {
         // Reclaim destroyed or stale-generation HFONTs first so live dialog/UI fonts retain their
-        // GetTextFaceAliasW original requested face name in long-running processes like explorer.exe!
+        // GetTextFaceAliasW / GetTextFaceW / GetTextMetricsW original requested metadata!
         for (auto it = g_subHfontPolicies.begin(); it != g_subHfontPolicies.end(); ) {
             if (it->second.gen != gen || GetObjectType(it->first) != OBJ_FONT) {
                 it = g_subHfontPolicies.erase(it);
@@ -791,6 +807,36 @@ static bool LookupSubHfontOrigFace(HFONT hf, LONG gen, wchar_t outFace[LF_FACESI
         }
     }
     return outFace[0] != L'\0';
+}
+
+static bool LookupSubHfontOrigMeta(HFONT hf, LONG gen, BYTE& outOrigCharSet, BYTE& outOrigPitchAndFamily) {
+    outOrigCharSet        = DEFAULT_CHARSET;
+    outOrigPitchAndFamily = 0;
+    if (!hf) return false;
+    uint64_t expectedHash = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+        auto it = g_subHfontPolicies.find(hf);
+        if (it == g_subHfontPolicies.end() || it->second.gen != gen) {
+            return false;
+        }
+        expectedHash          = it->second.lfHash;
+        outOrigCharSet        = it->second.origCharSet;
+        outOrigPitchAndFamily = it->second.origPitchAndFamily;
+    }
+    if (outOrigCharSet == DEFAULT_CHARSET && (outOrigPitchAndFamily & 0xF0u) == 0u) {
+        return false;
+    }
+    if (expectedHash != 0) {
+        LOGFONTW curLf{};
+        if (GetObjectW(hf, sizeof(curLf), &curLf) != sizeof(curLf) ||
+            ComputeSubHfontLfHash(curLf) != expectedHash) {
+            outOrigCharSet        = DEFAULT_CHARSET;
+            outOrigPitchAndFamily = 0;
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, RuntimeFontSubPolicy& outPolicy) {
@@ -858,6 +904,7 @@ static void ArmUniscribeFallbackCreateFontBypass(HDC hdc, SCRIPT_CACHE* psc) noe
         if (!HasActiveRuntimeFontSubstitution(gen)) return;
 
         // Respect explicit fallbackToSystemDefault == false (allow-missing) policies!
+        ReentrancyGuard guard;
         HFONT hf = hdc ? static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT)) : nullptr;
         wchar_t realized[LF_FACESIZE]{};
         if (hdc) {
@@ -1380,7 +1427,7 @@ static bool IsGdiFaceEligibleForSymbolAugment(
         L"emoji", L"icon", L"mdl2", L"fontawesome", L"font awesome",
         L"codicon", L"icomoon", L"nerd font", L"powerline", L"dingbat",
         L"wingding", L"webding", L"barcode", L"marlett", L"material symbols",
-        L"saeot symbols", L"segoe ui symbol", L"segoe boot"
+        L"saeot symbols", L"segoe ui symbol", L"segoe boot", L"msofp_"
     };
     for (const wchar_t* sub : kExcludedSubstrings) {
         if (low.find(sub) != std::wstring::npos) {
@@ -1633,7 +1680,8 @@ static std::shared_ptr<const AugmentedGdiSfnt> ResolveOrBuildAugmentedGdiSfnt(
         (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0) ||
+        (_wcsnicmp(effectiveFaceName, L"msofp_", 6) == 0);
 
     if (!IsGdiFaceEligibleForSymbolAugment(effectiveFaceName, isSymbolCharset, isIconFont, isSaeotSym, isSegUiSym, false)) {
         std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
@@ -1901,7 +1949,8 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0) ||
+        (_wcsnicmp(effectiveFaceName, L"msofp_", 6) == 0);
 
     {
         const LONG curGen = GetHookState().GetCurrentGeneration();
@@ -2365,6 +2414,11 @@ static HWND WINAPI Hook_CreateWindowExW(
     DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
     int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateWindowExW
+            ? g_origCreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
+            : nullptr;
+    }
     const bool isDlg = IsDialogClassNameW(lpClassName);
     const bool eligible = (hWndParent != HWND_MESSAGE) &&
                           IsEligibleTopLevelWindowStyleForGdiScaling(dwStyle, isDlg);
@@ -2378,6 +2432,11 @@ static HWND WINAPI Hook_CreateWindowExA(
     DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle,
     int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateWindowExA
+            ? g_origCreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
+            : nullptr;
+    }
     const bool isDlg = IsDialogClassNameA(lpClassName);
     const bool eligible = (hWndParent != HWND_MESSAGE) &&
                           IsEligibleTopLevelWindowStyleForGdiScaling(dwStyle, isDlg);
@@ -2390,6 +2449,11 @@ static HWND WINAPI Hook_CreateWindowExA(
 static HWND WINAPI Hook_CreateDialogParamW(
     HINSTANCE hInstance, LPCWSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateDialogParamW
+            ? g_origCreateDialogParamW(hInstance, lpTemplateName, hWndParent, lpDialogFunc, dwInitParam)
+            : nullptr;
+    }
     const bool eligible = !IsDialogResourceChildStyleW(hInstance, lpTemplateName);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origCreateDialogParamW
@@ -2400,6 +2464,11 @@ static HWND WINAPI Hook_CreateDialogParamW(
 static HWND WINAPI Hook_CreateDialogParamA(
     HINSTANCE hInstance, LPCSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateDialogParamA
+            ? g_origCreateDialogParamA(hInstance, lpTemplateName, hWndParent, lpDialogFunc, dwInitParam)
+            : nullptr;
+    }
     const bool eligible = !IsDialogResourceChildStyleA(hInstance, lpTemplateName);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origCreateDialogParamA
@@ -2410,6 +2479,11 @@ static HWND WINAPI Hook_CreateDialogParamA(
 static HWND WINAPI Hook_CreateDialogIndirectParamW(
     HINSTANCE hInstance, LPCDLGTEMPLATEW lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateDialogIndirectParamW
+            ? g_origCreateDialogIndirectParamW(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam)
+            : nullptr;
+    }
     const bool eligible = !IsDialogTemplateChildStyleSafe(lpTemplate);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origCreateDialogIndirectParamW
@@ -2420,6 +2494,11 @@ static HWND WINAPI Hook_CreateDialogIndirectParamW(
 static HWND WINAPI Hook_CreateDialogIndirectParamA(
     HINSTANCE hInstance, LPCDLGTEMPLATEA lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origCreateDialogIndirectParamA
+            ? g_origCreateDialogIndirectParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam)
+            : nullptr;
+    }
     const bool eligible = !IsDialogTemplateChildStyleSafe(reinterpret_cast<LPCDLGTEMPLATEW>(lpTemplate));
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origCreateDialogIndirectParamA
@@ -2430,6 +2509,11 @@ static HWND WINAPI Hook_CreateDialogIndirectParamA(
 static INT_PTR WINAPI Hook_DialogBoxParamW(
     HINSTANCE hInstance, LPCWSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDialogBoxParamW
+            ? g_origDialogBoxParamW(hInstance, lpTemplateName, hWndParent, lpDialogFunc, dwInitParam)
+            : -1;
+    }
     const bool eligible = !IsDialogResourceChildStyleW(hInstance, lpTemplateName);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origDialogBoxParamW
@@ -2440,6 +2524,11 @@ static INT_PTR WINAPI Hook_DialogBoxParamW(
 static INT_PTR WINAPI Hook_DialogBoxParamA(
     HINSTANCE hInstance, LPCSTR lpTemplateName, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDialogBoxParamA
+            ? g_origDialogBoxParamA(hInstance, lpTemplateName, hWndParent, lpDialogFunc, dwInitParam)
+            : -1;
+    }
     const bool eligible = !IsDialogResourceChildStyleA(hInstance, lpTemplateName);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origDialogBoxParamA
@@ -2450,6 +2539,11 @@ static INT_PTR WINAPI Hook_DialogBoxParamA(
 static INT_PTR WINAPI Hook_DialogBoxIndirectParamW(
     HINSTANCE hInstance, LPCDLGTEMPLATEW lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDialogBoxIndirectParamW
+            ? g_origDialogBoxIndirectParamW(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam)
+            : -1;
+    }
     const bool eligible = !IsDialogTemplateChildStyleSafe(lpTemplate);
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origDialogBoxIndirectParamW
@@ -2460,6 +2554,11 @@ static INT_PTR WINAPI Hook_DialogBoxIndirectParamW(
 static INT_PTR WINAPI Hook_DialogBoxIndirectParamA(
     HINSTANCE hInstance, LPCDLGTEMPLATEA lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDialogBoxIndirectParamA
+            ? g_origDialogBoxIndirectParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam)
+            : -1;
+    }
     const bool eligible = !IsDialogTemplateChildStyleSafe(reinterpret_cast<LPCDLGTEMPLATEW>(lpTemplate));
     ScopedPerWindowGdiScalingGuard guard(eligible, true);
     return g_origDialogBoxIndirectParamA
@@ -2468,33 +2567,135 @@ static INT_PTR WINAPI Hook_DialogBoxIndirectParamA(
 }
 
 static int WINAPI Hook_MessageBoxW(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, UINT uType) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxW ? g_origMessageBoxW(hWnd, lpText, lpCaption, uType) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxW ? g_origMessageBoxW(hWnd, lpText, lpCaption, uType) : 0;
 }
 
 static int WINAPI Hook_MessageBoxA(HWND hWnd, LPCSTR lpText, LPCSTR lpCaption, UINT uType) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxA ? g_origMessageBoxA(hWnd, lpText, lpCaption, uType) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxA ? g_origMessageBoxA(hWnd, lpText, lpCaption, uType) : 0;
 }
 
 static int WINAPI Hook_MessageBoxExW(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, UINT uType, WORD wLanguageId) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxExW ? g_origMessageBoxExW(hWnd, lpText, lpCaption, uType, wLanguageId) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxExW ? g_origMessageBoxExW(hWnd, lpText, lpCaption, uType, wLanguageId) : 0;
 }
 
 static int WINAPI Hook_MessageBoxExA(HWND hWnd, LPCSTR lpText, LPCSTR lpCaption, UINT uType, WORD wLanguageId) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxExA ? g_origMessageBoxExA(hWnd, lpText, lpCaption, uType, wLanguageId) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxExA ? g_origMessageBoxExA(hWnd, lpText, lpCaption, uType, wLanguageId) : 0;
 }
 
 static int WINAPI Hook_MessageBoxIndirectW(const MSGBOXPARAMSW* lpmbp) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxIndirectW ? g_origMessageBoxIndirectW(lpmbp) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxIndirectW ? g_origMessageBoxIndirectW(lpmbp) : 0;
 }
 
 static int WINAPI Hook_MessageBoxIndirectA(const MSGBOXPARAMSA* lpmbp) {
+    if (IsHookProcessTerminating()) {
+        return g_origMessageBoxIndirectA ? g_origMessageBoxIndirectA(lpmbp) : 0;
+    }
     ScopedPerWindowGdiScalingGuard guard(true, true);
     return g_origMessageBoxIndirectA ? g_origMessageBoxIndirectA(lpmbp) : 0;
+}
+
+// Resolves the best face + glyph index for an upgraded Saeot Symbol codepoint in GDI/Uniscribe:
+// Prefers the host font's own augmented symbol glyph (already 1-cell monospace-fitted and centered
+// when the host font is monospaced!) before falling back to standalone proportional "Saeot Symbols".
+static bool ResolveUpgradedSaeotSymbolFaceAndGlyph(
+    MacOSFreeTypeEngine& engine,
+    const CachedGdiFontInfo& fontInfo,
+    uint32_t cp,
+    uint64_t& symFaceCache,
+    uint64_t& outFace,
+    uint32_t& outGidx) noexcept
+{
+    outFace = 0u;
+    outGidx = 0u;
+    if (fontInfo.hasAugmentedSfnt && !fontInfo.isSegoeUiSymbol && !fontInfo.isKbdFallbackFont &&
+        !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && fontInfo.faceKey != 0u) {
+        const uint32_t hostGidx = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+        if (hostGidx != 0u && hostGidx >= fontInfo.origGlyphCount && hostGidx < fontInfo.augGlyphCount) {
+            outFace = fontInfo.faceKey;
+            outGidx = hostGidx;
+            return true;
+        }
+    }
+    if (symFaceCache == 0u) {
+        symFaceCache = engine.EnsureSaeotSymbolsFallbackFace();
+    }
+    if (symFaceCache != 0u) {
+        const uint32_t symGidx = engine.GetGlyphIndex(symFaceCache, cp);
+        if (symGidx != 0u) {
+            outFace = symFaceCache;
+            outGidx = symGidx;
+            return true;
+        }
+    }
+    return false;
+}
+
+// When a non-augmented (e.g. OTF/CFF) monospace host font falls back to standalone "Saeot Symbols"
+// in GDI/Uniscribe, computes the isotropic scale factor (and host 1-cell pixel advance) needed so
+// the symbol fits cleanly within 1 monospace cell.
+static float ComputeGdiMonospaceSymbolFitScale(
+    MacOSFreeTypeEngine& engine,
+    const CachedGdiFontInfo& fontInfo,
+    float effPpemX,
+    float effPpemY,
+    uint64_t symFace,
+    uint32_t symGidx,
+    float* outMonoCellPx = nullptr) noexcept
+{
+    if (outMonoCellPx) *outMonoCellPx = 0.0f;
+    if (fontInfo.faceKey == 0u || fontInfo.isRasterFont || fontInfo.isIconFont ||
+        fontInfo.isSaeotSymbolsFace || symFace == 0u || symFace == fontInfo.faceKey ||
+        symGidx == 0u || effPpemX < 2.0f || effPpemY < 2.0f) {
+        return 1.0f;
+    }
+
+    static constexpr uint32_t kSamples[6] = { 'A', 'M', 'W', 'i', 'l', '0' };
+    int cnt = 0;
+    int32_t minAdv = INT32_MAX;
+    int32_t maxAdv = 0;
+    int64_t sumAdv = 0;
+    for (uint32_t cp : kSamples) {
+        const uint32_t g = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+        if (g == 0u) continue;
+        auto cg = engine.RasterizeGlyph(fontInfo.faceKey, g, effPpemX, effPpemY, 0.0f, kSynthNone, false);
+        if (!cg || cg->advanceX26_6 <= 0) continue;
+        minAdv = std::min(minAdv, cg->advanceX26_6);
+        maxAdv = std::max(maxAdv, cg->advanceX26_6);
+        sumAdv += cg->advanceX26_6;
+        ++cnt;
+    }
+    if (cnt < 5 || (maxAdv - minAdv) > 64) {
+        return 1.0f;
+    }
+    const float monoCellPx = (static_cast<float>(sumAdv) / static_cast<float>(cnt)) / 64.0f;
+    if (outMonoCellPx) *outMonoCellPx = monoCellPx;
+
+    auto symCg = engine.RasterizeGlyph(symFace, symGidx, effPpemX, effPpemY, 0.0f, kSynthNone, false);
+    if (!symCg || symCg->advanceX26_6 <= 0) {
+        return 1.0f;
+    }
+    const float symAdvPx = static_cast<float>(symCg->advanceX26_6) / 64.0f;
+    return ComputeMonospaceSymbolFallbackScale(monoCellPx / effPpemX, symAdvPx / effPpemX);
 }
 
 // Unified GDI & Uniscribe macOS FreeType + Full-Color Emoji renderer.
@@ -2514,10 +2715,22 @@ static bool RenderGdiTextCore_Impl(
 {
     if (!hdc) return false;
 
-    // Only intercept display / memory bitmap DCs (never printers, metafiles, info DCs)
+    // Only intercept display / truecolor memory bitmap DCs (never printers, metafiles, info DCs,
+    // 1-bit monochrome masks such as Office Font Dropdown preview bitmaps, or <16bpp palettized bitmaps).
+    // Blitting a 32-bit DIB with A=0xFF onto a 1bpp monochrome DC maps every pixel != GetBkColor(0x00FFFFFF)
+    // to solid black ink (0), turning the entire text rect into a solid dark bar!
     DWORD objType = GetObjectType(hdc);
     if (objType != OBJ_DC && objType != OBJ_MEMDC) return false;
     if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY) return false;
+    HBITMAP hDstMemBmp = nullptr;
+    if (objType == OBJ_MEMDC) {
+        hDstMemBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+        BITMAP dstBm{};
+        if (!hDstMemBmp || GetObjectW(hDstMemBmp, sizeof(dstBm), &dstBm) != sizeof(dstBm) ||
+            dstBm.bmBitsPixel < 16) {
+            return false;
+        }
+    }
 
     // Skip non-standard mapping modes; support GM_ADVANCED scaling, oblique shear, and subpixel translation
     // (critical for Qt QWindowsFontEngine::drawGDIGlyph at 125%/150%/200% DPI & scaled GDI canvases!).
@@ -3006,16 +3219,14 @@ static bool RenderGdiTextCore_Impl(
             }
             if (uint32_t sentinelCp = DecodeSaeotSentinelGlyph(gidx)) {
                 resolvedCp = sentinelCp;
-                uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
-                if (symFace != 0) {
-                    uint32_t symGidx = engine.GetGlyphIndex(symFace, sentinelCp);
-                    if (symGidx != 0) {
-                        activeFace = symFace;
-                        gidx = symGidx;
-                        isSaeotSymGlyph = true;
-                    } else {
-                        gidx = 0;
-                    }
+                uint64_t symFaceCache = 0u;
+                uint64_t resolvedFace = 0u;
+                uint32_t resolvedGidx = 0u;
+                if (ResolveUpgradedSaeotSymbolFaceAndGlyph(
+                        engine, fontInfo, sentinelCp, symFaceCache, resolvedFace, resolvedGidx)) {
+                    activeFace = resolvedFace;
+                    gidx = resolvedGidx;
+                    isSaeotSymGlyph = true;
                 } else {
                     gidx = 0;
                 }
@@ -3389,6 +3600,22 @@ static bool RenderGdiTextCore_Impl(
                     drawY -= (botOff - scaledDescent);
                 }
             }
+        } else if (isSaeotSymGlyph && activeFace != fontInfo.faceKey && !fontInfo.isRasterFont &&
+                   cg && cg->width > 0 && cg->height > 0) {
+            float monoCellPx = 0.0f;
+            const float monoFit = ComputeGdiMonospaceSymbolFitScale(
+                engine, fontInfo, effPpemX, effPpemY, activeFace, gidx, &monoCellPx);
+            if (monoFit < 0.96f && monoCellPx >= 3.0f) {
+                const float fitPpemX = std::max(static_cast<float>(cfg.minPpem), effPpemX * monoFit);
+                const float fitPpemY = std::max(static_cast<float>(cfg.minPpem), effPpemY * monoFit);
+                if (auto fitted = engine.RasterizeGlyph(activeFace, gidx, fitPpemX, fitPpemY,
+                                                        pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
+                                                        useSubpixelY ? (baselineY + drawY) : 0.0f, skewX)) {
+                    cg = std::move(fitted);
+                    const float targetSlot = (lpDx && cellAdvX >= 3.0f) ? cellAdvX : monoCellPx;
+                    drawX += (targetSlot - static_cast<float>(cg->width)) * 0.5f - static_cast<float>(cg->bearingX);
+                }
+            }
         }
 
         if (cg) {
@@ -3599,9 +3826,8 @@ static bool RenderGdiTextCore_Impl(
     // 0xFF000000 opaque black boxes onto zero-alpha icon/glyph DIBs!
     bool dstIs32BitDib = false;
     DIBSECTION dstDs{};
-    if (objType == OBJ_MEMDC) {
-        HBITMAP hDstBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
-        if (hDstBmp && GetObjectW(hDstBmp, sizeof(DIBSECTION), &dstDs) == sizeof(DIBSECTION) &&
+    if (objType == OBJ_MEMDC && hDstMemBmp) {
+        if (GetObjectW(hDstMemBmp, sizeof(DIBSECTION), &dstDs) == sizeof(DIBSECTION) &&
             dstDs.dsBm.bmBits != nullptr && dstDs.dsBm.bmBitsPixel == 32 &&
             dstDs.dsBm.bmWidth > 0 && dstDs.dsBmih.biHeight != 0) {
             dstIs32BitDib = true;
@@ -3964,6 +4190,9 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
     FnExtTextOutW origFn,
     HDC hdc, int x, int y, UINT options, const RECT* lprect, LPCWSTR lpString, UINT c, const INT* lpDx)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, x, y, options, lprect, lpString, c, lpDx);
+    }
     auto& state = GetHookState();
     RECT conhostAdjRc{};
     bool enteredConhostRemap = false;
@@ -4141,6 +4370,9 @@ static BOOL WINAPI Dispatch_ExtTextOutA(
     FnExtTextOutA origFnA, FnExtTextOutW origFnW,
     HDC hdc, int x, int y, UINT options, const RECT* lprect, LPCSTR lpString, UINT c, const INT* lpDx)
 {
+    if (IsHookProcessTerminating()) {
+        return origFnA(hdc, x, y, options, lprect, lpString, c, lpDx);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && lpString && c > 0 && c <= 4096 && !(options & ETO_GLYPH_INDEX)) {
         int wlen = MultiByteToWideChar(CP_ACP, 0, lpString, static_cast<int>(c), nullptr, 0);
@@ -4171,6 +4403,9 @@ static BOOL WINAPI Hook_ExtTextOutA_Gdi(
 // directly, bypassing ExtTextOutW hooks unless explicitly hooked!)
 // ============================================================================
 static BOOL WINAPI Dispatch_TextOutW(FnTextOutW origFn, HDC hdc, int x, int y, LPCWSTR lpString, int c) {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, x, y, lpString, c);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && lpString && c > 0) {
         ReentrancyGuard guard;
@@ -4194,6 +4429,9 @@ static BOOL WINAPI Hook_TextOutW_Gdi(HDC hdc, int x, int y, LPCWSTR lpString, in
 }
 
 static BOOL WINAPI Dispatch_TextOutA(FnTextOutA origFn, HDC hdc, int x, int y, LPCSTR lpString, int c) {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, x, y, lpString, c);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && lpString && c > 0 && c <= 4096) {
         int wlen = MultiByteToWideChar(CP_ACP, 0, lpString, c, nullptr, 0);
@@ -4226,6 +4464,9 @@ static BOOL WINAPI Hook_TextOutA_Gdi(HDC hdc, int x, int y, LPCSTR lpString, int
 // PolyTextOutW Hook
 // ============================================================================
 static BOOL WINAPI Dispatch_PolyTextOutW(FnPolyTextOutW origFn, HDC hdc, const POLYTEXTW* ppt, int nstrings) {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, ppt, nstrings);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && ppt && nstrings > 0 && nstrings <= 256) {
         ReentrancyGuard guard;
@@ -4530,10 +4771,16 @@ static void PatchScriptPlaceForSaeotSymbols_Impl(
                 pGoffset[i].dv = 0;
             }
         } else if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (hasMeta && symFace != 0u && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f) {
-                uint32_t symGidx = engine.GetGlyphIndex(symFace, cp);
-                if (symGidx != 0u) {
-                    if (auto cg = engine.RasterizeGlyph(symFace, symGidx, meta.effPpemX, meta.effPpemY,
+            if (hasMeta && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f) {
+                uint64_t useFace = 0u;
+                uint32_t useGidx = 0u;
+                if (ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, meta.fontInfo, cp, symFace, useFace, useGidx)) {
+                    const float monoFit = (useFace != meta.fontInfo.faceKey)
+                        ? ComputeGdiMonospaceSymbolFitScale(engine, meta.fontInfo, meta.effPpemX, meta.effPpemY, useFace, useGidx)
+                        : 1.0f;
+                    const float mPpemX = meta.effPpemX * monoFit;
+                    const float mPpemY = meta.effPpemY * monoFit;
+                    if (auto cg = engine.RasterizeGlyph(useFace, useGidx, mPpemX, mPpemY,
                                                         0.0f, kSynthNone, false)) {
                         int newAdv = std::max(1, static_cast<int>(std::lround(
                             (static_cast<float>(cg->advanceX26_6) / 64.0f) / scaleX)));
@@ -4596,6 +4843,9 @@ static HRESULT WINAPI Hook_ScriptShape(
     HDC hdc, SCRIPT_CACHE* psc, const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
     SCRIPT_ANALYSIS* psa, WORD* pwOutGlyphs, WORD* pwLogClust, SCRIPT_VISATTR* psva, int* pcGlyphs)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
+    }
     HRESULT hr = g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
     if (SUCCEEDED(hr)) {
         ClearCurrentThreadUniscribeFallbackBypass();
@@ -4704,6 +4954,11 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
     const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
     WORD* pwLogClust, SCRIPT_CHARPROP* pCharProps, WORD* pwOutGlyphs, SCRIPT_GLYPHPROP* pOutGlyphProps, int* pcGlyphs)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptShapeOpenType(
+            hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+            pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
+    }
     TEXTRANGE_PROPERTIES** effectiveRangeProps = rpRangeProperties;
     std::vector<OPENTYPE_FEATURE_RECORD> modRecords;
     std::vector<TEXTRANGE_PROPERTIES> modProps;
@@ -4799,6 +5054,9 @@ static HRESULT WINAPI Hook_ScriptPlace(
     HDC hdc, SCRIPT_CACHE* psc, const WORD* pwGlyphs, int cGlyphs,
     const SCRIPT_VISATTR* psva, SCRIPT_ANALYSIS* psa, int* piAdvance, GOFFSET* pGoffset, ABC* pABC)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptPlace(hdc, psc, pwGlyphs, cGlyphs, psva, psa, piAdvance, pGoffset, pABC);
+    }
     if (!ReentrancyGuard::IsInsideHook() && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 &&
         HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
         std::vector<WORD> clean(static_cast<size_t>(cGlyphs));
@@ -4822,6 +5080,12 @@ static HRESULT WINAPI Hook_ScriptPlaceOpenType(
     const WORD* pwGlyphs, const SCRIPT_GLYPHPROP* pGlyphProps, int cGlyphs,
     int* piAdvance, GOFFSET* pGoffset, ABC* pABC)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptPlaceOpenType(
+            hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+            pwcChars, pwLogClust, pCharProps, cChars, pwGlyphs, pGlyphProps, cGlyphs,
+            piAdvance, pGoffset, pABC);
+    }
     if (!ReentrancyGuard::IsInsideHook() && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 &&
         HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
         std::vector<WORD> clean(static_cast<size_t>(cGlyphs));
@@ -4845,6 +5109,9 @@ static HRESULT WINAPI Hook_ScriptPlaceOpenType(
 }
 
 static HRESULT WINAPI Hook_ScriptFreeCache(SCRIPT_CACHE* psc) {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptFreeCache(psc);
+    }
     if (psc && *psc) {
         std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
         g_scriptCacheFontMeta.erase(*psc);
@@ -4873,6 +5140,10 @@ static HRESULT WINAPI Hook_ScriptTextOut(
     const int* piJustify,
     const GOFFSET* pGoffset)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
+                                   iReserved, pwGlyphs, cGlyphs, piAdvance, piJustify, pGoffset);
+    }
     auto& state = GetHookState();
     // Skip logical-order RTL runs (let Uniscribe reorder them safely); handle all visual/LTR/CJK/Emoji runs!
     bool isLogicalRtl = (psa && psa->fRTL && psa->fLogicalOrder);
@@ -5056,9 +5327,16 @@ static bool TryComputeUpgradedSaeotSymbolMetrics(
         (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
     if (!shouldUpgrade) return false;
 
-    const uint32_t symGidx = engine.GetGlyphIndex(ctx.symFace, cp);
-    if (symGidx == 0u) return false;
-    auto cg = engine.RasterizeGlyph(ctx.symFace, symGidx, ctx.effPpemX, ctx.effPpemY, 0.0f, kSynthNone, false);
+    uint64_t symFaceCache = ctx.symFace;
+    uint64_t useFace = 0u;
+    uint32_t useGidx = 0u;
+    if (!ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fi, cp, symFaceCache, useFace, useGidx)) {
+        return false;
+    }
+    const float monoFit = (useFace != fi.faceKey)
+        ? ComputeGdiMonospaceSymbolFitScale(engine, fi, ctx.effPpemX, ctx.effPpemY, useFace, useGidx)
+        : 1.0f;
+    auto cg = engine.RasterizeGlyph(useFace, useGidx, ctx.effPpemX * monoFit, ctx.effPpemY * monoFit, 0.0f, kSynthNone, false);
     if (!cg) return false;
 
     const int adv = std::max(1, static_cast<int>(std::lround(
@@ -5124,6 +5402,11 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
     const BYTE* pbInClass,
     SCRIPT_STRING_ANALYSIS* pssa)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptStringAnalyse(
+            hdc, pString, cString, cGlyphs, iCharset, dwFlags, iReqWidth,
+            psControl, psState, piDx, pTabdef, pbInClass, pssa);
+    }
     auto& state = GetHookState();
     if (hdc && !ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
         LastErrorGuard leGuard;
@@ -5448,6 +5731,9 @@ static HRESULT WINAPI Hook_ScriptStringOut(
     int iMaxSel,
     BOOL fDisabled)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptStringOut(ssa, iX, iY, uOptions, prc, iMinSel, iMaxSel, fDisabled);
+    }
     SsaKeycapRecord rec{};
     bool foundRec = false;
     if (ssa && !(uOptions & ETO_RTLREADING) &&
@@ -5548,6 +5834,9 @@ static HRESULT WINAPI Hook_ScriptStringOut(
 }
 
 static HRESULT WINAPI Hook_ScriptStringFree(SCRIPT_STRING_ANALYSIS* pssa) {
+    if (IsHookProcessTerminating()) {
+        return g_origScriptStringFree(pssa);
+    }
     if (pssa && *pssa && g_ssaKeycapCount.load(std::memory_order_relaxed) > 0u) {
         std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
         if (g_ssaKeycapMap.erase(*pssa) > 0u) {
@@ -5566,6 +5855,9 @@ static HRESULT WINAPI Hook_ScriptStringFree(SCRIPT_STRING_ANALYSIS* pssa) {
 static BOOL WINAPI Dispatch_ConhostPatBlt(
     FnPatBlt origFn, HDC hdc, int x, int y, int w, int h, DWORD rop)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, x, y, w, h, rop);
+    }
     if (hdc && w > 0 && h > 0 &&
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
@@ -5603,6 +5895,9 @@ static BOOL WINAPI Dispatch_ConhostBitBlt(
     FnBitBlt origFn, HDC hdcDst, int xDst, int yDst, int cx, int cy,
     HDC hdcSrc, int xSrc, int ySrc, DWORD rop)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdcDst, xDst, yDst, cx, cy, hdcSrc, xSrc, ySrc, rop);
+    }
     const bool trackActive =
         hdcDst && hdcSrc && rop == SRCCOPY && cx > 0 && cy > 0 &&
         !ReentrancyGuard::IsInsideHook() &&
@@ -5693,6 +5988,9 @@ static BOOL WINAPI Hook_BitBlt_Gdi(
 }
 
 static BOOL WINAPI Hook_DeleteDC_Gdi(HDC hdc) {
+    if (IsHookProcessTerminating()) {
+        return g_origDeleteDC_Gdi(hdc);
+    }
     if (hdc && (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
                 g_conhostHasActiveClusterOp.load(std::memory_order_acquire)))
     {
@@ -5704,6 +6002,9 @@ static BOOL WINAPI Hook_DeleteDC_Gdi(HDC hdc) {
 }
 
 static int WINAPI Hook_ConhostFillRect(HDC hdc, const RECT* lprc, HBRUSH hbr) {
+    if (IsHookProcessTerminating()) {
+        return g_origFillRect(hdc, lprc, hbr);
+    }
     if (hdc && lprc &&
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
@@ -5734,6 +6035,9 @@ static int WINAPI Hook_ConhostFillRect(HDC hdc, const RECT* lprc, HBRUSH hbr) {
 }
 
 static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
+    if (IsHookProcessTerminating()) {
+        return g_origInvertRect(hdc, lprc);
+    }
     if (hdc && lprc &&
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
@@ -5760,6 +6064,9 @@ static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
 }
 
 static BOOL WINAPI Hook_ConhostSetCaretPos(int x, int y) {
+    if (IsHookProcessTerminating()) {
+        return g_origSetCaretPos(x, y);
+    }
     if (x >= 0 &&
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
@@ -5778,6 +6085,9 @@ static inline bool IsConhostConsoleWindowHwnd(HWND hwnd) noexcept {
 }
 
 static SHORT WINAPI Hook_ConhostGetKeyState(int nVirtKey) {
+    if (IsHookProcessTerminating()) {
+        return g_origGetKeyState(nVirtKey);
+    }
     if (GetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown) && (nVirtKey == VK_SHIFT || nVirtKey == VK_LSHIFT)) {
         return static_cast<SHORT>(0x8001);
     }
@@ -5785,6 +6095,9 @@ static SHORT WINAPI Hook_ConhostGetKeyState(int nVirtKey) {
 }
 
 static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
+    if (IsHookProcessTerminating()) {
+        return g_origDispatchMessageW(lpMsg);
+    }
     if (lpMsg && lpMsg->hwnd &&
         !ReentrancyGuard::IsInsideHook() &&
         GetHookState().IsGdiActive() &&
@@ -6272,6 +6585,9 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineW(
     FnGetGlyphOutlineW origFn,
     HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive()) {
         ReentrancyGuard guard;
@@ -6313,6 +6629,9 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineA(
     FnGetGlyphOutlineA origFnA, FnGetGlyphOutlineW origFnW,
     HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
 {
+    if (IsHookProcessTerminating()) {
+        return origFnA(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && origFnW) {
         UINT wChar = uChar;
@@ -6466,6 +6785,9 @@ static bool SafeServeAugmentedGetFontData(
 static DWORD WINAPI Dispatch_GetFontData(
     FnGetFontData origFn, HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
+    }
     if (!ReentrancyGuard::IsInsideHook()) {
         auto& state = GetHookState();
         if (state.IsGdiActive()) {
@@ -6565,12 +6887,9 @@ static bool PatchGetCharWidthI_Impl(
         }
         uint64_t activeFace = 0u;
         uint32_t gidx = 0u;
+        bool isUpgradedSym = false;
         if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
-            if (symFace != 0u) {
-                gidx = engine.GetGlyphIndex(symFace, cp);
-                activeFace = symFace;
-            }
+            isUpgradedSym = ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fontInfo, cp, symFace, activeFace, gidx);
         } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
             // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
@@ -6578,7 +6897,10 @@ static bool PatchGetCharWidthI_Impl(
             gidx = g;
         }
         if (activeFace != 0u && gidx != 0u) {
-            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+            const float monoFit = (isUpgradedSym && activeFace != fontInfo.faceKey)
+                ? ComputeGdiMonospaceSymbolFitScale(engine, fontInfo, fontInfo.ppemX, fontInfo.ppem, activeFace, gidx)
+                : 1.0f;
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX * monoFit, fontInfo.ppem * monoFit,
                                                 0.0f, kSynthNone, false)) {
                 piWidths[k] = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
             }
@@ -6602,6 +6924,9 @@ static bool SafePatchGetCharWidthI(
 static BOOL WINAPI Dispatch_GetCharWidthI(
     FnGetCharWidthI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, giFirst, cgi, pgi, piWidths);
+    }
     if (!ReentrancyGuard::IsInsideHook() && hdc && piWidths && cgi > 0u && cgi <= 8192u &&
         (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
          (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
@@ -6688,12 +7013,9 @@ static bool PatchGetCharABCWidthsI_Impl(
         }
         uint64_t activeFace = 0u;
         uint32_t gidx = 0u;
+        bool isUpgradedSym = false;
         if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
-            if (symFace != 0u) {
-                gidx = engine.GetGlyphIndex(symFace, cp);
-                activeFace = symFace;
-            }
+            isUpgradedSym = ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fontInfo, cp, symFace, activeFace, gidx);
         } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
             // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
@@ -6701,7 +7023,10 @@ static bool PatchGetCharABCWidthsI_Impl(
             gidx = g;
         }
         if (activeFace != 0u && gidx != 0u) {
-            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+            const float monoFit = (isUpgradedSym && activeFace != fontInfo.faceKey)
+                ? ComputeGdiMonospaceSymbolFitScale(engine, fontInfo, fontInfo.ppemX, fontInfo.ppem, activeFace, gidx)
+                : 1.0f;
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX * monoFit, fontInfo.ppem * monoFit,
                                                 0.0f, kSynthNone, false)) {
                 const int adv = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
                 const int a   = cg->bearingX;
@@ -6729,6 +7054,9 @@ static bool SafePatchGetCharABCWidthsI(
 static BOOL WINAPI Dispatch_GetCharABCWidthsI(
     FnGetCharABCWidthsI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, giFirst, cgi, pgi, pabc);
+    }
     if (!ReentrancyGuard::IsInsideHook() && hdc && pabc && cgi > 0u && cgi <= 8192u &&
         (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
          (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
@@ -6782,6 +7110,9 @@ static void SafePatchGetGlyphIndicesW(HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi)
 static DWORD WINAPI Dispatch_GetGlyphIndicesW(
     FnGetGlyphIndicesW origFn, HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi, DWORD fl)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, lpstr, c, pgi, fl);
+    }
     DWORD res = origFn(hdc, lpstr, c, pgi, fl);
     if (res != GDI_ERROR && !ReentrancyGuard::IsInsideHook() && hdc && lpstr && pgi && c > 0 && c <= 8192 &&
         GetHookState().IsGdiActive() && IsGdiProcessEligibleForSymbolAugment()) {
@@ -6863,7 +7194,8 @@ static int QueryConhostMonospaceCellWidth(HDC hdc) noexcept {
 static BOOL WINAPI Dispatch_GetCharWidth32W(
     FnGetCharWidth32W origFn, HDC hdc, UINT iFirst, UINT iLast, LPINT lpBuffer)
 {
-    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
+    if (IsHookProcessTerminating() ||
+        GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
         !lpBuffer || !hdc || iLast < iFirst || (iLast - iFirst) > 8192u ||
         !GetHookState().IsGdiActive()) {
         return origFn(hdc, iFirst, iLast, lpBuffer);
@@ -6924,7 +7256,8 @@ static BOOL WINAPI Hook_GetCharWidth32W_Gdi(HDC hdc, UINT iFirst, UINT iLast, LP
 static BOOL WINAPI Dispatch_GetCharABCWidthsW(
     FnGetCharABCWidthsW origFn, HDC hdc, UINT uFirst, UINT uLast, LPABC lpABC)
 {
-    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
+    if (IsHookProcessTerminating() ||
+        GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
         !lpABC || !hdc || uLast < uFirst || (uLast - uFirst) > 8192u ||
         !GetHookState().IsGdiActive()) {
         return origFn(hdc, uFirst, uLast, lpABC);
@@ -6987,7 +7320,8 @@ static BOOL WINAPI Hook_GetCharABCWidthsW_Gdi(HDC hdc, UINT uFirst, UINT uLast, 
 static BOOL WINAPI Dispatch_GetTextExtentPoint32W(
     FnGetTextExtentPoint32W origFn, HDC hdc, LPCWSTR lpString, int c, LPSIZE lpSize)
 {
-    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() || IsConhostHookProcess() ||
+    if (IsHookProcessTerminating() ||
+        GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() || IsConhostHookProcess() ||
         !lpSize || !hdc || !lpString || c <= 0 || c > 8192 ||
         !QuickHasAnySaeotSymbol(lpString, c) || !GetHookState().IsGdiActive()) {
         return origFn(hdc, lpString, c, lpSize);
@@ -7031,6 +7365,9 @@ static BOOL WINAPI Dispatch_GetTextExtentExPointW(
     HDC hdc, LPCWSTR lpszString, int cchString, int nMaxExtent,
     LPINT lpnFit, LPINT lpnDx, LPSIZE lpSize)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, lpszString, cchString, nMaxExtent, lpnFit, lpnDx, lpSize);
+    }
     if (!GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) && !ReentrancyGuard::IsInsideHook() && !IsConhostHookProcess() &&
         hdc && lpszString && cchString > 0 && cchString <= 8192 &&
         GetHookState().IsGdiActive() && QuickHasAnySaeotSymbol(lpszString, cchString))
@@ -7202,21 +7539,22 @@ static bool IsCallerInConsoleDll(void* callerAddr) noexcept {
     return addr < end;
 }
 
-static inline bool IsDbcsLogFontCharSet(BYTE cs) noexcept {
-    return cs == SHIFTJIS_CHARSET || cs == HANGEUL_CHARSET ||
-           cs == JOHAB_CHARSET || cs == GB2312_CHARSET || cs == CHINESEBIG5_CHARSET;
-}
-
 static std::mutex g_subCharsetCacheMutex;
 static LONG g_subCharsetCacheGen = -999999;
 static std::unordered_map<std::wstring, bool> g_subCharsetCache;
 
-// Preserves CJK DBCS charsets (e.g. HANGEUL_CHARSET 0x81) on substituted LOGFONTs whenever the
-// target font natively supports that charset, avoiding GDI mapping DEFAULT_CHARSET -> tmCharSet=0xFE
-// which breaks CJK DBCS font-charset filters (e.g. conhost.exe / legacy DBCS apps).
+// Preserves concrete requested charsets (ANSI_CHARSET 0x00, HANGEUL_CHARSET 0x81,
+// SHIFTJIS_CHARSET 0x80, GB2312_CHARSET 0x86, CHINESEBIG5_CHARSET 0x88, EASTEUROPE/RUSSIAN/etc.)
+// on substituted LOGFONTs whenever the target font natively supports that charset, avoiding GDI
+// mapping DEFAULT_CHARSET (1) -> tmCharSet=0xFE (254) which breaks CJK DBCS font-charset filters
+// (conhost.exe) AND Microsoft Excel's GdiFontInit -> FindFontComparator font-table identity check
+// (preventing 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflows!).
 // Caller MUST hold ReentrancyGuard before invoking this helper!
 static BYTE ResolveSubLogFontCharSet(const wchar_t* targetFace, BYTE origCharSet, LONG gen) noexcept {
-    if (!targetFace || targetFace[0] == L'\0' || !IsDbcsLogFontCharSet(origCharSet)) {
+    if (!targetFace || targetFace[0] == L'\0' ||
+        origCharSet == DEFAULT_CHARSET ||
+        origCharSet == SYMBOL_CHARSET ||
+        origCharSet == OEM_CHARSET) {
         return DEFAULT_CHARSET;
     }
     std::wstring key;
@@ -7268,6 +7606,9 @@ static BYTE ResolveSubLogFontCharSet(const wchar_t* targetFace, BYTE origCharSet
 }
 
 static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, const LOGFONTW* lplf, void* callerAddr) {
+    if (IsHookProcessTerminating()) {
+        return origFn(lplf);
+    }
     if (!ReentrancyGuard::IsInsideHook() && lplf) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7287,7 +7628,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, c
             ReentrancyGuard guard;
             sub.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lplf->lfCharSet, gen);
             HFONT hf = origFn(&sub);
-            if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy, lplf->lfCharSet, lplf->lfPitchAndFamily);
             return hf;
         }
         if (!pinnedNative && ShouldClearGdiLogFontWidth(lplf->lfFaceName, lplf->lfCharSet, lplf->lfWidth, consumedBypass)) {
@@ -7315,6 +7656,9 @@ static HFONT WINAPI Hook_CreateFontIndirectW_Gdi(const LOGFONTW* lplf) {
 }
 
 static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origFn, const ENUMLOGFONTEXDVW* penumlfex, void* callerAddr) {
+    if (IsHookProcessTerminating()) {
+        return origFn(penumlfex);
+    }
     if (!ReentrancyGuard::IsInsideHook() && penumlfex) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7335,7 +7679,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
             ReentrancyGuard guard;
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
             HFONT hf = origFn(&sub);
-            if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy, lf.lfCharSet, lf.lfPitchAndFamily);
             return hf;
         }
         if (!pinnedNative && ShouldClearGdiLogFontWidth(lf.lfFaceName, lf.lfCharSet, lf.lfWidth, consumedBypass)) {
@@ -7363,6 +7707,9 @@ static HFONT WINAPI Hook_CreateFontIndirectExW_Gdi(const ENUMLOGFONTEXDVW* penum
 }
 
 static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origFn, const ENUMLOGFONTEXDVA* penumlfex, void* callerAddr) {
+    if (IsHookProcessTerminating()) {
+        return origFn(penumlfex);
+    }
     if (!ReentrancyGuard::IsInsideHook() && penumlfex) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7398,7 +7745,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                     ReentrancyGuard guard;
                     sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
                     HFONT hf = createW(&sub);
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy, lf.lfCharSet, lf.lfPitchAndFamily);
                     return hf;
                 }
             }
@@ -7424,6 +7771,9 @@ static HFONT WINAPI Hook_CreateFontIndirectExA_Gdi(const ENUMLOGFONTEXDVA* penum
 }
 
 static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
+    if (IsHookProcessTerminating()) {
+        return origFn(i);
+    }
     // Only intercept legacy Win32 UI font stock objects (never brushes/pens/palettes or OEM_FIXED_FONT raster!)
     const bool isGuiVarFont = (i == DEFAULT_GUI_FONT || i == ANSI_VAR_FONT || i == SYSTEM_FONT || i == DEVICE_DEFAULT_FONT);
     const bool isFixedFont  = (i == ANSI_FIXED_FONT || i == SYSTEM_FIXED_FONT);
@@ -7483,7 +7833,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
         // Clear legacy raster .FON lfWidth (e.g. SYSTEM_FONT w=7/9, ANSI_VAR_FONT w=9) & raster precision
         // so scalable CJK/proportional TrueType targets never get horizontally squished!
         sub.lfWidth          = 0;
-        sub.lfCharSet        = DEFAULT_CHARSET;
+        sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
         sub.lfOutPrecision   = OUT_DEFAULT_PRECIS;
         sub.lfPitchAndFamily = isFixedFont
             ? static_cast<BYTE>(FIXED_PITCH | FF_MODERN)
@@ -7535,7 +7885,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
             entry.targetFace = target;
             if (entry.hFont) {
                 protectStockHfontLocked(entry.hFont);
-                RecordSubHfontPolicy(entry.hFont, gen, origFace.c_str(), stockPolicy);
+                RecordSubHfontPolicy(entry.hFont, gen, origFace.c_str(), stockPolicy, lf.lfCharSet, lf.lfPitchAndFamily);
             }
             return entry.hFont ? static_cast<HGDIOBJ>(entry.hFont) : origObj;
         }
@@ -7547,7 +7897,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
     HFONT hf = createW ? createW(&sub) : CreateFontIndirectW(&sub);
     if (!hf) return origObj;
     protectStockHfontLocked(hf);
-    RecordSubHfontPolicy(hf, gen, origFace.c_str(), stockPolicy);
+    RecordSubHfontPolicy(hf, gen, origFace.c_str(), stockPolicy, lf.lfCharSet, lf.lfPitchAndFamily);
     g_stockFontCache.push_back(CachedStockSubFont{ i, gen, target, hf });
     return hf;
 }
@@ -7565,6 +7915,9 @@ static HGDIOBJ WINAPI Hook_GetStockObject_Gdi(int i) {
 // dialog template (such as ko-KR comctl32/shell32 "맑은 고딕" Properties sheets!) and rejects/deletes the font
 // (falling back to SYSTEM_FONT!) if GetTextFaceAliasW() does not match the template's requested face name!
 static int WINAPI Dispatch_GetTextFaceAliasW(FnGetTextFaceAliasW origFn, HDC hdc, int c, LPWSTR lpName) {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, c, lpName);
+    }
     if (!ReentrancyGuard::IsInsideHook() && hdc) {
         auto& state = GetHookState();
         if (state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
@@ -7604,12 +7957,18 @@ static int WINAPI Hook_GetTextFaceAliasW_Gdi(HDC hdc, int c, LPWSTR lpName) {
     return Dispatch_GetTextFaceAliasW(g_origGetTextFaceAliasW_Gdi, hdc, c, lpName);
 }
 
-// Conhost-only GetTextFaceW parity hook: conhost.exe!GdiEngine::_DoUpdateFont calls GetTextFaceW
-// after CreateFontIndirectW to store its realized console face name and pass it to console.dll.
-// Returning the original requested face name for substituted HFONTs prevents conhost from leaking
-// a non-TrueTypeFont substituted face into Properties / HKCU\Console while saeot's internal
-// ResolveGdiFont (inside ReentrancyGuard) continues seeing the true physical substituted font!
-static int WINAPI Dispatch_ConhostGetTextFaceW(FnGetTextFaceW origFn, HDC hdc, int c, LPWSTR lpName) {
+// Conhost & Microsoft Office GetTextFaceW parity hook:
+// - conhost.exe!GdiEngine::_DoUpdateFont calls GetTextFaceW after CreateFontIndirectW to store its
+//   realized console face name and pass it to console.dll.
+// - Microsoft Excel (GdiFontInit -> CompareLogFont) calls GetTextFaceW right after CreateFontIndirectW
+//   and enters a 5-retry ANSI/OEM/SYMBOL fallback loop if GetTextFaceW does not match the requested
+//   face name.
+// Returning the original requested face name for substituted HFONTs satisfies both apps while saeot's
+// internal ResolveGdiFont (inside ReentrancyGuard) continues seeing the true physical substituted font!
+static int WINAPI Dispatch_GetTextFaceW_OrigParity(FnGetTextFaceW origFn, HDC hdc, int c, LPWSTR lpName) {
+    if (IsHookProcessTerminating()) {
+        return origFn(hdc, c, lpName);
+    }
     if (!ReentrancyGuard::IsInsideHook() && hdc) {
         auto& state = GetHookState();
         if (state.IsGdiActive()) {
@@ -7642,16 +8001,58 @@ static int WINAPI Dispatch_ConhostGetTextFaceW(FnGetTextFaceW origFn, HDC hdc, i
 }
 
 static int WINAPI Hook_GetTextFaceW_Full(HDC hdc, int c, LPWSTR lpName) {
-    return Dispatch_ConhostGetTextFaceW(g_origGetTextFaceW_Full, hdc, c, lpName);
+    return Dispatch_GetTextFaceW_OrigParity(g_origGetTextFaceW_Full, hdc, c, lpName);
 }
 
 static int WINAPI Hook_GetTextFaceW_Gdi(HDC hdc, int c, LPWSTR lpName) {
-    return Dispatch_ConhostGetTextFaceW(g_origGetTextFaceW_Gdi, hdc, c, lpName);
+    return Dispatch_GetTextFaceW_OrigParity(g_origGetTextFaceW_Gdi, hdc, c, lpName);
+}
+
+// Microsoft Office GetTextMetricsW metadata parity hook:
+// Preserves originally requested tmCharSet and upper family nibble of tmPitchAndFamily for substituted
+// HFONTs so Excel's GdiFontInit -> FindFontComparator always matches the table entry it just created
+// (even when a DBCS source font substitutes to a Latin-only target or FF_SWISS substitutes to FF_DONTCARE),
+// preventing 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflows while keeping all geometric
+// metrics (tmHeight/tmAscent/tmDescent/tmAveCharWidth/etc.) 100% authentic from the substituted font.
+static BOOL WINAPI Dispatch_GetTextMetricsW_OfficeParity(FnGetTextMetricsW origFn, HDC hdc, LPTEXTMETRICW lptm) {
+    if (IsHookProcessTerminating() || ReentrancyGuard::IsInsideHook()) {
+        return origFn(hdc, lptm);
+    }
+    ReentrancyGuard guard;
+    const BOOL ok = origFn(hdc, lptm);
+    if (ok && lptm && hdc) {
+        auto& state = GetHookState();
+        if (state.IsGdiActive()) {
+            const LONG gen = state.GetCurrentGeneration();
+            LastErrorGuard leGuard;
+            if (HasActiveRuntimeFontSubstitution(gen)) {
+                HFONT hf = reinterpret_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+                BYTE origCharSet = DEFAULT_CHARSET;
+                BYTE origPitchAndFamily = 0;
+                if (hf && LookupSubHfontOrigMeta(hf, gen, origCharSet, origPitchAndFamily)) {
+                    ApplyOfficeSubFontTextMetricsParity(
+                        lptm->tmCharSet, lptm->tmPitchAndFamily, origCharSet, origPitchAndFamily);
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_GetTextMetricsW_Full(HDC hdc, LPTEXTMETRICW lptm) {
+    return Dispatch_GetTextMetricsW_OfficeParity(g_origGetTextMetricsW_Full, hdc, lptm);
+}
+
+static BOOL WINAPI Hook_GetTextMetricsW_Gdi(HDC hdc, LPTEXTMETRICW lptm) {
+    return Dispatch_GetTextMetricsW_OfficeParity(g_origGetTextMetricsW_Gdi, hdc, lptm);
 }
 
 // Preserves Win32's stock-object DeleteObject() no-op contract for substituted GetStockObject() HFONTs.
 // Fast path: 1 atomic acquire load when no stock font was substituted; 8 L1-resident pointer checks otherwise (zero locks!).
 static BOOL WINAPI Hook_DeleteObject_Gdi(HGDIOBJ ho) {
+    if (IsHookProcessTerminating()) {
+        return g_origDeleteObject_Gdi(ho);
+    }
     if (ho && g_hasProtectedStockHfonts.load(std::memory_order_acquire)) {
         for (size_t k = 0; k < kProtectedStockHfontSlots; ++k) {
             if (g_protectedStockHfonts[k].load(std::memory_order_relaxed) == ho) {
@@ -7677,6 +8078,11 @@ static HFONT WINAPI Dispatch_CreateFontW(
     DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
     LPCWSTR pszFaceName, void* callerAddr)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                      bItalic, bUnderline, bStrikeOut, iCharSet,
+                      iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
+    }
     if (!ReentrancyGuard::IsInsideHook()) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7696,7 +8102,8 @@ static HFONT WINAPI Dispatch_CreateFontW(
             HFONT hf = origFn(cHeight, 0, cEscapement, cOrientation, cWeight,
                               bItalic, bUnderline, bStrikeOut, effCs,
                               iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-            if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy,
+                                         static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily));
             return hf;
         }
         const int effWidth = (!pinnedNative && ShouldClearGdiLogFontWidth(pszFaceName, static_cast<BYTE>(iCharSet), cWidth, consumedBypass)) ? 0 : cWidth;
@@ -7723,6 +8130,9 @@ static HFONT WINAPI Hook_CreateFontW_Gdi(
 }
 
 static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, const LOGFONTA* lplf, void* callerAddr) {
+    if (IsHookProcessTerminating()) {
+        return origFn(lplf);
+    }
     if (!ReentrancyGuard::IsInsideHook() && lplf) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7757,7 +8167,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     ReentrancyGuard guard;
                     sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lplf->lfCharSet, gen);
                     HFONT hf = createW(&sub);
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy, lplf->lfCharSet, lplf->lfPitchAndFamily);
                     return hf;
                 }
             }
@@ -7789,6 +8199,11 @@ static HFONT WINAPI Dispatch_CreateFontA(
     DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
     LPCSTR pszFaceName, void* callerAddr)
 {
+    if (IsHookProcessTerminating()) {
+        return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                      bItalic, bUnderline, bStrikeOut, iCharSet,
+                      iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
+    }
     if (!ReentrancyGuard::IsInsideHook()) {
         if (IsCallerInConsoleDll(callerAddr)) {
             ReentrancyGuard guard;
@@ -7812,7 +8227,8 @@ static HFONT WINAPI Dispatch_CreateFontA(
                     HFONT hf = createW(cHeight, 0, cEscapement, cOrientation, cWeight,
                                        bItalic, bUnderline, bStrikeOut, effCs,
                                        iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy,
+                                                 static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily));
                     return hf;
                 }
             }
@@ -7919,7 +8335,7 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
         !target.empty() && target.size() < LF_FACESIZE) {
         wcsncpy_s(lf.lfFaceName, target.c_str(), _TRUNCATE);
         lf.lfWidth   = 0;
-        lf.lfCharSet = DEFAULT_CHARSET;
+        lf.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
         modified = true;
     } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
         lf.lfWidth = 0;
@@ -7953,7 +8369,7 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
         if (alen > 1) {
             strncpy_s(lf.lfFaceName, ansiBuf, _TRUNCATE);
             lf.lfWidth   = 0;
-            lf.lfCharSet = DEFAULT_CHARSET;
+            lf.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
             modified = true;
         }
     } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
@@ -7973,8 +8389,43 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
     return modified;
 }
 
+static bool PatchJavaFontSmoothingSpi(UINT uiAction, PVOID pvParam) noexcept {
+    if (!pvParam) return false;
+    if (uiAction != SPI_GETFONTSMOOTHING && uiAction != SPI_GETFONTSMOOTHINGTYPE) {
+        return false;
+    }
+    // Only applies inside Java AWT/Swing/JetBrains Runtime processes (awt.dll loaded).
+    // When saeot disables system ClearType (FE_FONTSMOOTHINGSTANDARD), OpenJDK WDesktopProperties
+    // maps standard smoothing to VALUE_TEXT_ANTIALIAS_GASP, which disables alpha-blending for
+    // Arial/Gulim/Tahoma/Verdana at 9-17px (forcing 1-bit monochrome in JetBrains Patch Updater!).
+    // Reporting FE_FONTSMOOTHINGCLEARTYPE activates Java2D's 8-bit antialiased pipeline for every
+    // font and size while our external FreeType hook (freetype_hook.cpp) renders fringe-free macOS
+    // grayscale (or configured Light LCD) with unhinted outlines, stem darkening & optical LUT!
+    if (!GetModuleHandleW(L"awt.dll")) {
+        return false;
+    }
+    auto& state = GetHookState();
+    if (!state.IsExternalFreeTypeActive()) {
+        return false;
+    }
+    const SaeotConfig cfg = state.GetEffectiveConfig();
+    if (!ShouldPresentClearTypeToJavaAwt(cfg)) {
+        return false;
+    }
+    if (uiAction == SPI_GETFONTSMOOTHING) {
+        *reinterpret_cast<BOOL*>(pvParam) = TRUE;
+        return true;
+    }
+    if (uiAction == SPI_GETFONTSMOOTHINGTYPE) {
+        *reinterpret_cast<UINT*>(pvParam) = FE_FONTSMOOTHINGCLEARTYPE;
+        return true;
+    }
+    return false;
+}
+
 static void PatchSpiOutputW(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (PatchJavaFontSmoothingSpi(uiAction, pvParam)) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
@@ -8001,6 +8452,7 @@ static void PatchSpiOutputW(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u)
 
 static void PatchSpiOutputA(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (PatchJavaFontSmoothingSpi(uiAction, pvParam)) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
@@ -8026,6 +8478,9 @@ static void PatchSpiOutputA(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u)
 }
 
 static BOOL WINAPI Hook_SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
+    if (IsHookProcessTerminating()) {
+        return g_origSystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni);
+    }
     BOOL ok = g_origSystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni);
     if (ok) {
         PatchSpiOutputW(uiAction, pvParam, 0u);
@@ -8034,6 +8489,9 @@ static BOOL WINAPI Hook_SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID
 }
 
 static BOOL WINAPI Hook_SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
+    if (IsHookProcessTerminating()) {
+        return g_origSystemParametersInfoA(uiAction, uiParam, pvParam, fWinIni);
+    }
     BOOL ok = g_origSystemParametersInfoA(uiAction, uiParam, pvParam, fWinIni);
     if (ok) {
         PatchSpiOutputA(uiAction, pvParam, 0u);
@@ -8042,6 +8500,9 @@ static BOOL WINAPI Hook_SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID
 }
 
 static BOOL WINAPI Hook_SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni, UINT dpi) {
+    if (IsHookProcessTerminating()) {
+        return g_origSystemParametersInfoForDpi(uiAction, uiParam, pvParam, fWinIni, dpi);
+    }
     BOOL ok = g_origSystemParametersInfoForDpi(uiAction, uiParam, pvParam, fWinIni, dpi);
     if (ok) {
         PatchSpiOutputW(uiAction, pvParam, dpi);
@@ -8049,7 +8510,53 @@ static BOOL WINAPI Hook_SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, 
     return ok;
 }
 
+static bool IsOfficeFontDropdownBitmapCacheInitStack() noexcept {
+    HMODULE hMso98 = GetModuleHandleW(L"mso98win32client.dll");
+    HMODULE hMso40 = GetModuleHandleW(L"mso40uiwin32client.dll");
+    if (!hMso98 || !hMso40) return false;
+
+    void* frames[12]{};
+    const USHORT n = CaptureStackBackTrace(1, static_cast<DWORD>(_countof(frames)), frames, nullptr);
+    if (n == 0) return false;
+
+    const void* frameMods[12]{};
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE hMod = nullptr;
+        if (frames[i] &&
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                static_cast<LPCWSTR>(frames[i]), &hMod)) {
+            frameMods[i] = hMod;
+        }
+    }
+    return ShouldBypassOfficeFontBitmapCacheFromStack(frameMods, n, hMso98, hMso40);
+}
+
+// Microsoft Office's Font Dropdown (Excel/Word/PowerPoint/Outlook/OneNote/etc. via mso98win32client.dll)
+// caches local font previews in a legacy 1-bit monochrome bitmap (`CreateBitmap(390, 30, 1, 1)` + `fbc*.tmp`)
+// unless `GetSystemMetrics(SM_REMOTESESSION)` is non-zero, in which case Office switches to its built-in
+// 32-bit direct-draw `ExtTextOutW(destDC, ...)` path. Scoping this hook strictly to Office processes AND
+// verifying the `mso98win32client.dll` <- `mso40uiwin32client.dll` NetUI paint call stack upgrades every
+// local font name in the Font Dropdown from jagged 1-bit bi-level pixels to crisp anti-aliased FreeType
+// rendering with zero impact on Office tooltips, animations, or non-Office processes.
+static int WINAPI Hook_GetSystemMetrics(int nIndex) {
+    if (nIndex == SM_REMOTESESSION &&
+        !IsHookProcessTerminating() &&
+        GetHookState().IsGdiActive() &&
+        !ReentrancyGuard::IsInsideHook()) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        if (IsOfficeFontDropdownBitmapCacheInitStack()) {
+            return 1;
+        }
+    }
+    return g_origGetSystemMetrics ? g_origGetSystemMetrics(nIndex) : 0;
+}
+
 static HRESULT WINAPI Hook_GetThemeSysFont(HANDLE hTheme, int iFontId, LOGFONTW* plf) {
+    if (IsHookProcessTerminating()) {
+        return g_origGetThemeSysFont(hTheme, iFontId, plf);
+    }
     HRESULT hr = g_origGetThemeSysFont(hTheme, iFontId, plf);
     if (SUCCEEDED(hr) && plf && !ReentrancyGuard::IsInsideHook()) {
         WinUiFontComponent comp = WinUiFontComponent::Message;
@@ -8079,6 +8586,9 @@ static HRESULT WINAPI Hook_GetThemeSysFont(HANDLE hTheme, int iFontId, LOGFONTW*
 }
 
 static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int iStateId, int iPropId, LOGFONTW* pFont) {
+    if (IsHookProcessTerminating()) {
+        return g_origGetThemeFont(hTheme, hdc, iPartId, iStateId, iPropId, pFont);
+    }
     HRESULT hr = g_origGetThemeFont(hTheme, hdc, iPartId, iStateId, iPropId, pFont);
     // NEVER touch TMT_GLYPHFONT (2600 = Marlett / icon glyph fonts)!
     if (SUCCEEDED(hr) && pFont && iPropId != 2600 /*TMT_GLYPHFONT*/ && !ReentrancyGuard::IsInsideHook()) {
@@ -8111,7 +8621,7 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                             !target.empty() && target.size() < LF_FACESIZE) {
                             wcsncpy_s(pFont->lfFaceName, target.c_str(), _TRUNCATE);
                             pFont->lfWidth   = 0;
-                            pFont->lfCharSet = DEFAULT_CHARSET;
+                            pFont->lfCharSet = ResolveSubLogFontCharSet(target.c_str(), pFont->lfCharSet, gen);
                         } else if (pFont->lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
                             pFont->lfWidth = 0;
                         }
@@ -8292,6 +8802,9 @@ static HRESULT WINAPI Hook_DrawThemeTextEx(
     HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
     LPCWSTR pszText, int cchText, DWORD dwTextFlags, LPRECT pRect, const DTTOPTS* pOptions)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions);
+    }
     if (TryRenderThemeTextWithColorEmoji(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions, 0u)) {
         return S_OK;
     }
@@ -8302,6 +8815,9 @@ static HRESULT WINAPI Hook_DrawThemeText(
     HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
     LPCWSTR pszText, int cchText, DWORD dwTextFlags, DWORD dwTextFlags2, LPCRECT pRect)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, dwTextFlags2, pRect);
+    }
     if (TryRenderThemeTextWithColorEmoji(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, nullptr, dwTextFlags2)) {
         return S_OK;
     }
@@ -8500,6 +9016,10 @@ bool InstallGdiHooks() {
                                 reinterpret_cast<void**>(&g_origSystemParametersInfoForDpi), g_targetSystemParametersInfoForDpi);
         }
         const std::wstring curProc = GetCurrentProcessNameLower();
+        if (IsOfficeClickToRunAppProcessName(curProc) && !g_targetGetSystemMetrics) {
+            CreateAndEnableHook(GetProcAddress(hUser, "GetSystemMetrics"), &Hook_GetSystemMetrics,
+                                reinterpret_cast<void**>(&g_origGetSystemMetrics), g_targetGetSystemMetrics);
+        }
         const bool isShellLegacyHost = IsCurrentProcessShellLegacyDialogHost();
         const bool isSelfTest = (curProc == L"saeot_tests.exe");
         const bool isDisallowedGdiScaleProc = !isSelfTest && !isShellLegacyHost && IsCurrentProcessDisallowedForGdiScaling();
@@ -8573,12 +9093,41 @@ bool InstallGdiHooks() {
         }
     }
 
+    // Conhost & Microsoft Office GetTextFaceW / GetTextMetricsW metadata parity hooks
+    const bool isConhostProc = IsConhostHookProcess();
+    const bool isOfficeProc  = IsCurrentProcessOfficeClickToRun();
+    if (isConhostProc || isOfficeProc) {
+        if (hFull) {
+            if (!g_targetGetTextFaceW_Full) {
+                CreateAndEnableHook(GetProcAddress(hFull, "GetTextFaceW"), &Hook_GetTextFaceW_Full,
+                                    reinterpret_cast<void**>(&g_origGetTextFaceW_Full), g_targetGetTextFaceW_Full);
+            }
+            if (isOfficeProc && !g_targetGetTextMetricsW_Full) {
+                CreateAndEnableHook(GetProcAddress(hFull, "GetTextMetricsW"), &Hook_GetTextMetricsW_Full,
+                                    reinterpret_cast<void**>(&g_origGetTextMetricsW_Full), g_targetGetTextMetricsW_Full);
+            }
+        }
+        if (hGdi) {
+            auto hookParityIfDistinct = [&](const char* name, void* fullTarget, void* detour, void** orig, void*& slot) {
+                if (slot) return;
+                void* p = reinterpret_cast<void*>(GetProcAddress(hGdi, name));
+                if (p && p != fullTarget) {
+                    CreateAndEnableHook(p, detour, orig, slot);
+                }
+            };
+            hookParityIfDistinct("GetTextFaceW", g_targetGetTextFaceW_Full, &Hook_GetTextFaceW_Gdi,
+                                 reinterpret_cast<void**>(&g_origGetTextFaceW_Gdi), g_targetGetTextFaceW_Gdi);
+            if (isOfficeProc) {
+                hookParityIfDistinct("GetTextMetricsW", g_targetGetTextMetricsW_Full, &Hook_GetTextMetricsW_Gdi,
+                                     reinterpret_cast<void**>(&g_origGetTextMetricsW_Gdi), g_targetGetTextMetricsW_Gdi);
+            }
+        }
+    }
+
     // Conhost-only caret / selection / dirty-rect BitBlt / IME caret synchronization
     // (never installed in any process other than conhost.exe / OpenConsole.exe!)
-    if (IsConhostHookProcess()) {
+    if (isConhostProc) {
         if (hFull) {
-            CreateAndEnableHook(GetProcAddress(hFull, "GetTextFaceW"), &Hook_GetTextFaceW_Full,
-                                reinterpret_cast<void**>(&g_origGetTextFaceW_Full), g_targetGetTextFaceW_Full);
             CreateAndEnableHook(GetProcAddress(hFull, "PatBlt"), &Hook_PatBlt_Full,
                                 reinterpret_cast<void**>(&g_origPatBlt_Full), g_targetPatBlt_Full);
             CreateAndEnableHook(GetProcAddress(hFull, "BitBlt"), &Hook_BitBlt_Full,
@@ -8591,8 +9140,6 @@ bool InstallGdiHooks() {
                     CreateAndEnableHook(p, detour, orig, slot);
                 }
             };
-            hookGdiIfDistinct("GetTextFaceW", g_targetGetTextFaceW_Full, &Hook_GetTextFaceW_Gdi,
-                              reinterpret_cast<void**>(&g_origGetTextFaceW_Gdi), g_targetGetTextFaceW_Gdi);
             hookGdiIfDistinct("PatBlt", g_targetPatBlt_Full, &Hook_PatBlt_Gdi,
                               reinterpret_cast<void**>(&g_origPatBlt_Gdi), g_targetPatBlt_Gdi);
             hookGdiIfDistinct("BitBlt", g_targetBitBlt_Full, &Hook_BitBlt_Gdi,
@@ -8651,6 +9198,8 @@ void UninstallGdiHooks() {
     rem(g_targetBitBlt_Full);
     rem(g_targetPatBlt_Gdi);
     rem(g_targetPatBlt_Full);
+    rem(g_targetGetTextMetricsW_Gdi);
+    rem(g_targetGetTextMetricsW_Full);
     rem(g_targetGetTextFaceW_Gdi);
     rem(g_targetGetTextFaceW_Full);
     for (size_t i = 0; i < 7u; ++i) {
@@ -8666,6 +9215,7 @@ void UninstallGdiHooks() {
     rem(g_targetGetThemeFont);
     rem(g_targetGetThemeSysFont);
     g_pGetThemeColor = nullptr;
+    rem(g_targetGetSystemMetrics);
     rem(g_targetSystemParametersInfoForDpi);
     rem(g_targetSystemParametersInfoA);
     rem(g_targetSystemParametersInfoW);

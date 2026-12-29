@@ -5,6 +5,7 @@
 
 namespace saeot::hook {
 
+std::atomic<bool> g_hookProcessTerminating{ false };
 static std::atomic<DWORD> g_hookTlsSlot{ TLS_OUT_OF_INDEXES };
 static std::atomic<DWORD> g_hookTlsSlot2{ TLS_OUT_OF_INDEXES };
 static HookRuntimeState g_hookState;
@@ -199,6 +200,7 @@ void HookRuntimeState::TryReconnectSharedIfNeeded() noexcept {
 }
 
 static bool IsGlobalActive(HookRuntimeState& s) noexcept {
+    if (IsHookProcessTerminating()) return false;
     if (s.shuttingDown.load(std::memory_order_relaxed)) return false;
     if (!s.localEnabled.load(std::memory_order_relaxed)) return false;
     if (s.userExcludedLive.load(std::memory_order_relaxed)) return false;
@@ -293,10 +295,20 @@ bool HookRuntimeState::IsGdiPlusActive() noexcept {
     return GetEffectiveConfig().hookGdiPlus != 0;
 }
 
+bool HookRuntimeState::IsExternalFreeTypeActive() noexcept {
+    if (!IsGlobalActive(*this)) return false;
+    const SaeotConfig cfg = GetEffectiveConfig();
+    return (cfg.hookGdi != 0 || cfg.hookDirectWrite != 0 || cfg.hookGdiPlus != 0);
+}
+
 bool HookRuntimeState::IsTitlebarOverlayActive() noexcept {
     if (!IsGlobalActive(*this)) return false;
     SaeotConfig cfg = GetEffectiveConfig();
     return cfg.hookGdi != 0 && cfg.enableTitlebarEmoji != 0;
+}
+
+bool HookRuntimeState::IsPsReadLineCompatActive() noexcept {
+    return IsGlobalActive(*this);
 }
 
 void HookRuntimeState::FlushTelemetryNow() noexcept {
@@ -326,6 +338,10 @@ void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
     if (dw == 1 || (dw & 31u) == 0) {
         FlushTelemetryNow();
     }
+}
+
+void HookRuntimeState::RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept {
+    RecordGdiCall(glyphCount);
 }
 
 void HookRuntimeState::RecordEbdtMirrorRedirect() noexcept {

@@ -2747,6 +2747,108 @@ static BuiltGlyph ScaleBuiltGlyph(const BuiltGlyph& src, float scale) {
     return out;
 }
 
+// Scales and symmetrically centers a built Saeot Symbol glyph inside a 1-cell monospace advance
+// width (`monoCellAdv` in host font design units). Isotropically shrinks contours when their
+// natural width exceeds 90% of the monospace cell so 1-cell layout advances never inflate into
+// 2 cells in Notepad/RichEdit GDI-compatible placement or drift carets in Windows Terminal.
+static BuiltGlyph ScaleBuiltGlyphForMonospace(const BuiltGlyph& src, float upemScale, uint16_t monoCellAdv) {
+    BuiltGlyph out;
+    out.advanceWidth = monoCellAdv;
+    if (src.contours.empty() || monoCellAdv == 0u) {
+        return out;
+    }
+
+    float minX =  1e9f, maxX = -1e9f;
+    float minY =  1e9f, maxY = -1e9f;
+    bool hasPts = false;
+    for (const auto& c : src.contours) {
+        if (c.size() < 3) continue;
+        for (const auto& p : c) {
+            minX = std::min(minX, p.x);
+            maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y);
+            maxY = std::max(maxY, p.y);
+            hasPts = true;
+        }
+    }
+    if (!hasPts || maxX <= minX) {
+        return out;
+    }
+
+    const float natW       = (maxX - minX) * upemScale;
+    const float maxInkW    = static_cast<float>(monoCellAdv) * 0.90f;
+    const float fitFactor  = (natW > maxInkW && natW > 1e-3f) ? (maxInkW / natW) : 1.0f;
+    const float finalScale = upemScale * fitFactor;
+
+    const float srcCenterX = 0.5f * (minX + maxX);
+    const float dstCenterX = 0.5f * static_cast<float>(monoCellAdv);
+    // Keep vertical anchor near cap-height midline when isotropically scaled down,
+    // and exact identity (p.y * upemScale) whenever fitFactor == 1.0f.
+    const float anchorY    = 0.44f * (minY + maxY);
+    const float dstAnchorY = anchorY * upemScale;
+
+    out.contours.reserve(src.contours.size());
+    for (const auto& c : src.contours) {
+        Contour sc;
+        sc.reserve(c.size());
+        for (const auto& p : c) {
+            const float sx = std::clamp((p.x - srcCenterX) * finalScale + dstCenterX, -30000.0f, 30000.0f);
+            const float sy = std::clamp((p.y - anchorY) * finalScale + dstAnchorY,    -30000.0f, 30000.0f);
+            sc.push_back({ sx, sy, p.onCurve });
+        }
+        out.contours.push_back(std::move(sc));
+    }
+    return out;
+}
+
+static uint16_t ReadAdvanceWidthFromHmtx(
+    const uint8_t* hmtx,
+    uint16_t oldNumHMet,
+    uint16_t gid) noexcept
+{
+    if (!hmtx || oldNumHMet == 0u) return 0u;
+    const uint16_t idx = (gid < oldNumHMet) ? gid : static_cast<uint16_t>(oldNumHMet - 1u);
+    return ReadBE16(hmtx + static_cast<size_t>(idx) * 4u);
+}
+
+// Detects whether a host TrueType face is monospaced (pure Latin monospace like Consolas/Cascadia/
+// Courier/Intel One Mono OR CJK 1:2 monospace like Jetendard/D2Coding/GulimChe/MS Gothic/SimSun)
+// directly from hmtx ASCII sample advances, independent of post.isFixedPitch quirks.
+// Returns the 1-cell design advance width (> 0) for monospaced faces, or 0 for proportional faces.
+static uint16_t DetectMonospaceCellAdvance(
+    const std::map<uint32_t, uint16_t>& cpToGid,
+    const uint8_t* hmtx,
+    uint16_t oldNumHMet,
+    uint16_t oldNumGlyphs,
+    uint16_t hostUpem) noexcept
+{
+    if (!hmtx || oldNumHMet == 0u || hostUpem == 0u) return 0u;
+    static constexpr uint32_t kSamples[] = {
+        'A', 'M', 'W', 'i', 'l', 'I', '0', 'a', 'e', 'm'
+    };
+    uint32_t count = 0u;
+    uint16_t minAw = 65535u;
+    uint16_t maxAw = 0u;
+    uint32_t sumAw = 0u;
+    for (uint32_t cp : kSamples) {
+        auto it = cpToGid.find(cp);
+        if (it == cpToGid.end()) continue;
+        const uint16_t gid = it->second;
+        if (gid == 0u || gid >= oldNumGlyphs) continue;
+        const uint16_t aw = ReadAdvanceWidthFromHmtx(hmtx, oldNumHMet, gid);
+        if (aw == 0u) continue;
+        minAw = std::min(minAw, aw);
+        maxAw = std::max(maxAw, aw);
+        sumAw += aw;
+        ++count;
+    }
+    if (count < 7u) return 0u;
+    if (maxAw - minAw > 1u) return 0u;
+    const uint16_t cellAdv = static_cast<uint16_t>((sumAw + count / 2u) / count);
+    if (cellAdv < hostUpem / 4u || cellAdv > hostUpem) return 0u;
+    return cellAdv;
+}
+
 static std::wstring ToLowerW(std::wstring s) {
     for (auto& ch : s) ch = static_cast<wchar_t>(std::towlower(ch));
     return s;
@@ -2896,8 +2998,8 @@ static bool BuildSymbolMirrorCacheFileName(
     if (fileSize < 256u || fileSize > 64ULL * 1024ULL * 1024ULL) return false;
 
     const std::wstring pathLower = ToLowerW(srcFontPath);
-    // v5 salt: v4 + horizontally centered Apple Logo sidebearings (lsb=105, rsb=105 in 820 UPM)
-    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000005ULL;
+    // v6 salt: v5 + monospace 1-cell isotropically fitted & centered Saeot Symbols (fixes Notepad 2x width & WT caret drift)
+    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000006ULL;
     auto mix = [&](const void* data, size_t n) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
         for (size_t i = 0; i < n; ++i) {
@@ -3347,6 +3449,8 @@ bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept {
         stem == L"opens___" ||
         stem.rfind(L"wingding", 0u) == 0u ||
         stem.rfind(L"wingdng", 0u) == 0u ||
+        stem.rfind(L"msofp_", 0u) == 0u ||
+        stem.find(L"officefontspreview") != std::wstring::npos ||
         stem.find(L"emoji") != std::wstring::npos ||
         stem.find(L"fontawesome") != std::wstring::npos ||
         stem.find(L"font awesome") != std::wstring::npos ||
@@ -3506,6 +3610,7 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
         int16_t  oldLocaFmt = 0;
         uint16_t oldNumGlyphs = 0;
         uint16_t oldNumHMet = 0;
+        uint16_t monoCellAdv = 0; // > 0 if face is monospaced (1-cell advance in design units)
         std::map<uint32_t, uint16_t> cpToGid;
         std::vector<uint8_t> preservedFmt14;
 
@@ -3525,7 +3630,9 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
         std::vector<uint32_t> oldGlyfOffs;
         std::vector<size_t>   faceIndices;
         std::vector<EncodedGlyphMeta> addedGlyphs;
-        std::vector<uint16_t> groupIdxToGid; // maps index in GetSaeotSymbolGlyphGroups() -> appended GID (0 if unused)
+        std::vector<uint16_t>         addedGlyphVariant; // 0 = proportional, > 0 = monoCellAdv
+        // Maps variant (0 = proportional, >0 = monoCellAdv) -> [sgi -> appended GID (0 if unused)]
+        std::map<uint16_t, std::vector<uint16_t>> variantGroupIdxToGid;
         std::vector<uint8_t>  newGlyf;
         std::vector<uint8_t>  newLoca;
     };
@@ -3636,6 +3743,9 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
             return false;
         }
 
+        f.monoCellAdv = DetectMonospaceCellAdvance(
+            f.cpToGid, src + f.tHmtx.off, f.oldNumHMet, f.oldNumGlyphs, f.hostUpem);
+
         auto& grp = glyfGroups[{ f.tGlyf.off, f.tLoca.off }];
         if (grp.faceIndices.empty()) {
             grp.hostUpem     = f.hostUpem;
@@ -3666,25 +3776,43 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
         const uint32_t glyfOff = gkv.first.first;
         GlyfGroup& grp = gkv.second;
         const float scale = static_cast<float>(grp.hostUpem) / static_cast<float>(kUpem);
-        grp.groupIdxToGid.assign(symGroups.size(), 0u);
 
-        for (size_t sgi = 0; sgi < symGroups.size(); ++sgi) {
-            bool anyFaceNeeds = false;
-            for (size_t fi : grp.faceIndices) {
-                for (uint32_t cp : symGroups[sgi].codepoints) {
-                    if (faces[fi].cpToGid.find(cp) == faces[fi].cpToGid.end()) {
-                        anyFaceNeeds = true;
-                        break;
+        // Collect distinct width variants across all faces sharing this glyf/loca group:
+        // standalone fonts & uniform TTCs have 1 variant; mixed TTCs (e.g. gulim.ttc = Gulim + GulimChe,
+        // msgothic.ttc = MS PGothic + MS Gothic) get proportional glyphs for proportional faces AND
+        // exact 1-cell monospace-fitted glyphs for monospaced faces!
+        std::set<uint16_t> distinctVariants;
+        for (size_t fi : grp.faceIndices) {
+            distinctVariants.insert(faces[fi].monoCellAdv);
+        }
+
+        for (uint16_t variantCellAdv : distinctVariants) {
+            auto& gidMap = grp.variantGroupIdxToGid[variantCellAdv];
+            gidMap.assign(symGroups.size(), 0u);
+
+            for (size_t sgi = 0; sgi < symGroups.size(); ++sgi) {
+                bool anyFaceNeeds = false;
+                for (size_t fi : grp.faceIndices) {
+                    if (faces[fi].monoCellAdv != variantCellAdv) continue;
+                    for (uint32_t cp : symGroups[sgi].codepoints) {
+                        if (faces[fi].cpToGid.find(cp) == faces[fi].cpToGid.end()) {
+                            anyFaceNeeds = true;
+                            break;
+                        }
                     }
+                    if (anyFaceNeeds) break;
                 }
-                if (anyFaceNeeds) break;
-            }
-            if (!anyFaceNeeds) continue;
+                if (!anyFaceNeeds) continue;
 
-            const uint32_t nextGid = static_cast<uint32_t>(grp.oldNumGlyphs) + static_cast<uint32_t>(grp.addedGlyphs.size());
-            if (nextGid >= 65534u) return false;
-            grp.addedGlyphs.push_back(EncodeSimpleGlyph(ScaleBuiltGlyph(symGroups[sgi].glyph, scale)));
-            grp.groupIdxToGid[sgi] = static_cast<uint16_t>(nextGid);
+                const uint32_t nextGid = static_cast<uint32_t>(grp.oldNumGlyphs) + static_cast<uint32_t>(grp.addedGlyphs.size());
+                if (nextGid >= 65534u) return false;
+                const BuiltGlyph fitted = (variantCellAdv > 0u)
+                    ? ScaleBuiltGlyphForMonospace(symGroups[sgi].glyph, scale, variantCellAdv)
+                    : ScaleBuiltGlyph(symGroups[sgi].glyph, scale);
+                grp.addedGlyphs.push_back(EncodeSimpleGlyph(fitted));
+                grp.addedGlyphVariant.push_back(variantCellAdv);
+                gidMap[sgi] = static_cast<uint16_t>(nextGid);
+            }
         }
 
         if (grp.addedGlyphs.empty()) continue;
@@ -3705,13 +3833,14 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
         // 2. Rebuild per-face tables (hmtx, hhea, vmtx/vhea, maxp, head, cmap, post, OS/2, gvar, HVAR)
         for (size_t fi : grp.faceIndices) {
             auto& f = faces[fi];
+            const auto& faceGidMap = grp.variantGroupIdxToGid[f.monoCellAdv];
             uint32_t faceAddedCps = 0u;
             uint32_t minAddedCp = 0x10FFFFu;
             uint32_t maxAddedCp = 0u;
             bool anyNonBmpAdded = false;
 
             for (size_t sgi = 0; sgi < symGroups.size(); ++sgi) {
-                const uint16_t gid = grp.groupIdxToGid[sgi];
+                const uint16_t gid = (sgi < faceGidMap.size()) ? faceGidMap[sgi] : 0u;
                 if (gid == 0u) continue;
                 for (uint32_t cp : symGroups[sgi].codepoints) {
                     if (f.cpToGid.find(cp) == f.cpToGid.end()) {
@@ -3744,13 +3873,20 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
             int16_t  minLsb    = ReadBES16(f.newHhea.data() + 12u);
             int16_t  minRsb    = ReadBES16(f.newHhea.data() + 14u);
             int16_t  xMaxExt   = ReadBES16(f.newHhea.data() + 16u);
-            for (const auto& ag : grp.addedGlyphs) {
-                PutU16(f.newHmtx, ag.advance);
+            for (size_t k = 0; k < grp.addedGlyphs.size(); ++k) {
+                const auto& ag = grp.addedGlyphs[k];
+                const bool belongsToFaceVariant = (grp.addedGlyphVariant[k] == f.monoCellAdv);
+                // Keep unreferenced other-variant glyph slots in mixed TTCs within this face's
+                // monospace cell width so hhea.advanceWidthMax is strictly spec-compliant and never inflated.
+                const uint16_t slotAdv = (!belongsToFaceVariant && f.monoCellAdv > 0u)
+                    ? f.monoCellAdv
+                    : ag.advance;
+                PutU16(f.newHmtx, slotAdv);
                 PutS16(f.newHmtx, ag.lsb);
-                advMax = std::max(advMax, ag.advance);
-                if (!ag.glyfBytes.empty()) {
+                advMax = std::max(advMax, slotAdv);
+                if (belongsToFaceVariant && !ag.glyfBytes.empty()) {
                     minLsb = std::min(minLsb, ag.lsb);
-                    const int32_t rsb32 = static_cast<int32_t>(ag.advance) -
+                    const int32_t rsb32 = static_cast<int32_t>(slotAdv) -
                         (static_cast<int32_t>(ag.lsb) + (static_cast<int32_t>(ag.xMax) - static_cast<int32_t>(ag.xMin)));
                     const int16_t rsb16 = static_cast<int16_t>(std::clamp<int32_t>(rsb32, -32768, 32767));
                     minRsb = std::min(minRsb, rsb16);

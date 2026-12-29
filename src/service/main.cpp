@@ -207,6 +207,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     if (interactiveDesktopMode) {
         NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded();
+        PurgeCorruptedOfficeFontBitmapCaches();
     }
 
     if (!healthy || bypassKeyHeld || !genSettings.enabled) {

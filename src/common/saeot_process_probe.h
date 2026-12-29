@@ -159,9 +159,61 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept;
 // CreateProcessW/A, LoadLibraryExW, CreateWindowExW/A (AutoGdiScaling), and Titlebar hooks that
 // collide with AppVIsvSubsystems*.dll's Microsoft Detours hooks and custom Office CSD chrome.
 bool IsCurrentProcessOfficeClickToRun() noexcept;
-// Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
-// Detours bootstrap (owns a visible top-level window OR has finished loading dwrite.dll / mso.dll),
-// making remote DLL injection safe without loader/Detours startup races.
+// Returns true when `cls` is a genuine Microsoft Office document main frame window class
+// (XLMAIN, XLMAINPV, OpusApp, PPTFrameClass, rctrl_renwnd32, Framework::CFrame, OMain, MSWinPub,
+// VISIOA, JWinProjMainClass) — strictly excludes MsoSplash, NUIDialog, and modal startup dialogs!
+bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept;
+
+// Snapshot of window & module readiness state for Microsoft Office Click-to-Run / Detours apps.
+struct ClickToRunReadinessSnapshot {
+    bool     hasVisibleSplash           = false;
+    bool     hasMainFrameWindow         = false; // Office main frame exists (hidden OR visible: XLMAIN/OpusApp/PPTFrameClass/...)
+    bool     hasVisibleMainFrame        = false; // Genuine non-splash Office main frame is visible (excludes NUIDialog / Safe Mode / modal popups)
+    bool     mainFrameResponsive        = false; // Visible main frame responded to WM_NULL (UI thread exited startup & entered idle message pump!)
+    bool     hasProtectedViewFrame      = false; // XLMAINPV AppContainer Protected View child frame
+    bool     isAppContainer             = false;
+    bool     isEmbeddingChild           = false; // /Embedding or -Embedding child process
+    bool     isStartupBoost             = false; // Office Startup Boost pre-warmed/background prelaunch process (v25xx-v2612+)
+    bool     isExplicitNewInstance      = false; // Explicit 2nd instance switch (e.g. `EXCEL.EXE /x`)
+    bool     hasOtherMainSameAppProcess = false; // Another live active non-/Embedding/non-Boost process with same exe name in same session
+    bool     otherMainHasVisibleWindow  = false; // True if the other live same-app process is actively visible (not mid-WM_CLOSE linger)
+    bool     expectsOart                = true;  // True for Office apps that preload oart.dll
+    bool     hasDWrite                  = false;
+    bool     hasMso                     = false; // Full core mso.dll loaded
+    bool     hasGdiPlus                 = false; // gdiplus.dll loaded
+    bool     hasOart                    = false; // oart.dll loaded
+    bool     hasUiAutomationOrGfx       = false; // uiautomationcore.dll OR gfx.dll loaded
+    uint64_t visibleSettledMs           = 0ULL;  // Continuous ms that (visible main frame && responsive && no splash) has held
+    uint64_t uptimeMs                   = 0ULL;
+};
+
+// Pure decision function for Click-to-Run post-visible settled readiness (unit-testable across all states).
+bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexcept;
+
+// Returns true if `cmdLine` contains a standalone /Embedding or -Embedding switch.
+bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept;
+
+// Returns true if `cmdLine` indicates an Office Startup Boost / background prelaunch or automation
+// warm-up invocation (/startupboost, /boost, /prelaunch, /preload, /warmup, /b, /automation).
+bool IsOfficeStartupBoostCommandLine(const std::wstring& cmdLine) noexcept;
+
+// Returns true if `cmdLine` explicitly requests an independent 2nd Office instance (/x or -x).
+bool IsOfficeExplicitNewInstanceCommandLine(const std::wstring& cmdLine) noexcept;
+
+// Returns true if `pid` appears to be a background Office Startup Boost prelaunch process
+// (matching Startup Boost switches or spawned by sdxhelper.exe / OfficeClickToRun.exe / taskeng.exe)
+// with no visible window yet.
+bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
+
+// Returns true once a Click-to-Run / Detours target process (`pid`) is safe to inject:
+// - Primary 0ms Pre-Frame-1 Golden Window: MsoSplash is gone, hidden genuine main frame (XLMAIN /
+//   OpusApp / PPTFrameClass, never NUIDialog) exists, NOT a sleeping Startup Boost or transient
+//   single-instance handoff stub, and the full core rendering stack (dwrite + mso + gdiplus +
+//   [oart when expected] + uiautomationcore/gfx) is loaded -> attaches ~200-350ms BEFORE Frame #1
+//   paints for 0ms zero-flicker macOS FreeType rendering!
+// - Fast Post-Visible Fallback: if a genuine main frame is already visible & WM_NULL-responsive
+//   (woken Startup Boost, already-open document, or splash kept until ShowWindow), unlocks after
+//   >= 50ms settled (>= 2 WM_NULL idle probes & >= 250ms uptime, or immediately when >= 5000ms).
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
@@ -183,6 +235,18 @@ bool IsInteractiveUiComSurrogatePid(DWORD pid);
 // (/regserver, /unregserver, /y, /z), and background COM servers (/Embedding).
 bool IsInteractiveMsiInstallerCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsInteractiveMsiInstallerPid(DWORD pid);
+// Returns true for CUI Java ("java.exe") launches that host an interactive Swing/AWT desktop UI
+// (such as JetBrains IDE Patch Updater com.intellij.updater.Runner / -Dswing.defaultlaf=... /
+// patch-update\jre\bin\java.exe) while strictly rejecting headless/CLI invocations (-Djava.awt.headless=true,
+// -version, gradle, maven, javac, jps, compiler daemons).
+bool IsInteractiveJavaUiCommandLine(const std::wstring& cmdLine, const std::wstring& exePath = {}) noexcept;
+bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath = {});
+// Returns true for interactive Windows PowerShell 5.1 (`powershell.exe`) sessions while strictly
+// rejecting non-interactive/script/automation invocations (-Command, -File, -EncodedCommand,
+// -NonInteractive, -WindowStyle Hidden, -Version, -Help, bare script args) unless -NoExit is set.
+// Allows attaching ultra-lightweight Console-Only PSReadLine 2.0.0 caret-drift correction.
+bool IsInteractiveWinPowerShellCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsInteractiveWinPowerShellPid(DWORD pid);
 // Returns true if `pid` owns at least one visible top-level window with non-zero bounds or WS_CAPTION.
 bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept;
 void InvalidateRuntimeEngineCache() noexcept;

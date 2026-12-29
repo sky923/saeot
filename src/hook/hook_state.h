@@ -35,7 +35,9 @@ struct HookRuntimeState {
     bool IsDWriteActive() noexcept;
     bool IsD2DActive() noexcept;
     bool IsGdiPlusActive() noexcept;
+    bool IsExternalFreeTypeActive() noexcept;
     bool IsTitlebarOverlayActive() noexcept;
+    bool IsPsReadLineCompatActive() noexcept;
 
     SaeotConfig GetEffectiveConfig() noexcept;
     LONG GetCurrentGeneration() noexcept;
@@ -45,11 +47,28 @@ struct HookRuntimeState {
 
     void RecordGdiCall(uint32_t glyphCount) noexcept;
     void RecordDWriteCall(uint32_t glyphCount) noexcept;
+    void RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept;
     void RecordEbdtMirrorRedirect() noexcept;
     void RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept;
 };
 
 HookRuntimeState& GetHookState() noexcept;
+
+// Trivially-destructible process-termination sentinel (ZERO C++ atexit destructor!).
+// During host ExitProcess -> LdrShutdownProcess(), saeot_hook*.dll (loaded last via LoadLibraryW)
+// runs DLL_PROCESS_DETACH + CRT _cexit() BEFORE Office/system DLLs (mso.dll, oart.dll, gfx.dll,
+// riched20.dll, gdiplus.dll, dwrite.dll), destroying all std::mutex / std::unordered_map globals
+// while inline detours remain patched. Checking this 1-instruction atomic flag at EVERY hook entry
+// point guarantees instant lock-free passthrough with zero use-after-destruction crashes!
+extern std::atomic<bool> g_hookProcessTerminating;
+
+inline bool IsHookProcessTerminating() noexcept {
+    return g_hookProcessTerminating.load(std::memory_order_acquire);
+}
+
+inline void MarkHookProcessTerminating() noexcept {
+    g_hookProcessTerminating.store(true, std::memory_order_release);
+}
 
 // Win32 TlsAlloc-backed per-thread state (NEVER uses implicit PE .tls / gs:[0x58],
 // eliminating 0xC0000005 crashes on injected threads lacking static TLS pointers!).

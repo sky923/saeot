@@ -24,11 +24,13 @@
 #include "../src/common/saeot_mac_input.h"
 #include "../src/common/saeot_ide_bridge.h"
 #include "../src/common/saeot_process_probe.h"
+#include "../src/common/saeot_psreadline_compat.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_system_icons.h"
 #include "../src/common/saeot_symbols_font.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
+#include "../src/common/saeot_external_freetype.h"
 #include "../src/common/saeot_gdi_scaling.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
@@ -6917,6 +6919,9 @@ static void TestFontSubstitution() {
             IsFontExcludedFromSubstitution(L"Segoe MDL2 Assets") &&
             IsFontExcludedFromSubstitution(L"Saeot Symbols") &&
             IsFontExcludedFromSubstitution(L"Marlett") &&
+            IsFontExcludedFromSubstitution(L"msofp_4_43") &&
+            IsFontExcludedFromSubstitution(L"MSOFP_5_0") &&
+            IsFontExcludedFromSubstitution(L"flat_officeFontsPreview_4_43") &&
             !IsFontExcludedFromSubstitution(L"Arial") &&
             !IsFontExcludedFromSubstitution(L"Consolas");
         bool classOk =
@@ -6931,6 +6936,7 @@ static void TestFontSubstitution() {
             ClassifyFontGenericStyle(L"Monaspace Neon", 0) == SaeotFontGenericStyle::FixedWidth &&
             ClassifyFontGenericStyle(L"Monotype Corsiva", 0) != SaeotFontGenericStyle::FixedWidth &&
             ClassifyFontGenericStyle(L"Encode Sans", 0) == SaeotFontGenericStyle::SansSerif &&
+            ClassifyFontGenericStyle(L"msofp_4_43", 0x27) == SaeotFontGenericStyle::None &&
             ClassifyFontGenericStyle(L"UnknownCustomMono", FIXED_PITCH | FF_MODERN) == SaeotFontGenericStyle::FixedWidth;
 
         CHECK(cleanList && allMatch && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
@@ -6948,7 +6954,8 @@ static void TestFontSubstitution() {
             const bool emptyFixedSafe =
                 !ResolveFontSubstitutionFromSettings(wtEmpty, L"Jetendard", 0, outEmpty) &&
                 !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monaspace Neon", 0, outEmpty) &&
-                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monotype Corsiva", 0, outEmpty);
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monotype Corsiva", 0, outEmpty) &&
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"msofp_4_43", 0x27, outEmpty);
 
             // 2) With FixedWidth configured, requesting the FixedWidth target or a companion fallback must stay untouched,
             //    while other monospace fonts (Courier New, Jetendard when FixedWidth!=Jetendard) map to FixedWidth (never SansSerif)!
@@ -13788,6 +13795,7 @@ void TestConhostFontDialogAndNarrowMacChars() {
         DeleteFileW(tmpIni.c_str());
 
         bool dbcsPreservedOk = true;
+        bool ansiPreservedOk = true;
         bool latinFallbackOk = true;
         if (hHook && pInit && pShut && pAct && pLoad && pClear && pInit(TRUE) != FALSE) {
             // Pick a Korean-capable target installed on this machine (Malgun Gothic / GulimChe)
@@ -13840,6 +13848,33 @@ void TestConhostFontDialogAndNarrowMacChars() {
                     } else {
                         dbcsPreservedOk = false;
                     }
+
+                    // Excel regression guard: ANSI_CHARSET (0x00) MUST also stay 0x00 (never smashed to
+                    // DEFAULT_CHARSET -> tmCharSet=0xFE, which breaks Excel's FindFontComparator & triggers
+                    // 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflow!)
+                    LOGFONTW lfAnsi{};
+                    lfAnsi.lfHeight  = -16;
+                    lfAnsi.lfWeight  = FW_NORMAL;
+                    lfAnsi.lfCharSet = ANSI_CHARSET; // 0x00
+                    wcscpy_s(lfAnsi.lfFaceName, L"Courier New");
+                    HFONT hfAnsi = CreateFontIndirectW(&lfAnsi);
+                    if (hfAnsi) {
+                        HGDIOBJ oldF = SelectObject(hdc, hfAnsi);
+                        TEXTMETRICW tm{};
+                        wchar_t realFace[LF_FACESIZE]{};
+                        GetTextMetricsW(hdc, &tm);
+                        GetTextFaceW(hdc, LF_FACESIZE, realFace);
+                        ansiPreservedOk = (tm.tmCharSet == ANSI_CHARSET) &&
+                                          (_wcsicmp(realFace, koTarget) == 0);
+                        if (!ansiPreservedOk) {
+                            printf("    [DIAG Test20] ansi koTarget='%ls' gotFace='%ls' tmCharSet=0x%02X\n",
+                                   koTarget, realFace, static_cast<unsigned>(tm.tmCharSet));
+                        }
+                        SelectObject(hdc, oldF);
+                        DeleteObject(hfAnsi);
+                    } else {
+                        ansiPreservedOk = false;
+                    }
                 }
                 if (IsFontInstalledOnSystem(L"Consolas")) {
                     LOGFONTW lf{};
@@ -13876,8 +13911,8 @@ void TestConhostFontDialogAndNarrowMacChars() {
             sh.SetEnabled(origEnabled != 0);
         }
 
-        CHECK(dbcsPreservedOk && latinFallbackOk,
-              "GDI FontSub preserves HANGEUL_CHARSET (0x81, not 0xFE) for Korean-capable targets & falls back to DEFAULT_CHARSET for Latin-only targets");
+        CHECK(dbcsPreservedOk && ansiPreservedOk && latinFallbackOk,
+              "GDI FontSub preserves ANSI_CHARSET (0x00) & HANGEUL_CHARSET (0x81, never 0xFE) for capable targets & falls back to DEFAULT_CHARSET for Latin-only targets");
     }
 }
 
@@ -14410,6 +14445,1359 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               track.childThemeCount > 0 && track.childSysColCount > 0,
               "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
     }
+
+    // 9. Post-visible settled Click-to-Run readiness state machine, WM_NULL responsiveness, modal dialog exclusion & /Embedding classifier
+    {
+        // Office main frame class filter: genuine document frames ONLY (NEVER NUIDialog / MsoSplash!)
+        const bool frameClsOk =
+            IsOfficeMainFrameWindowClass(L"XLMAIN") &&
+            IsOfficeMainFrameWindowClass(L"XLMAINPV") &&
+            IsOfficeMainFrameWindowClass(L"OpusApp") &&
+            IsOfficeMainFrameWindowClass(L"PPTFrameClass") &&
+            IsOfficeMainFrameWindowClass(L"rctrl_renwnd32") &&
+            IsOfficeMainFrameWindowClass(L"OMain") &&
+            !IsOfficeMainFrameWindowClass(L"NUIDialog") &&
+            !IsOfficeMainFrameWindowClass(L"MsoSplash") &&
+            !IsOfficeMainFrameWindowClass(L"#32770");
+
+        // Pre-Frame-1 (hidden XLMAIN + partial DLLs -> DEFER; hidden XLMAIN + FULL UI stack -> 0ms UNLOCK!):
+        ClickToRunReadinessSnapshot hiddenPartial{};
+        hiddenPartial.hasMainFrameWindow   = true;
+        hiddenPartial.hasVisibleMainFrame  = false;
+        hiddenPartial.hasVisibleSplash     = false;
+        hiddenPartial.hasDWrite            = true;
+        hiddenPartial.hasMso               = true;
+        hiddenPartial.hasGdiPlus           = true;
+        hiddenPartial.expectsOart          = true;
+        hiddenPartial.hasOart              = false; // premature dummy XLMAIN #1 (no oart/gfx yet) -> DEFER!
+        hiddenPartial.hasUiAutomationOrGfx = false;
+        hiddenPartial.uptimeMs             = 270ULL;
+
+        ClickToRunReadinessSnapshot hiddenFull = hiddenPartial;
+        hiddenFull.hasOart              = true;
+        hiddenFull.hasUiAutomationOrGfx = true;
+        hiddenFull.uptimeMs             = 360ULL;
+
+        // Non-oart Office apps (OneNote / Access): expectsOart=false -> unlocks without oart.dll!
+        ClickToRunReadinessSnapshot hiddenNoOart = hiddenPartial;
+        hiddenNoOart.expectsOart          = false;
+        hiddenNoOart.hasUiAutomationOrGfx = true;
+        hiddenNoOart.uptimeMs             = 360ULL;
+
+        const bool preFrame1GateOk =
+            !EvaluateClickToRunReadiness(hiddenPartial) &&
+            EvaluateClickToRunReadiness(hiddenFull) &&
+            EvaluateClickToRunReadiness(hiddenNoOart);
+
+        // Visible MsoSplash MUST ALWAYS block even when visible frame + responsive + settled!
+        ClickToRunReadinessSnapshot splashVis{};
+        splashVis.hasVisibleSplash    = true;
+        splashVis.hasMainFrameWindow  = true;
+        splashVis.hasVisibleMainFrame = true;
+        splashVis.mainFrameResponsive = true;
+        splashVis.visibleSettledMs    = 800ULL;
+        splashVis.uptimeMs            = 2000ULL;
+        const bool rejectVisibleSplash = !EvaluateClickToRunReadiness(splashVis);
+
+        // Visible XLMAIN but UI thread NOT yet responsive to WM_NULL (still opening workbook/add-ins) -> DEFER!
+        ClickToRunReadinessSnapshot visUnresponsive = splashVis;
+        visUnresponsive.hasVisibleSplash    = false;
+        visUnresponsive.mainFrameResponsive = false;
+        const bool rejectUnresponsive = !EvaluateClickToRunReadiness(visUnresponsive);
+
+        // Visible + responsive XLMAIN immediately after ShowWindow (visibleSettledMs < 50ms or uptime < 250ms) -> DEFER!
+        ClickToRunReadinessSnapshot visTooFresh = visUnresponsive;
+        visTooFresh.mainFrameResponsive = true;
+        visTooFresh.visibleSettledMs    = 20ULL;
+        visTooFresh.uptimeMs            = 600ULL;
+        ClickToRunReadinessSnapshot visLowUptime = visTooFresh;
+        visLowUptime.visibleSettledMs   = 60ULL;
+        visLowUptime.uptimeMs           = 180ULL;
+        const bool rejectUnsettled =
+            !EvaluateClickToRunReadiness(visTooFresh) &&
+            !EvaluateClickToRunReadiness(visLowUptime);
+
+        // Visible + responsive XLMAIN settled >= 50ms & uptime >= 250ms -> UNLOCK fast fallback (~60ms post-visible)!
+        ClickToRunReadinessSnapshot visSettled = visLowUptime;
+        visSettled.uptimeMs = 350ULL;
+        const bool acceptVisSettled = EvaluateClickToRunReadiness(visSettled);
+
+        // Already-running Office window (>= 5000ms uptime, e.g. saeot started while Excel already open)
+        // unlocks immediately once visible + responsive without waiting an extra settle cycle!
+        ClickToRunReadinessSnapshot alreadyOpen{};
+        alreadyOpen.hasMainFrameWindow  = true;
+        alreadyOpen.hasVisibleMainFrame = true;
+        alreadyOpen.mainFrameResponsive = true;
+        alreadyOpen.visibleSettledMs    = 0ULL;
+        alreadyOpen.uptimeMs            = 6000ULL;
+        const bool acceptAlreadyOpen = EvaluateClickToRunReadiness(alreadyOpen);
+
+        // Single-instance handoff stub & close-linger guard (Pre-Frame-1 hidden vs Post-Visible):
+        // - Hidden normal 2nd launch while #1 is open (transient 300ms stub) -> DEFER Pre-Frame-1!
+        // - Hidden launch while #1 is closing/lingering (not visible) -> DEFER Pre-Frame-1 (even /x)!
+        // - Hidden explicit `/x` while #1 IS visibly open -> ALLOW Pre-Frame-1 (0ms)!
+        // - Visible + WM_NULL-responsive #2 while #1 lingers -> ALLOW fast post-visible fallback!
+        ClickToRunReadinessSnapshot hiddenStub = hiddenFull;
+        hiddenStub.hasOtherMainSameAppProcess = true;
+        hiddenStub.otherMainHasVisibleWindow  = true;
+        ClickToRunReadinessSnapshot hiddenExplicitX = hiddenStub;
+        hiddenExplicitX.isExplicitNewInstance = true;
+        ClickToRunReadinessSnapshot hiddenLinger = hiddenExplicitX;
+        hiddenLinger.otherMainHasVisibleWindow = false;
+        ClickToRunReadinessSnapshot reopenVis = visSettled;
+        reopenVis.hasOtherMainSameAppProcess = true;
+        reopenVis.otherMainHasVisibleWindow  = false;
+        const bool lingerGateOk =
+            !EvaluateClickToRunReadiness(hiddenStub) &&
+            EvaluateClickToRunReadiness(hiddenExplicitX) &&
+            !EvaluateClickToRunReadiness(hiddenLinger) &&
+            EvaluateClickToRunReadiness(reopenVis);
+
+        // Office Startup Boost (Microsoft 365 v25xx-v2612+ background warmup/paused process):
+        // NEVER injects while non-visible (even with all DLLs loaded after 10s); unlocks cleanly
+        // once woken, visible, responsive, and settled!
+        ClickToRunReadinessSnapshot boostHidden = hiddenFull;
+        boostHidden.isStartupBoost = true;
+        boostHidden.uptimeMs       = 10000ULL;
+        ClickToRunReadinessSnapshot boostWoken = visSettled;
+        boostWoken.isStartupBoost = true;
+        const bool startupBoostGateOk =
+            !EvaluateClickToRunReadiness(boostHidden) &&
+            EvaluateClickToRunReadiness(boostWoken);
+
+        // Protected View AppContainer / `/Embedding` child (XLMAINPV): wait < 400ms, unlock >= 400ms
+        ClickToRunReadinessSnapshot pvEarly = hiddenFull;
+        pvEarly.hasProtectedViewFrame      = true;
+        pvEarly.isAppContainer             = true;
+        pvEarly.isEmbeddingChild           = true;
+        pvEarly.hasOtherMainSameAppProcess = true;
+        pvEarly.uptimeMs                   = 200ULL;
+        ClickToRunReadinessSnapshot pvSettled = pvEarly;
+        pvSettled.uptimeMs = 500ULL;
+        const bool pvGateOk = !EvaluateClickToRunReadiness(pvEarly) && EvaluateClickToRunReadiness(pvSettled);
+
+        // Headless /Embedding child without frame: wait < 2500ms, unlock >= 2500ms
+        ClickToRunReadinessSnapshot embEarly{};
+        embEarly.isEmbeddingChild = true;
+        embEarly.hasDWrite        = true;
+        embEarly.hasMso           = true;
+        embEarly.hasGdiPlus       = true;
+        embEarly.uptimeMs         = 1200ULL;
+        ClickToRunReadinessSnapshot embSettled = embEarly;
+        embSettled.uptimeMs = 2600ULL;
+        const bool embGateOk = !EvaluateClickToRunReadiness(embEarly) && EvaluateClickToRunReadiness(embSettled);
+
+        // /Embedding, Startup Boost, and /x explicit new-instance command-line classifiers
+        const bool embCmdOk =
+            IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\"  /Embedding") &&
+            IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" -embedding") &&
+            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\My Embedding Sheet.xlsx\"") &&
+            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\report.xlsx\"") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /startupboost") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\WINWORD.EXE\" /prelaunch") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /automation -Embedding") &&
+            !IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\boost_report.xlsx\"") &&
+            IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /x \"C:\\Users\\test\\report.xlsx\"") &&
+            !IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\x.xlsx\"");
+
+        CHECK(frameClsOk && preFrame1GateOk && rejectVisibleSplash && rejectUnresponsive &&
+              rejectUnsettled && acceptVisSettled && acceptAlreadyOpen && lingerGateOk &&
+              startupBoostGateOk && pvGateOk && embGateOk && embCmdOk,
+              "Click-to-Run 0ms Pre-Frame-1 Golden Window + fast post-visible WM_NULL fallback blocks stubs/boost/splash cleanly");
+    }
+
+    // 10. Excel / Office Font Dropdown 1-bit monochrome bitmap pass-through & msofp_ preview protection
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        auto pInit = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetEnabled(true);
+
+        bool mono1bppClean = false;
+        bool symPathExcluded = !IsFontPathEligibleForSaeotSymbols(
+            L"C:\\Users\\test\\AppData\\Local\\Microsoft\\FontCache\\4\\PreviewFont\\flat_officeFontsPreview_4_43.ttf");
+        int whitePx = 0;
+        int blackPx = 0;
+
+        if (hHook && pInit && pShut && pInit(TRUE) != FALSE) {
+            constexpr int kW = 240;
+            constexpr int kH = 30;
+            HDC memDc = CreateCompatibleDC(nullptr);
+            HBITMAP monoBmp = CreateBitmap(kW, kH, 1, 1, nullptr);
+            LOGFONTW lf{};
+            lf.lfHeight = 30;
+            lf.lfWeight = FW_NORMAL;
+            lf.lfCharSet = DEFAULT_CHARSET;
+            wcsncpy_s(lf.lfFaceName, L"Arial", _TRUNCATE);
+            HFONT hf = CreateFontIndirectW(&lf);
+
+            if (memDc && monoBmp && hf) {
+                HGDIOBJ oldBmp = SelectObject(memDc, monoBmp);
+                HGDIOBJ oldFnt = SelectObject(memDc, hf);
+                SetBkMode(memDc, OPAQUE);
+                SetBkColor(memDc, RGB(255, 255, 255));
+                SetTextColor(memDc, RGB(0, 0, 0));
+                RECT rc{ 0, 0, kW, kH };
+                const BOOL ok = ExtTextOutW(memDc, 10, 0, ETO_OPAQUE | ETO_CLIPPED, &rc, L"Calibri", 7, nullptr);
+                GdiFlush();
+
+                if (ok) {
+                    for (int y = 0; y < kH; ++y) {
+                        for (int x = 0; x < kW; ++x) {
+                            COLORREF px = GetPixel(memDc, x, y);
+                            if (px == RGB(255, 255, 255)) ++whitePx;
+                            else if (px == RGB(0, 0, 0)) ++blackPx;
+                        }
+                    }
+                    // Before the 1bpp guard, 32bpp 0xFFFFFFFF -> 1bpp BitBlt mapped 100% of pixels to black
+                    // (whitePx == 0, blackPx == 7200). With native pass-through, background stays white (>60%)
+                    // while crisp black text strokes remain visible (>40 pixels).
+                    mono1bppClean = (whitePx > (kW * kH * 6) / 10) && (blackPx > 40);
+                }
+
+                SelectObject(memDc, oldFnt);
+                SelectObject(memDc, oldBmp);
+            }
+            if (hf) DeleteObject(hf);
+            if (monoBmp) DeleteObject(monoBmp);
+            if (memDc) DeleteDC(memDc);
+            pShut();
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+        if (!mono1bppClean || !symPathExcluded) {
+            printf("  [DBG] 1bpp mono test: whitePx=%d blackPx=%d symPathExcluded=%d\n",
+                   whitePx, blackPx, symPathExcluded ? 1 : 0);
+        }
+        CHECK(mono1bppClean && symPathExcluded,
+              "GDI 1-bit monochrome bitmap ExtTextOutW passes natively without solid-bar corruption & excludes Office msofp_ preview font");
+
+        // 10b. Self-healing Office Font Bitmap Cache (%APPDATA%\Microsoft\Office\fbc*.tmp) cleaner:
+        //      MUST detect & purge poisoned caches (>=85% 0x00 solid-black rows) while preserving
+        //      healthy caches (~85-95% 0xFF white background) and unrelated temp files!
+        {
+            auto makeFbc = [](bool poisoned) -> std::vector<uint8_t> {
+                constexpr uint32_t kW = 390u, kH = 30u, kRowBytes = 50u, kBsz = kRowBytes * kH;
+                constexpr uint32_t kBoff = 32u + 84u;
+                std::vector<uint8_t> buf(kBoff + kBsz, 0u);
+                auto putU32 = [&](size_t off, uint32_t v) { std::memcpy(buf.data() + off, &v, sizeof(v)); };
+                putU32(0u, 4u);    // Office FBC v4
+                putU32(16u, 1u);   // 1 entry
+                putU32(20u, 0x409u);
+                putU32(28u, kH);
+                std::memcpy(buf.data() + 32u + 24u, "Calibri", 8u);
+                putU32(32u + 60u, kW);
+                putU32(32u + 64u, kH);
+                putU32(32u + 68u, kBoff);
+                putU32(32u + 72u, kBsz);
+                for (uint32_t r = 0; r < kH; ++r) {
+                    uint8_t* row = buf.data() + kBoff + r * kRowBytes;
+                    if (poisoned) {
+                        row[0] = 0xFFu;
+                        row[1] = 0xC0u;
+                        // remaining 48 bytes stay 0x00 (96% solid black!)
+                    } else {
+                        std::memset(row, 0xFFu, kRowBytes);
+                        row[2] = 0xAAu; // crisp black text stroke bits
+                        row[3] = 0x55u;
+                    }
+                }
+                return buf;
+            };
+            const auto badBytes  = makeFbc(true);
+            const auto goodBytes = makeFbc(false);
+            const bool detectOk =
+                IsCorruptedOfficeFontBitmapCacheBytes(badBytes.data(), badBytes.size()) &&
+                !IsCorruptedOfficeFontBitmapCacheBytes(goodBytes.data(), goodBytes.size()) &&
+                !IsCorruptedOfficeFontBitmapCacheBytes(badBytes.data(), 40u);
+
+            wchar_t tmpRoot[MAX_PATH]{};
+            GetTempPathW(_countof(tmpRoot), tmpRoot);
+            std::wstring fbcDir = std::wstring(tmpRoot) + L"saeot_fbc_test_" + std::to_wstring(GetCurrentProcessId());
+            CreateDirectoryW(fbcDir.c_str(), nullptr);
+
+            auto writeBin = [](const std::wstring& p, const std::vector<uint8_t>& d) {
+                HANDLE hf = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    DWORD wr = 0;
+                    WriteFile(hf, d.data(), static_cast<DWORD>(d.size()), &wr, nullptr);
+                    CloseHandle(hf);
+                }
+            };
+            const std::wstring pBad   = fbcDir + L"\\fbc1111.tmp";
+            const std::wstring pGood  = fbcDir + L"\\fbc2222.tmp";
+            const std::wstring pOther = fbcDir + L"\\other.tmp";
+            writeBin(pBad, badBytes);
+            writeBin(pGood, goodBytes);
+            writeBin(pOther, badBytes);
+
+            const uint32_t purged = PurgeCorruptedOfficeFontBitmapCaches(&fbcDir);
+            const bool purgeOk =
+                (purged == 1u) &&
+                (GetFileAttributesW(pBad.c_str())   == INVALID_FILE_ATTRIBUTES) &&
+                (GetFileAttributesW(pGood.c_str())  != INVALID_FILE_ATTRIBUTES) &&
+                (GetFileAttributesW(pOther.c_str()) != INVALID_FILE_ATTRIBUTES);
+
+            DeleteFileW(pBad.c_str());
+            DeleteFileW(pGood.c_str());
+            DeleteFileW(pOther.c_str());
+            RemoveDirectoryW(fbcDir.c_str());
+
+            CHECK(detectOk && purgeOk,
+                  "PurgeCorruptedOfficeFontBitmapCaches removes poisoned Office fbc*.tmp caches while preserving healthy caches");
+        }
+
+        // 7d. Office Font Dropdown 1bpp FontBitmapCache bypass stack matcher:
+        //     Matches ONLY mso98win32client.dll (inner frame) <- mso40uiwin32client.dll (outer NetUI paint frame)
+        //     so Office uses its built-in 32-bit direct-draw path (smooth anti-aliased FreeType) instead of
+        //     legacy 1bpp monochrome bitmaps, while leaving unrelated tooltip animations & RDP checks untouched!
+        {
+            const void* kMso98  = reinterpret_cast<const void*>(0x180000000ULL);
+            const void* kMso40  = reinterpret_cast<const void*>(0x190000000ULL);
+            const void* kMso20  = reinterpret_cast<const void*>(0x1A0000000ULL);
+            const void* kUser32 = reinterpret_cast<const void*>(0x1B0000000ULL);
+            const void* kExcel  = reinterpret_cast<const void*>(0x140000000ULL);
+
+            // Real x64 Excel stack (tail-jumped through mso20): [mso98, mso98, mso98, mso40, mso40]
+            const void* x64FontDd[] = { kMso98, kMso98, kMso98, kMso40, kMso40 };
+            // Real x86 Excel stack (non-tail-call mso20 frame): [mso20, mso98, mso98, mso98, mso40]
+            const void* x86FontDd[] = { kMso20, kMso98, kMso98, kMso98, kMso40 };
+            // Unrelated mso98 tooltip animation (no mso40 outer paint frame)
+            const void* tooltipStack[] = { kMso98, kMso98, kUser32, kExcel };
+            // Wrong module order (mso40 before mso98, no mso40 after mso98)
+            const void* wrongOrder[] = { kMso40, kMso98, kUser32 };
+            // Deep/accidental mso98 frame (>= 4) should be rejected
+            const void* deepMso98[] = { kUser32, kExcel, kMso20, kUser32, kMso98, kMso40 };
+            // General Office RDP check outside mso98
+            const void* generalRdp[] = { kMso20, kExcel, kMso40 };
+
+            const bool stackOk =
+                ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, kMso40) &&
+                ShouldBypassOfficeFontBitmapCacheFromStack(x86FontDd, _countof(x86FontDd), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(tooltipStack, _countof(tooltipStack), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(wrongOrder, _countof(wrongOrder), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(deepMso98, _countof(deepMso98), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(generalRdp, _countof(generalRdp), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), nullptr, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, nullptr) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, kMso98) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(nullptr, 0, kMso98, kMso40);
+
+            CHECK(stackOk,
+                  "ShouldBypassOfficeFontBitmapCacheFromStack matches only Office Font Dropdown (mso98<-mso40) across x64/x86 and rejects tooltips/RDP");
+        }
+
+        // 7e. Office GetTextMetricsW metadata parity (Excel 16.0.20729 Formula Bar 620x stack overflow fix):
+        //     Restores originally requested concrete tmCharSet and upper family nibble of tmPitchAndFamily
+        //     while keeping all lower TMPF_* pitch/format bits and DEFAULT/SYMBOL/OEM semantics intact.
+        {
+            // Case 1: ANSI_CHARSET + FF_SWISS substituted to target reporting 0xFE + FF_DONTCARE(0x07)
+            BYTE cs1 = 0xFEu;
+            BYTE pf1 = static_cast<BYTE>(FF_DONTCARE | TMPF_TRUETYPE | TMPF_VECTOR | TMPF_FIXED_PITCH); // 0x07
+            ApplyOfficeSubFontTextMetricsParity(cs1, pf1, ANSI_CHARSET, static_cast<BYTE>(FF_SWISS | DEFAULT_PITCH));
+            const bool c1Ok = (cs1 == ANSI_CHARSET) && (pf1 == static_cast<BYTE>(FF_SWISS | 0x07u));
+
+            // Case 2: HANGEUL_CHARSET + FF_ROMAN substituted to Latin-only target reporting 0xFE + FF_SWISS(0x27)
+            BYTE cs2 = 0xFEu;
+            BYTE pf2 = static_cast<BYTE>(FF_SWISS | 0x07u);
+            ApplyOfficeSubFontTextMetricsParity(cs2, pf2, HANGEUL_CHARSET, static_cast<BYTE>(FF_ROMAN | VARIABLE_PITCH));
+            const bool c2Ok = (cs2 == HANGEUL_CHARSET) && (pf2 == static_cast<BYTE>(FF_ROMAN | 0x07u));
+
+            // Case 3: DEFAULT_CHARSET + FF_DONTCARE leaves realized tmCharSet (0xFE) & tmPitchAndFamily untouched
+            BYTE cs3 = 0xFEu;
+            BYTE pf3 = static_cast<BYTE>(FF_SWISS | 0x07u);
+            ApplyOfficeSubFontTextMetricsParity(cs3, pf3, DEFAULT_CHARSET, static_cast<BYTE>(FF_DONTCARE | DEFAULT_PITCH));
+            const bool c3Ok = (cs3 == 0xFEu) && (pf3 == static_cast<BYTE>(FF_SWISS | 0x07u));
+
+            // Case 4: SYMBOL_CHARSET / OEM_CHARSET never overwrite tmCharSet
+            BYTE cs4 = 0x00u;
+            BYTE pf4 = static_cast<BYTE>(FF_MODERN | 0x06u);
+            ApplyOfficeSubFontTextMetricsParity(cs4, pf4, SYMBOL_CHARSET, static_cast<BYTE>(FF_DONTCARE));
+            BYTE cs5 = 0x00u;
+            BYTE pf5 = static_cast<BYTE>(FF_MODERN | 0x06u);
+            ApplyOfficeSubFontTextMetricsParity(cs5, pf5, OEM_CHARSET, static_cast<BYTE>(FF_DONTCARE));
+            const bool c45Ok = (cs4 == 0x00u) && (pf4 == static_cast<BYTE>(FF_MODERN | 0x06u)) &&
+                               (cs5 == 0x00u) && (pf5 == static_cast<BYTE>(FF_MODERN | 0x06u));
+
+            CHECK(c1Ok && c2Ok && c3Ok && c45Ok,
+                  "ApplyOfficeSubFontTextMetricsParity preserves requested concrete tmCharSet & family nibble while retaining TMPF_* bits and DEFAULT/SYMBOL/OEM behavior");
+        }
+    }
+}
+
+static void TestExternalFreeTypeAndJetBrainsUpdater() {
+    printf("\n[Test 22] External FreeType Hook & JetBrains IDE Updater (Java Swing / JBR)\n");
+
+    // 1. ComputeExternalFreeTypeLoadFlags: unhinted / light / normal / aliased / EBDT / color / NO_SCALE / bitmap-only
+    {
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        cfg.renderMode = kRenderModeMacOSGrayscale;
+        cfg.hintingMode = kHintingNone;
+        cfg.ignoreEmbeddedBitmaps = 1;
+
+        const int32_t fUnhinted = ComputeExternalFreeTypeLoadFlags(
+            kExtFtLoadTargetMono | kExtFtLoadForceAutohint, cfg, true, false, true);
+        const bool unhintedOk =
+            ((fUnhinted & kExtFtLoadNoHinting) != 0) &&
+            ((fUnhinted & kExtFtLoadNoAutohint) != 0) &&
+            ((fUnhinted & kExtFtLoadNoBitmap) != 0) &&
+            ((fUnhinted & kExtFtLoadForceAutohint) == 0) &&
+            ((fUnhinted & kExtFtLoadTargetMask) == 0);
+
+        cfg.hintingMode = kHintingLight;
+        const int32_t fLight = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool lightOk = ((fLight & kExtFtLoadTargetMask) == kExtFtLoadTargetLight) &&
+                             ((fLight & kExtFtLoadNoHinting) == 0);
+
+        cfg.hintingMode = kHintingNormal;
+        cfg.renderMode  = kRenderModeMacOSClassicLCD;
+        const int32_t fNormalLcd = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool normalLcdOk = ((fNormalLcd & kExtFtLoadTargetMask) == kExtFtLoadTargetLcd);
+
+        cfg.renderMode  = kRenderModeAliasedMono;
+        cfg.hintingMode = kHintingNormal;
+        const int32_t fMono = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool monoOk = ((fMono & kExtFtLoadTargetMask) == kExtFtLoadTargetMono);
+
+        // Preserve design-unit queries, color fonts, and non-scalable bitmap-only fonts untouched
+        cfg = MakePresetConfig(kDefaultPreset);
+        const bool preserveOk =
+            (ComputeExternalFreeTypeLoadFlags(kExtFtLoadNoScale, cfg, true, false, false) == kExtFtLoadNoScale) &&
+            (ComputeExternalFreeTypeLoadFlags(kExtFtLoadColor, cfg, true, false, false) == kExtFtLoadColor) &&
+            (ComputeExternalFreeTypeLoadFlags(0, cfg, true, true, false) == 0) &&
+            (ComputeExternalFreeTypeLoadFlags(0, cfg, false, false, true) == 0);
+
+        CHECK(unhintedOk && lightOk && normalLcdOk && monoOk && preserveOk,
+              "ComputeExternalFreeTypeLoadFlags maps hinting/EBDT modes accurately & preserves NO_SCALE/color/bitmap-only fonts");
+    }
+
+    // 2. ComputeExternalFreeTypeStemDarkening26_6 & ReconcileExternalFreeTypeRenderMode
+    {
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        cfg.renderMode = kRenderModeMacOSGrayscale;
+        cfg.stemDarkeningStrength = 0.50f;
+        cfg.minPpem = 5;
+        cfg.maxPpem = 256;
+
+        int32_t dx12 = 0, dy12 = 0, dx24 = 0, dy24 = 0, dxSmall = 0, dySmall = 0, dxZero = 0, dyZero = 0;
+        const bool ok12 = ComputeExternalFreeTypeStemDarkening26_6(12.0f, 12.0f, cfg, dx12, dy12);
+        const bool ok24 = ComputeExternalFreeTypeStemDarkening26_6(24.0f, 24.0f, cfg, dx24, dy24);
+        const bool skipSmall = !ComputeExternalFreeTypeStemDarkening26_6(3.0f, 3.0f, cfg, dxSmall, dySmall);
+        const bool skipLarge = !ComputeExternalFreeTypeStemDarkening26_6(300.0f, 300.0f, cfg, dxSmall, dySmall);
+
+        SaeotConfig monoCfg = cfg;
+        monoCfg.renderMode = kRenderModeAliasedMono;
+        const bool skipMono = !ComputeExternalFreeTypeStemDarkening26_6(14.0f, 14.0f, monoCfg, dxZero, dyZero);
+
+        // Explicit 1-bit FT_RENDER_MODE_MONO is strictly preserved (never feeds 8-bit alpha into 1-bit binary pipes);
+        // Java AWT instead receives FE_FONTSMOOTHINGCLEARTYPE on SPI_GETFONTSMOOTHINGTYPE to bypass GASP 1-bit!
+        SaeotConfig nativeCfg = cfg;
+        nativeCfg.renderMode = kRenderModeWindowsNative;
+        const bool modeOk =
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeMono, cfg, true)  == kExtFtRenderModeMono) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeMono, cfg, false) == kExtFtRenderModeMono) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeNormal, cfg, true) == kExtFtRenderModeNormal) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeLight, cfg, true) == kExtFtRenderModeNormal) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeNormal, monoCfg, true) == kExtFtRenderModeMono) &&
+            ShouldPresentClearTypeToJavaAwt(cfg) &&
+            !ShouldPresentClearTypeToJavaAwt(monoCfg) &&
+            !ShouldPresentClearTypeToJavaAwt(nativeCfg);
+
+        CHECK(ok12 && ok24 && dx12 > dx24 && dy12 > dy24 && dx24 > 0 && skipSmall && skipLarge && skipMono && modeOk,
+              "ComputeExternalFreeTypeStemDarkening26_6, ReconcileExternalFreeTypeRenderMode & ShouldPresentClearTypeToJavaAwt enforce safe Java AA pipeline");
+    }
+
+    // 3. BuildExternalFreeTypeCoverageLut & ShapeExternalFreeTypeBitmapPixels (Grayscale, LCD->Gray, LCD BGR, negative pitch)
+    {
+        SaeotConfig grayCfg = MakePresetConfig(kDefaultPreset);
+        grayCfg.darkTextContrast = 1.45f;
+        uint8_t lut[256]{};
+        BuildExternalFreeTypeCoverageLut(grayCfg, lut);
+        const bool lutOk = (lut[0] == 0) && (lut[255] == 255) && (lut[128] > 128) && (lut[64] > 64) && (lut[64] < lut[128]);
+
+        // Grayscale positive & negative pitch
+        uint8_t grayBuf[4] = { 0, 64, 128, 255 };
+        ShapeExternalFreeTypeBitmapPixels(grayBuf, 2, 2, 2, kExtFtPixelModeGray, grayCfg, lut);
+        const bool grayPosOk = (grayBuf[0] == 0 && grayBuf[1] == lut[64] && grayBuf[2] == lut[128] && grayBuf[3] == 255);
+
+        uint8_t grayNeg[4] = { 32, 160, 0, 255 };
+        ShapeExternalFreeTypeBitmapPixels(grayNeg, 2, 2, -2, kExtFtPixelModeGray, grayCfg, lut);
+        const bool grayNegOk = (grayNeg[0] == lut[32] && grayNeg[1] == lut[160] && grayNeg[2] == 0 && grayNeg[3] == 255);
+
+        // LCD RGB buffer collapsed to fringe-free Grayscale under macOS Grayscale mode (preserves 3x width!)
+        uint8_t lcdBuf[6] = { 210, 120, 30, 0, 0, 0 };
+        ShapeExternalFreeTypeBitmapPixels(lcdBuf, 1, 6, 6, kExtFtPixelModeLcd, grayCfg, lut);
+        const uint8_t expectedAvg = lut[120];
+        const bool lcdGrayOk = (lcdBuf[0] == expectedAvg && lcdBuf[1] == expectedAvg && lcdBuf[2] == expectedAvg &&
+                                lcdBuf[3] == 0 && lcdBuf[4] == 0 && lcdBuf[5] == 0);
+
+        // LCD RGB -> BGR channel swap under Classic LCD BGR mode
+        SaeotConfig bgrCfg = grayCfg;
+        bgrCfg.renderMode = kRenderModeMacOSClassicLCDBGR;
+        uint8_t bgrBuf[3] = { 200, 120, 40 };
+        ShapeExternalFreeTypeBitmapPixels(bgrBuf, 1, 3, 3, kExtFtPixelModeLcd, bgrCfg, lut);
+        const bool lcdBgrOk = (bgrBuf[0] == lut[40] && bgrBuf[1] == lut[120] && bgrBuf[2] == lut[200]);
+
+        // Mono & BGRA untouched
+        uint8_t bgraBuf[4] = { 10, 20, 30, 40 };
+        ShapeExternalFreeTypeBitmapPixels(bgraBuf, 1, 1, 4, kExtFtPixelModeBgra, grayCfg, lut);
+        const bool bgraOk = (bgraBuf[0] == 10 && bgraBuf[1] == 20 && bgraBuf[2] == 30 && bgraBuf[3] == 40);
+
+        CHECK(lutOk && grayPosOk && grayNegOk && lcdGrayOk && lcdBgrOk && bgraOk,
+              "ShapeExternalFreeTypeBitmapPixels applies macOS optical LUT, LCD->Gray fringe collapse, BGR swap & preserves BGRA");
+    }
+
+    // 4. Interactive CUI Java / JetBrains Patch Updater process detection (rejects headless CLI Java!)
+    {
+        const bool nameOk = IsJavaConsoleLauncherProcessName(L"java.exe") &&
+                            !IsJavaConsoleLauncherProcessName(L"javaw.exe") &&
+                            !IsJavaConsoleLauncherProcessName(L"cmd.exe");
+
+        const std::wstring jbUpdaterExe = L"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\tmp\\patch-update\\jre\\bin\\java.exe";
+        const std::wstring jbUpdaterCmd =
+            L"\"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\tmp\\patch-update\\jre\\bin\\java.exe\" "
+            L"-Xmx2000m --enable-native-access=ALL-UNNAMED -cp \"patch.jar\" "
+            L"-Didea.updater.log=\"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\log\" "
+            L"-Dswing.defaultlaf=com.sun.java.swing.plaf.windows.WindowsLookAndFeel "
+            L"com.intellij.updater.Runner batch-install \"C:\\Program Files\\JetBrains\\Rider\" \"patch.jar\"";
+
+        const bool uiMatches =
+            IsInteractiveJavaUiCommandLine(jbUpdaterCmd, jbUpdaterExe) &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -cp patch.jar com.intellij.updater.Runner install C:\\IDE") &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -Dswing.defaultlaf=com.sun.java.swing.plaf.windows.WindowsLookAndFeel -jar app.jar") &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -jar updater.jar", jbUpdaterExe);
+
+        const bool cliRejected =
+            !IsInteractiveJavaUiCommandLine(L"java.exe -version") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe --version") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -Djava.awt.headless=true -Dswing.defaultlaf=foo com.intellij.updater.Runner") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -Xmx1g org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.10") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe org.apache.maven.wrapper.MavenWrapperMain clean test") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe org.jetbrains.jps.cmdline.BuildMain 127.0.0.1 12345") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -jar cli-worker.jar");
+
+        CHECK(nameOk && uiMatches && cliRejected,
+              "IsInteractiveJavaUiCommandLine detects JetBrains Patch Updater & Swing launches while rejecting headless/CLI Java");
+    }
+}
+
+// ============================================================================
+// Test 23: Monospace 1-Cell Symbol Fitting (Notepad 2x-width & Windows Terminal Caret Parity)
+// ============================================================================
+void TestMonospaceSymbolFittingAndTerminalCaretParity() {
+    printf("\n[Test 23] Monospace 1-Cell Symbol Fitting & Terminal Caret Parity\n");
+
+    // 1. Pure fallback scale math invariants
+    {
+        const float scSourceCode = ComputeMonospaceSymbolFallbackScale(0.600f, 0.820f);
+        const float scD2Coding   = ComputeMonospaceSymbolFallbackScale(0.500f, 0.820f);
+        const float scConsolasOpt = ComputeMonospaceSymbolFallbackScale(0.550f, 0.880f);
+        const float scAlreadyFits = ComputeMonospaceSymbolFallbackScale(0.600f, 0.550f);
+        const float scInvalid     = ComputeMonospaceSymbolFallbackScale(0.0f,   0.820f);
+        CHECK(std::fabs(scSourceCode * 0.820f - 0.600f) < 0.002f &&
+              std::fabs(scD2Coding   * 0.820f - 0.500f) < 0.002f &&
+              std::fabs(scConsolasOpt * 0.880f - 0.550f) < 0.002f &&
+              std::fabs(scAlreadyFits - 1.0f) < 0.001f &&
+              std::fabs(scInvalid     - 1.0f) < 0.001f,
+              "ComputeMonospaceSymbolFallbackScale maps oversized symbols cleanly onto 1 monospace cell");
+    }
+
+    auto readFileBytes = [](const std::wstring& path, std::vector<uint8_t>& out) -> bool {
+        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+        if (!ifs.is_open()) return false;
+        const std::streamoff sz = ifs.tellg();
+        if (sz < 256 || sz > 64LL * 1024LL * 1024LL) return false;
+        out.resize(static_cast<size_t>(sz));
+        ifs.seekg(0, std::ios::beg);
+        return !!ifs.read(reinterpret_cast<char*>(out.data()), sz);
+    };
+
+    auto readHheaAdvMax = [](const std::vector<uint8_t>& sfnt, uint32_t faceIdx = 0u) -> uint16_t {
+        if (sfnt.size() < 16u) return 0u;
+        auto be16 = [&](size_t off) -> uint16_t {
+            return static_cast<uint16_t>((static_cast<uint16_t>(sfnt[off]) << 8u) | sfnt[off + 1u]);
+        };
+        auto be32 = [&](size_t off) -> uint32_t {
+            return (static_cast<uint32_t>(sfnt[off]) << 24u) |
+                   (static_cast<uint32_t>(sfnt[off + 1u]) << 16u) |
+                   (static_cast<uint32_t>(sfnt[off + 2u]) << 8u) |
+                   static_cast<uint32_t>(sfnt[off + 3u]);
+        };
+        size_t fo = 0u;
+        if (be32(0u) == 0x74746366u) { // 'ttcf'
+            const uint32_t n = be32(8u);
+            if (faceIdx >= n || 12u + static_cast<size_t>(faceIdx) * 4u + 4u > sfnt.size()) return 0u;
+            fo = be32(12u + static_cast<size_t>(faceIdx) * 4u);
+        }
+        if (fo + 12u > sfnt.size()) return 0u;
+        const uint16_t nt = be16(fo + 4u);
+        for (uint16_t i = 0; i < nt; ++i) {
+            const size_t r = fo + 12u + static_cast<size_t>(i) * 16u;
+            if (r + 16u > sfnt.size()) break;
+            if (be32(r) == 0x68686561u) { // 'hhea'
+                const uint32_t off = be32(r + 8u);
+                const uint32_t len = be32(r + 12u);
+                if (len >= 12u && static_cast<size_t>(off) + 12u <= sfnt.size()) {
+                    return be16(static_cast<size_t>(off) + 10u);
+                }
+            }
+        }
+        return 0u;
+    };
+
+    IDWriteFactory5* fac5 = nullptr;
+    IDWriteTextAnalyzer* analyzer = nullptr;
+    const bool hasDw =
+        SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory5), reinterpret_cast<IUnknown**>(&fac5))) &&
+        fac5 != nullptr &&
+        SUCCEEDED(fac5->CreateTextAnalyzer(&analyzer)) &&
+        analyzer != nullptr;
+    CHECK(hasDw, "Isolated DirectWrite Factory5 + TextAnalyzer ready for monospace shaping tests");
+
+    auto inspectAugmentedFace = [&](
+        const std::vector<uint8_t>& origBytes,
+        const std::vector<uint8_t>& augBytes,
+        uint32_t faceIdx,
+        bool expectMonospace,
+        std::string& diagOut) -> bool
+    {
+        if (!hasDw) return false;
+        IDWriteInMemoryFontFileLoader* loader = nullptr;
+        if (FAILED(fac5->CreateInMemoryFontFileLoader(&loader)) || !loader) return false;
+        if (FAILED(fac5->RegisterFontFileLoader(loader))) { loader->Release(); return false; }
+
+        const UINT32 probeCps[] = { 'a', '0', 'M', 0xF8FFu, 0x2318u, 0x2325u, 0x21E7u, 0x2303u };
+        UINT16 origGids[8]{};
+        {
+            IDWriteFontFile* origFf = nullptr;
+            if (SUCCEEDED(loader->CreateInMemoryFontFileReference(fac5, origBytes.data(), static_cast<UINT32>(origBytes.size()), nullptr, &origFf)) && origFf) {
+                BOOL sup = FALSE; DWRITE_FONT_FILE_TYPE ft{}; DWRITE_FONT_FACE_TYPE fct{}; UINT32 nf = 0;
+                if (SUCCEEDED(origFf->Analyze(&sup, &ft, &fct, &nf)) && sup && faceIdx < nf) {
+                    IDWriteFontFace* oface = nullptr;
+                    if (SUCCEEDED(fac5->CreateFontFace(fct, 1u, &origFf, faceIdx, DWRITE_FONT_SIMULATIONS_NONE, &oface)) && oface) {
+                        oface->GetGlyphIndicesW(probeCps, 8u, origGids);
+                        oface->Release();
+                    }
+                }
+                origFf->Release();
+            }
+        }
+
+        bool ok = false;
+        IDWriteFontFile* ff = nullptr;
+        if (SUCCEEDED(loader->CreateInMemoryFontFileReference(fac5, augBytes.data(), static_cast<UINT32>(augBytes.size()), nullptr, &ff)) && ff) {
+            BOOL isSup = FALSE;
+            DWRITE_FONT_FILE_TYPE fileT{};
+            DWRITE_FONT_FACE_TYPE faceT{};
+            UINT32 numFaces = 0;
+            if (SUCCEEDED(ff->Analyze(&isSup, &fileT, &faceT, &numFaces)) && isSup && faceIdx < numFaces) {
+                IDWriteFontFace* face = nullptr;
+                if (SUCCEEDED(fac5->CreateFontFace(faceT, 1u, &ff, faceIdx, DWRITE_FONT_SIMULATIONS_NONE, &face)) && face) {
+                    DWRITE_FONT_METRICS fm{};
+                    face->GetMetrics(&fm);
+
+                    UINT16 gids[8]{};
+                    DWRITE_GLYPH_METRICS gms[8]{};
+                    if (SUCCEEDED(face->GetGlyphIndicesW(probeCps, 8u, gids)) &&
+                        SUCCEEDED(face->GetDesignGlyphMetrics(gids, 8u, gms, FALSE)) &&
+                        gids[0] != 0u && gids[3] != 0u) {
+                        const UINT32 cellAdv = gms[0].advanceWidth;
+                        const auto& appleGm  = gms[3];
+                        const int32_t appleLsb = appleGm.leftSideBearing;
+                        const int32_t appleRsb = appleGm.rightSideBearing;
+                        const int32_t sbDiff   = std::abs(appleLsb - appleRsb);
+
+                        if (expectMonospace) {
+                            bool allAppendedSym1Cell = true;
+                            for (int k = 3; k < 8; ++k) {
+                                if (origGids[k] != 0u) {
+                                    // Pre-existing native glyph must NEVER be overwritten!
+                                    if (gids[k] != origGids[k]) allAppendedSym1Cell = false;
+                                } else {
+                                    // Appended Saeot symbol MUST be exact 1-cell advance!
+                                    if (gids[k] == 0u || gms[k].advanceWidth != cellAdv) {
+                                        allAppendedSym1Cell = false;
+                                    }
+                                }
+                            }
+                            const bool symCentered = (appleLsb >= 0 && appleRsb >= 0 && sbDiff <= 2);
+
+                            // Live DirectWrite GetGlyphPlacements (Windows Terminal) + GetGdiCompatibleGlyphPlacements (Notepad)
+                            const wchar_t testStr[] = L"a\xF8FF\xF8FF\xF8FF" L"b";
+                            const UINT32 len = 5u;
+                            UINT16 clMap[5]{ 0, 1, 2, 3, 4 };
+                            DWRITE_SHAPING_TEXT_PROPERTIES tp[5]{};
+                            DWRITE_SHAPING_GLYPH_PROPERTIES gp[5]{};
+                            UINT16 runGids[8]{};
+                            UINT32 actualCount = 0;
+                            DWRITE_SCRIPT_ANALYSIS sa{};
+                            bool dwShapeOk = false;
+                            if (SUCCEEDED(analyzer->GetGlyphs(
+                                    testStr, len, face, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, nullptr, 0, 8u, clMap, tp, runGids, gp, &actualCount)) &&
+                                actualCount == len) {
+                                FLOAT natAdvs[8]{}, gdiAdvs[8]{};
+                                DWRITE_GLYPH_OFFSET offs[8]{};
+                                const HRESULT hrNat = analyzer->GetGlyphPlacements(
+                                    testStr, clMap, tp, len, runGids, gp, actualCount,
+                                    face, 16.0f, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, 0, natAdvs, offs);
+                                const HRESULT hrGdi = analyzer->GetGdiCompatibleGlyphPlacements(
+                                    testStr, clMap, tp, len, runGids, gp, actualCount,
+                                    face, 16.0f, 1.0f, nullptr, FALSE, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, 0, gdiAdvs, offs);
+                                if (SUCCEEDED(hrNat) && SUCCEEDED(hrGdi)) {
+                                    const bool nat1Cell =
+                                        std::fabs(natAdvs[1] - natAdvs[0]) < 0.01f &&
+                                        std::fabs(natAdvs[2] - natAdvs[0]) < 0.01f &&
+                                        std::fabs(natAdvs[3] - natAdvs[0]) < 0.01f;
+                                    const bool gdi1Cell =
+                                        std::fabs(gdiAdvs[1] - gdiAdvs[0]) < 0.01f &&
+                                        std::fabs(gdiAdvs[2] - gdiAdvs[0]) < 0.01f &&
+                                        std::fabs(gdiAdvs[3] - gdiAdvs[0]) < 0.01f;
+                                    dwShapeOk = nat1Cell && gdi1Cell;
+                                    if (!allAppendedSym1Cell || !symCentered || !dwShapeOk) {
+                                        char buf[256]{};
+                                        snprintf(buf, sizeof(buf),
+                                                 "cell=%u appleAw=%u lsb=%d rsb=%d natA=%.2f natAp=%.2f gdiA=%.2f gdiAp=%.2f",
+                                                 cellAdv, appleGm.advanceWidth, appleLsb, appleRsb,
+                                                 natAdvs[0], natAdvs[1], gdiAdvs[0], gdiAdvs[1]);
+                                        diagOut = buf;
+                                    }
+                                }
+                            }
+                            ok = allAppendedSym1Cell && symCentered && dwShapeOk;
+                        } else {
+                            // Proportional font must keep natural ~0.82 em advance and symmetric sidebearings!
+                            const int32_t expectedAdv = static_cast<int32_t>(std::lround(0.82f * fm.designUnitsPerEm));
+                            const bool propAdvOk = std::abs(static_cast<int32_t>(appleGm.advanceWidth) - expectedAdv) <= 2;
+                            const bool symCentered = (appleLsb > 0 && appleRsb > 0 && sbDiff <= 4);
+                            ok = propAdvOk && symCentered;
+                            if (!ok) {
+                                char buf[192]{};
+                                snprintf(buf, sizeof(buf), "prop expectedAw=%d got=%u lsb=%d rsb=%d",
+                                         expectedAdv, appleGm.advanceWidth, appleLsb, appleRsb);
+                                diagOut = buf;
+                            }
+                        }
+                    }
+                    face->Release();
+                }
+            }
+            ff->Release();
+        }
+        fac5->UnregisterFontFileLoader(loader);
+        loader->Release();
+        return ok;
+    };
+
+    wchar_t winDir[MAX_PATH]{};
+    const std::wstring sysFontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
+        ? (std::wstring(winDir) + L"\\Fonts")
+        : L"C:\\Windows\\Fonts";
+
+    // 2. Pure monospace & Variable monospace system fonts (Consolas, Cascadia Mono, Courier New, Lucida Console)
+    {
+        struct MonoCase { const wchar_t* file; bool checkAdvMaxUninflated; };
+        const MonoCase cases[] = {
+            { L"consola.ttf",      true  },
+            { L"CascadiaMono.ttf", true  },
+            { L"cour.ttf",         true  },
+            { L"lucon.ttf",        true  },
+        };
+        int tested = 0;
+        bool allMonoOk = true;
+        for (const auto& mc : cases) {
+            const std::wstring full = sysFontsDir + L"\\" + mc.file;
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(full, bytes)) continue;
+            ++tested;
+            const std::vector<uint8_t> origBytes = bytes;
+            const uint16_t origAdvMax = readHheaAdvMax(bytes, 0u);
+            uint32_t added = 0u;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const uint16_t newAdvMax = readHheaAdvMax(bytes, 0u);
+            std::string diag;
+            const bool shapeOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, true, diag);
+            const bool advMaxOk = !mc.checkAdvMaxUninflated || (newAdvMax == origAdvMax);
+            if (!augOk || !shapeOk || !advMaxOk) {
+                printf("  [DBG] mono '%ls': aug=%d shape=%d advMax=%u->%u (%s)\n",
+                       mc.file, augOk ? 1 : 0, shapeOk ? 1 : 0, origAdvMax, newAdvMax, diag.c_str());
+                allMonoOk = false;
+            }
+        }
+        CHECK(tested >= 2 && allMonoOk,
+              "Monospace TrueType/Variable fonts (Consolas/CascadiaMono/CourierNew/LucidaConsole) emit exact 1-cell centered symbols without inflating hhea.advanceWidthMax");
+    }
+
+    // 3. Installed user/system CJK monospace fonts (Jetendard, D2Coding) if present on machine
+    {
+        wchar_t localApp[MAX_PATH]{};
+        std::wstring userFontsDir;
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
+            userFontsDir = std::wstring(localApp) + L"\\Microsoft\\Windows\\Fonts";
+        }
+        const std::vector<std::wstring> cjkMonoCandidates = {
+            userFontsDir + L"\\Jetendard-Regular.ttf",
+            sysFontsDir  + L"\\Jetendard-Regular.ttf",
+            userFontsDir + L"\\D2Coding-Ver1.3.2-20180524-ligature.ttc",
+            sysFontsDir  + L"\\D2Coding-Ver1.3.2-20180524-ligature.ttc",
+            sysFontsDir  + L"\\GulimChe-alt.ttf",
+            sysFontsDir  + L"\\IntelOneMono-Regular.ttf",
+        };
+        bool cjkMonoOk = true;
+        int cjkTested = 0;
+        for (const auto& p : cjkMonoCandidates) {
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(p, bytes)) continue;
+            ++cjkTested;
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diag;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool shapeOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, true, diag);
+            if (!shapeOk) {
+                printf("  [DBG] cjkMono '%ls': aug=%d (%s)\n", p.c_str(), augOk ? 1 : 0, diag.c_str());
+                cjkMonoOk = false;
+            }
+        }
+        if (cjkTested > 0) {
+            CHECK(cjkMonoOk,
+                  "Installed CJK/extra monospace fonts (Jetendard/D2Coding/GulimChe/IntelOneMono) keep exact 1-cell advance in DirectWrite (Terminal) & GDI-compatible (Notepad) placement");
+        }
+    }
+
+    // 4. Proportional font preservation (Segoe UI / Arial stay at natural ~0.82 em)
+    {
+        std::vector<uint8_t> bytes;
+        if (readFileBytes(sysFontsDir + L"\\segoeui.ttf", bytes) ||
+            readFileBytes(sysFontsDir + L"\\arial.ttf", bytes)) {
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diag;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool propOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, false, diag);
+            if (!propOk) {
+                printf("  [DBG] proportional: aug=%d (%s)\n", augOk ? 1 : 0, diag.c_str());
+            }
+            CHECK(propOk, "Proportional fonts (Segoe UI / Arial) retain natural 0.82 em centered symbol advance");
+        }
+    }
+
+    // 5. Mixed proportional + monospace TTC dual-variant support (msgothic.ttc / gulim.ttc)
+    {
+        struct MixedTtcCase { const wchar_t* file; uint32_t monoFace; uint32_t propFace; };
+        const MixedTtcCase mixedCases[] = {
+            { L"msgothic.ttc", 0u, 2u }, // MS Gothic (mono) + MS PGothic (prop)
+            { L"gulim.ttc",    1u, 0u }, // GulimChe (mono) + Gulim (prop)
+        };
+        int mixedTested = 0;
+        bool mixedAllOk = true;
+        for (const auto& mc : mixedCases) {
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(sysFontsDir + L"\\" + mc.file, bytes)) continue;
+            ++mixedTested;
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diagProp, diagMono;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool validDw = augOk && ValidateSfntBufferWithDirectWrite(bytes);
+            const bool propOk = validDw && inspectAugmentedFace(origBytes, bytes, mc.propFace, false, diagProp);
+            const bool monoOk = validDw && inspectAugmentedFace(origBytes, bytes, mc.monoFace, true,  diagMono);
+            if (!propOk || !monoOk) {
+                printf("  [DBG] mixedTTC '%ls': aug=%d validDw=%d prop(f%u)=%d(%s) mono(f%u)=%d(%s)\n",
+                       mc.file, augOk ? 1 : 0, validDw ? 1 : 0,
+                       mc.propFace, propOk ? 1 : 0, diagProp.c_str(),
+                       mc.monoFace, monoOk ? 1 : 0, diagMono.c_str());
+                mixedAllOk = false;
+            }
+        }
+        if (mixedTested > 0) {
+            CHECK(mixedAllOk,
+                  "Mixed TTC (msgothic.ttc/gulim.ttc) emits proportional symbols for proportional faces and exact 1-cell symbols for monospace faces");
+        }
+    }
+
+    // 6. Live hooked DirectWrite MapCharacters / MapCharacters1 monospace fallback scaling
+    //    (covers non-augmented / OTF monospace fonts falling back to "Saeot Symbols")
+    {
+        std::wstring hookDllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookDllPath.c_str());
+        bool fbMonoOk = false;
+        if (hHook) {
+            using FnInit     = BOOL(WINAPI*)(BOOL);
+            using FnShutdown = void(WINAPI*)();
+            using FnSetBool  = void(WINAPI*)(BOOL);
+            using FnLoadFs   = BOOL(WINAPI*)(LPCWSTR);
+            using FnClearFs  = void(WINAPI*)();
+            auto pInit     = reinterpret_cast<FnInit>(GetProcAddress(hHook, "SaeotHookInit"));
+            auto pShutdown = reinterpret_cast<FnShutdown>(GetProcAddress(hHook, "SaeotHookShutdown"));
+            auto pSetAct   = reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetStandaloneActive"));
+            auto pSetProc  = reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetProcessEnabled"));
+            auto pLoadFs   = reinterpret_cast<FnLoadFs>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile"));
+            auto pClearFs  = reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride"));
+
+            if (pInit && pShutdown && pSetAct && pSetProc) {
+                wchar_t tmpDir[MAX_PATH]{};
+                GetTempPathW(MAX_PATH, tmpDir);
+                std::wstring emptyFsIni = std::wstring(tmpDir) + L"saeot_t23_nofsub.ini";
+                {
+                    FontSubstitutionSettings offFs{};
+                    offFs.enabled = false;
+                    SaveFontSubstitutionSettings(offFs, &emptyFsIni);
+                }
+                if (pInit(TRUE)) {
+                    pSetAct(TRUE);
+                    pSetProc(TRUE);
+                    if (pLoadFs) pLoadFs(emptyFsIni.c_str());
+                    IDWriteFactory5* liveFac = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                                      reinterpret_cast<IUnknown**>(&liveFac))) && liveFac) {
+                        // Build isolated collection with stock un-augmented consola.ttf + segoeui.ttf
+                        IDWriteFontFile* ffConsola = nullptr;
+                        IDWriteFontFile* ffSegoe   = nullptr;
+                        IDWriteFontSetBuilder1* fsb = nullptr;
+                        IDWriteFontSet* fs = nullptr;
+                        IDWriteFontCollection1* stockCol = nullptr;
+                        IDWriteFontFallback* sysFb = nullptr;
+
+                        const std::wstring consolaPath = sysFontsDir + L"\\consola.ttf";
+                        const std::wstring segoePath   = sysFontsDir + L"\\segoeui.ttf";
+                        if (SUCCEEDED(liveFac->CreateFontFileReference(consolaPath.c_str(), nullptr, &ffConsola)) && ffConsola &&
+                            SUCCEEDED(liveFac->CreateFontFileReference(segoePath.c_str(), nullptr, &ffSegoe)) && ffSegoe &&
+                            SUCCEEDED(liveFac->CreateFontSetBuilder(&fsb)) && fsb &&
+                            SUCCEEDED(fsb->AddFontFile(ffConsola)) &&
+                            SUCCEEDED(fsb->AddFontFile(ffSegoe)) &&
+                            SUCCEEDED(fsb->CreateFontSet(&fs)) && fs &&
+                            SUCCEEDED(liveFac->CreateFontCollectionFromFontSet(fs, &stockCol)) && stockCol &&
+                            SUCCEEDED(liveFac->GetSystemFontFallback(&sysFb)) && sysFb) {
+                            auto* src = new SimpleTextAnalysisSource(L"\xF8FF\xF8FF\x2325"); // ⌥
+                            // Consolas cell = 1126/2048 = 0.549805 em;  = 820/1000 = 0.820; ⌥ = 880/1000 = 0.880
+                            const float expectAppleSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, 0.820f);
+                            const float expectOptSc   = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, 0.880f);
+
+                            // MapCharacters (v0): run 0 ("") split before "⌥", run 1 ("⌥"), and proportional Segoe UI == 1.0
+                            UINT32 len0 = 0, len1 = 0, lenProp = 0;
+                            FLOAT sc0 = 0.0f, sc1 = 0.0f, scProp = 0.0f;
+                            IDWriteFont *mf0 = nullptr, *mf1 = nullptr, *mfProp = nullptr;
+                            const HRESULT hr0 = sysFb->MapCharacters(
+                                src, 0, 3, stockCol, L"Consolas",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &len0, &mf0, &sc0);
+                            const HRESULT hr1 = sysFb->MapCharacters(
+                                src, 2, 1, stockCol, L"Consolas",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &len1, &mf1, &sc1);
+                            const HRESULT hrP = sysFb->MapCharacters(
+                                src, 0, 3, stockCol, L"Segoe UI",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &lenProp, &mfProp, &scProp);
+
+                            bool v0Ok =
+                                SUCCEEDED(hr0) && mf0 != nullptr && len0 == 2u && std::fabs(sc0 - expectAppleSc) < 0.015f &&
+                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && std::fabs(sc1 - expectOptSc)   < 0.015f &&
+                                SUCCEEDED(hrP) && mfProp != nullptr && std::fabs(scProp - 1.0f) < 0.01f;
+
+                            // MapCharacters1 (v1): same exact 1-cell scale on IDWriteFontFallback1
+                            bool v1Ok = true;
+                            IDWriteFontFallback1* sysFb1 = nullptr;
+                            if (SUCCEEDED(sysFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&sysFb1))) && sysFb1) {
+                                UINT32 l10 = 0; FLOAT s10 = 0.0f; IDWriteFontFace5* f10 = nullptr;
+                                DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                const HRESULT hr10 = sysFb1->MapCharacters(src, 0, 3, stockCol, L"Consolas", &ax, 1, &l10, &s10, &f10);
+                                v1Ok = SUCCEEDED(hr10) && f10 != nullptr && l10 == 2u && std::fabs(s10 - expectAppleSc) < 0.015f;
+                                if (!v1Ok) {
+                                    printf("  [DBG] MapChars1 mono: hr=0x%08X len=%u sc=%.4f expect=%.4f\n",
+                                           static_cast<unsigned>(hr10), l10, s10, expectAppleSc);
+                                }
+                                if (f10) f10->Release();
+                                sysFb1->Release();
+                            }
+
+                            if (!v0Ok) {
+                                printf("  [DBG] MapChars0 mono: r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f) prop(len=%u sc=%.4f)\n",
+                                       len0, sc0, expectAppleSc, len1, sc1, expectOptSc, lenProp, scProp);
+                            }
+                            fbMonoOk = v0Ok && v1Ok;
+
+                            if (mf0) mf0->Release();
+                            if (mf1) mf1->Release();
+                            if (mfProp) mfProp->Release();
+                            src->Release();
+                        }
+                        if (sysFb)     sysFb->Release();
+                        if (stockCol)  stockCol->Release();
+                        if (fs)        fs->Release();
+                        if (fsb)       fsb->Release();
+                        if (ffSegoe)   ffSegoe->Release();
+                        if (ffConsola) ffConsola->Release();
+                        liveFac->Release();
+                    }
+                    if (pClearFs) pClearFs();
+                    pSetAct(FALSE);
+                    pShutdown();
+                }
+                DeleteFileW(emptyFsIni.c_str());
+            }
+            FreeLibrary(hHook);
+        }
+        CHECK(fbMonoOk,
+              "Live DirectWrite MapCharacters/MapCharacters1 scales non-augmented monospace fallback to exact 1-cell advance while keeping proportional 1.0x");
+    }
+
+    if (analyzer) analyzer->Release();
+    if (fac5) fac5->Release();
+}
+
+// ============================================================================
+// Test 24: Windows PowerShell 5.1 (PSReadLine 2.0.0) Caret Drift Fix in wt.exe
+// ============================================================================
+static void TestWinPowerShellPsReadLineCaretDriftCompat() {
+    printf("\n[Test 24] Windows PowerShell 5.1 (PSReadLine 2.0.0) Caret Drift Fix (wt.exe)\n");
+
+    // 24A. Exact 19-byte IL bug signature scanner (auto-disabled on fixed PSReadLine 2.1+/2.4.5+)
+    {
+        const uint8_t syntheticBuggy[] = {
+            0x00, 0x16, 0x02, 0x20, 0x89, 0x21, 0x00, 0x00, 0x32, 0x0D,
+            0x02, 0x20, 0xE6, 0xFF, 0x00, 0x00, 0xFE, 0x02, 0x16, 0xFE, 0x01, 0x2A
+        };
+        const uint8_t syntheticFixed[] = {
+            0x00, 0x16, 0x02, 0x20, 0x89, 0x21, 0x00, 0x00, 0xFE, 0x01,
+            0x02, 0x20, 0xE0, 0xFF, 0x00, 0x00, 0x32, 0x0D, 0x02, 0x20, 0xE6, 0xFF, 0x00, 0x00
+        };
+        bool sigOk = BufferContainsPsReadLine200WidthBug(syntheticBuggy, sizeof(syntheticBuggy)) &&
+                     !BufferContainsPsReadLine200WidthBug(syntheticFixed, sizeof(syntheticFixed)) &&
+                     !BufferContainsPsReadLine200WidthBug(syntheticBuggy, 10u);
+
+        // Verify PowerShell 7's upgraded PSReadLine (if installed) is NEVER misidentified as buggy
+        const wchar_t* pwshPsrlPath = L"C:\\Program Files\\PowerShell\\7\\Modules\\PSReadLine\\Microsoft.PowerShell.PSReadLine.dll";
+        if (GetFileAttributesW(pwshPsrlPath) != INVALID_FILE_ATTRIBUTES) {
+            std::ifstream f(pwshPsrlPath, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!bytes.empty() && BufferContainsPsReadLine200WidthBug(bytes.data(), bytes.size())) {
+                sigOk = false;
+            }
+        }
+        CHECK(sigOk, "PSReadLine 2.0.0 IL bug signature matches exact 19-byte pattern and rejects fixed/PS7 builds");
+    }
+
+    // 24B. Exact buggy cell-width table + coordinate remapper across single-row, mixed Hangul, CP949 2-cell, and soft-wrap
+    {
+        const bool widthsOk =
+            ComputePsReadLine200BuggyCellWidth(L'a') == 1 &&
+            ComputePsReadLine200BuggyCellWidth(L' ') == 1 &&
+            ComputePsReadLine200BuggyCellWidth(L'\xAC00') == 2 && // 가 (genuine 2-cell)
+            ComputePsReadLine200BuggyCellWidth(L'\xF8FF') == 2 && //  (buggy 2-cell in PSRL 2.0.0)
+            ComputePsReadLine200BuggyCellWidth(L'\x2318') == 2 && // ⌘
+            ComputePsReadLine200BuggyCellWidth(L'\x2325') == 2 && // ⌥
+            ComputePsReadLine200BuggyCellWidth(L'\x21E7') == 2 && // ⇧
+            ComputePsReadLine200BuggyCellWidth(L'\x2303') == 2 && // ⌃
+            ComputePsReadLine200BuggyCellWidth(L'\x2264') == 2;   // ≤
+        CHECK(widthsOk, "ComputePsReadLine200BuggyCellWidth mirrors exact Windows 11 PSReadLine 2.0.0 IL");
+
+        // Single row: anchorX=22, row content = "ab   ..."
+        std::vector<ConsoleBufferCellInfo> row(80);
+        row[0] = { L'a', false, false };
+        row[1] = { L'\xF8FF', false, false };
+        row[2] = { L'\xF8FF', false, false };
+        row[3] = { L'\xF8FF', false, false };
+        row[4] = { L'b', false, false };
+
+        int rx = 0, ry = 0;
+        const bool endOk   = RemapPsReadLine200CursorCoord(22, 5, 30, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 27 && ry == 5;
+        const bool befBOk  = RemapPsReadLine200CursorCoord(22, 5, 29, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 26 && ry == 5;
+        const bool befA3Ok = RemapPsReadLine200CursorCoord(22, 5, 27, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 25 && ry == 5;
+        const bool befA1Ok = !RemapPsReadLine200CursorCoord(22, 5, 23, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 23 && ry == 5;
+        const bool homeOk  = !RemapPsReadLine200CursorCoord(22, 5, 22, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 22 && ry == 5;
+        CHECK(endOk && befBOk && befA3Ok && befA1Ok && homeOk,
+              "Single-row RemapPsReadLine200CursorCoord cancels exact N-cell drift at end, Left-Arrow, and Home");
+
+        // Mixed Hangul + Apple: "a가b" (real cells: a[1], 가[2:lead+trail], [1], b[1] = 5; buggy = 6)
+        std::vector<ConsoleBufferCellInfo> mix(80);
+        mix[0] = { L'a', false, false };
+        mix[1] = { L'\xAC00', true, false };
+        mix[2] = { L'\xAC00', false, true };
+        mix[3] = { L'\xF8FF', false, false };
+        mix[4] = { L'b', false, false };
+        const bool mixOk = RemapPsReadLine200CursorCoord(22, 5, 28, 5, 120, mix.data(), mix.size(), true, rx, ry) && rx == 27 && ry == 5;
+
+        // Pure ASCII + Hangul: "a가나다b" -> strict no-op
+        std::vector<ConsoleBufferCellInfo> pureKr(80);
+        pureKr[0] = { L'a', false, false };
+        pureKr[1] = { L'\xAC00', true, false };
+        pureKr[2] = { L'\xAC00', false, true };
+        pureKr[3] = { L'\xB098', true, false };
+        pureKr[4] = { L'\xB098', false, true };
+        pureKr[5] = { L'b', false, false };
+        const bool pureKrNoop = !RemapPsReadLine200CursorCoord(22, 5, 28, 5, 120, pureKr.data(), pureKr.size(), true, rx, ry);
+
+        // Self-calibration: if host (e.g. legacy CP949 conhost) actually occupies 2 cells (lead+trail) for U+F8FF -> strict no-op!
+        std::vector<ConsoleBufferCellInfo> cp949Row(80);
+        cp949Row[0] = { L'a', false, false };
+        cp949Row[1] = { L'\xF8FF', true, false };
+        cp949Row[2] = { L'\xF8FF', false, true };
+        cp949Row[3] = { L'b', false, false };
+        const bool cp949Noop = !RemapPsReadLine200CursorCoord(22, 5, 26, 5, 120, cp949Row.data(), cp949Row.size(), true, rx, ry);
+
+        // Multi-row soft wrap: bufW=30, anchorX=22, 6 apples after 'a' -> buggy wraps to row 6 col 5, real stays on row 5 col 29!
+        std::vector<ConsoleBufferCellInfo> wrapBuf(60);
+        wrapBuf[22] = { L'a', false, false };
+        for (int k = 0; k < 6; ++k) wrapBuf[23 + k] = { L'\xF8FF', false, false };
+        // Buggy positions: 22(a)->23, 23()->25, 25()->27, 27()->29, 29( wraps)->(0+2=2, row 6), (2+2=4, row 6), (4+2=6, row 6)
+        const bool wrapOk = RemapPsReadLine200CursorCoord(22, 5, 6, 6, 30, wrapBuf.data(), wrapBuf.size(), false, rx, ry) && rx == 29 && ry == 5;
+
+        CHECK(mixOk && pureKrNoop && cp949Noop && wrapOk,
+              "RemapPsReadLine200CursorCoord handles mixed Hangul, pure Hangul no-op, CP949 2-cell no-op, and soft-wrap rows");
+    }
+
+    // 24C. Interactive Windows PowerShell 5.1 process & command-line classifier
+    {
+        const bool procOk =
+            IsWinPowerShellProcessName(L"powershell.exe") &&
+            !IsWinPowerShellProcessName(L"pwsh.exe") &&
+            !IsWinPowerShellProcessName(L"cmd.exe");
+
+        const bool cmdOk =
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe") &&
+            IsInteractiveWinPowerShellCommandLine(L"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile") &&
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NoExit -Command \"Set-Location C:\\\"") &&
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe -ExecutionPolicy Bypass -NoLogo") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -Command \"Get-Date\"") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -c \"1+1\"") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -File build.ps1") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -EncodedCommand SQB=") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NonInteractive") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NonInteractive -NoExit") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -WindowStyle Hidden") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -WindowStyle Hidden -NoExit") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -Version") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe script.ps1") &&
+            !IsInteractiveWinPowerShellCommandLine(L"");
+        CHECK(procOk && cmdOk,
+              "Interactive Windows PowerShell 5.1 classifier accepts REPL sessions and strictly excludes pwsh.exe & scripts");
+    }
+
+    // 24D. Live End-to-End ConPTY + Injected saeot_hook64.dll Proof on Built-in PSReadLine 2.0.0
+#if defined(_WIN64) && !defined(_M_ARM64) && !defined(__aarch64__)
+    {
+        const wchar_t* stockPsrlPath = L"C:\\Program Files\\WindowsPowerShell\\Modules\\PSReadLine\\2.0.0\\Microsoft.PowerShell.PSReadLine.dll";
+        bool hostHasBuggyPsrl200 = false;
+        if (GetFileAttributesW(stockPsrlPath) != INVALID_FILE_ATTRIBUTES) {
+            std::ifstream f(stockPsrlPath, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            hostHasBuggyPsrl200 = !bytes.empty() && BufferContainsPsReadLine200WidthBug(bytes.data(), bytes.size());
+        }
+
+        // Only run live ConPTY injection if host actually ships the buggy PSReadLine 2.0.0 IL
+        // AND if a live service shared memory isn't explicitly paused (disabled by user).
+        bool canRunLive = hostHasBuggyPsrl200;
+        SharedControlHandle scopedShared;
+        {
+            SharedControlHandle probe;
+            if (probe.OpenExisting(true)) {
+                if (!probe.IsRenderingActive()) {
+                    canRunLive = false;
+                }
+                probe.Close();
+            } else if (canRunLive) {
+                if (scopedShared.CreateOrOpen()) {
+                    scopedShared.Get()->enabled = 1;
+                    scopedShared.Get()->config = MakePresetConfig(kDefaultPreset);
+                } else {
+                    canRunLive = false;
+                }
+            }
+        }
+
+        if (canRunLive) {
+            std::wstring hookDll = GetExecutableDirectory() + L"\\saeot_hook64.dll";
+            bool liveZeroDriftOk = false;
+            int appleCount = 0;
+            int driftEscCount = 0;
+            bool injectedOk = false;
+
+            HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr;
+            HPCON hpc = nullptr;
+            if (GetFileAttributesW(hookDll.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                CreatePipe(&inR, &inW, nullptr, 0) &&
+                CreatePipe(&outR, &outW, nullptr, 0) &&
+                SUCCEEDED(CreatePseudoConsole(COORD{ 120, 30 }, inR, outW, 0, &hpc))) {
+
+                CloseHandle(inR); inR = nullptr;
+                CloseHandle(outW); outW = nullptr;
+
+                // Build clean environment with stock WindowsPowerShell PSModulePath so PS 5.1 loads PSReadLine 2.0.0
+                std::wstring envBlock;
+                if (LPWCH curEnv = GetEnvironmentStringsW()) {
+                    for (const wchar_t* p = curEnv; *p; p += wcslen(p) + 1) {
+                        std::wstring entry(p);
+                        if (_wcsnicmp(entry.c_str(), L"PSModulePath=", 13) == 0) continue;
+                        envBlock.append(entry);
+                        envBlock.push_back(L'\0');
+                    }
+                    FreeEnvironmentStringsW(curEnv);
+                }
+                envBlock.append(L"PSModulePath=C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules");
+                envBlock.push_back(L'\0');
+                envBlock.push_back(L'\0');
+
+                SIZE_T attrSize = 0;
+                InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+                std::vector<uint8_t> attrBuf(attrSize);
+                auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+                STARTUPINFOEXW si{};
+                si.StartupInfo.cb = sizeof(si);
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.lpAttributeList = attrList;
+                PROCESS_INFORMATION pi{};
+                std::wstring cmd = L"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile";
+
+                if (InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize) &&
+                    UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), nullptr, nullptr) &&
+                    CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                   EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                                   envBlock.data(), nullptr, &si.StartupInfo, &pi)) {
+
+                    // Inject freshly built saeot_hook64.dll into the interactive powershell.exe child
+                    const size_t pathBytes = (hookDll.size() + 1u) * sizeof(wchar_t);
+                    if (void* remMem = VirtualAllocEx(pi.hProcess, nullptr, pathBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) {
+                        if (WriteProcessMemory(pi.hProcess, remMem, hookDll.c_str(), pathBytes, nullptr)) {
+                            auto pLoadLib = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+                                GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+                            if (pLoadLib) {
+                                if (HANDLE hRt = CreateRemoteThread(pi.hProcess, nullptr, 0, pLoadLib, remMem, 0, nullptr)) {
+                                    WaitForSingleObject(hRt, 4000);
+                                    CloseHandle(hRt);
+                                    injectedOk = true;
+                                }
+                            }
+                        }
+                        VirtualFreeEx(pi.hProcess, remMem, 0, MEM_RELEASE);
+                    }
+
+                    // Drain ConPTY output on a reader thread while driving real keystrokes
+                    struct ReaderCtx { HANDLE hPipe; std::string data; };
+                    ReaderCtx rctx{ outR, {} };
+                    HANDLE hReader = CreateThread(nullptr, 0, [](LPVOID lp) -> DWORD {
+                        auto* c = static_cast<ReaderCtx*>(lp);
+                        char buf[4096];
+                        DWORD n = 0;
+                        while (ReadFile(c->hPipe, buf, sizeof(buf), &n, nullptr) && n > 0) {
+                            c->data.append(buf, n);
+                        }
+                        return 0;
+                    }, &rctx, 0, nullptr);
+
+                    // Wait up to 6s for PowerShell prompt (and DeferredInitThread hook installation)
+                    for (int t = 0; t < 60; ++t) {
+                        Sleep(100);
+                        if (rctx.data.find("> ") != std::string::npos) break;
+                    }
+                    Sleep(300);
+
+                    const size_t markBeforeInput = rctx.data.size();
+                    auto sendRaw = [&](const char* s, DWORD len) {
+                        DWORD wr = 0;
+                        WriteFile(inW, s, len, &wr, nullptr);
+                        Sleep(140);
+                    };
+
+                    // Type 'a' + 4x Apple Logo (U+F8FF = UTF-8 EF A3 BF) + Backspace + 'b'
+                    sendRaw("a", 1);
+                    for (int k = 0; k < 4; ++k) {
+                        sendRaw("\xEF\xA3\xBF", 3);
+                    }
+                    sendRaw("\x7F", 1); // Backspace deletes 4th apple
+                    sendRaw("b", 1);
+                    Sleep(250);
+
+                    const size_t markAfterInput = rctx.data.size();
+                    // Clean exit
+                    sendRaw("\x03", 1);
+                    sendRaw("exit\r", 5);
+                    WaitForSingleObject(pi.hProcess, 4000);
+                    TerminateProcess(pi.hProcess, 0);
+
+                    ClosePseudoConsole(hpc); hpc = nullptr;
+                    CloseHandle(inW); inW = nullptr;
+                    if (hReader) {
+                        WaitForSingleObject(hReader, 2000);
+                        CloseHandle(hReader);
+                    }
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    DeleteProcThreadAttributeList(attrList);
+
+                    // Inspect captured VT output strictly between markBeforeInput and markAfterInput
+                    const std::string slice = (markAfterInput >= markBeforeInput && markAfterInput <= rctx.data.size())
+                        ? rctx.data.substr(markBeforeInput, markAfterInput - markBeforeInput)
+                        : std::string{};
+
+                    // Count UTF-8 U+F8FF occurrences and ANY `<ESC>[<digits>C` cursor-right jump after first apple!
+                    size_t firstApplePos = slice.find("\xEF\xA3\xBF");
+                    for (size_t pos = 0; (pos = slice.find("\xEF\xA3\xBF", pos)) != std::string::npos; pos += 3u) {
+                        ++appleCount;
+                    }
+                    if (firstApplePos != std::string::npos) {
+                        for (size_t pos = firstApplePos; pos + 3u < slice.size(); ++pos) {
+                            if (slice[pos] == '\x1B' && slice[pos + 1u] == '[') {
+                                size_t j = pos + 2u;
+                                while (j < slice.size() && slice[j] >= '0' && slice[j] <= '9') ++j;
+                                if (j > pos + 2u && j < slice.size() && slice[j] == 'C') {
+                                    ++driftEscCount;
+                                }
+                            }
+                        }
+                    }
+
+                    liveZeroDriftOk = injectedOk && (appleCount >= 4) && (driftEscCount == 0);
+                    if (!liveZeroDriftOk) {
+                        printf("  [DBG] Test 24D ConPTY: injected=%d apples=%d driftEscC=%d sliceLen=%zu\n",
+                               injectedOk ? 1 : 0, appleCount, driftEscCount, slice.size());
+                    }
+                } else {
+                    DeleteProcThreadAttributeList(attrList);
+                }
+            }
+            if (hpc)  ClosePseudoConsole(hpc);
+            if (inR)  CloseHandle(inR);
+            if (inW)  CloseHandle(inW);
+            if (outR) CloseHandle(outR);
+            if (outW) CloseHandle(outW);
+
+            CHECK(liveZeroDriftOk,
+                  "Live ConPTY PowerShell 5.1 (PSReadLine 2.0.0) + injected saeot_hook64.dll emits ZERO <ESC>[NC caret drift across 4x U+F8FF + Backspace");
+        }
+        scopedShared.Close();
+    }
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -14676,6 +16064,9 @@ int main(int argc, char** argv) {
     TestGdiUniscribeSymbolMetricParity();
     TestConhostFontDialogAndNarrowMacChars();
     TestOfficeClickToRunAndUacFreeVerification();
+    TestExternalFreeTypeAndJetBrainsUpdater();
+    TestMonospaceSymbolFittingAndTerminalCaretParity();
+    TestWinPowerShellPsReadLineCaretDriftCompat();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

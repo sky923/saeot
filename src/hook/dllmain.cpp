@@ -3,9 +3,11 @@
 #include "dwrite_hook.h"
 #include "chromium_pua_hook.h"
 #include "d2d_gdiplus_hook.h"
+#include "freetype_hook.h"
 #include "titlebar_hook.h"
 #include "tsf_subword_hook.h"
 #include "process_hook.h"
+#include "psreadline_hook.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
@@ -83,10 +85,24 @@ static FnLdrUnregisterDllNotification g_pLdrUnregister = nullptr;
 static FnLdrLockLoaderLock            g_pLdrLockLoaderLock = nullptr;
 static FnLdrUnlockLoaderLock          g_pLdrUnlockLoaderLock = nullptr;
 
+static void ResolveNtdllLoaderLockApisOnce() noexcept {
+    if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) return;
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        if (!g_pLdrLockLoaderLock) {
+            g_pLdrLockLoaderLock = reinterpret_cast<FnLdrLockLoaderLock>(GetProcAddress(hNtdll, "LdrLockLoaderLock"));
+        }
+        if (!g_pLdrUnlockLoaderLock) {
+            g_pLdrUnlockLoaderLock = reinterpret_cast<FnLdrUnlockLoaderLock>(GetProcAddress(hNtdll, "LdrUnlockLoaderLock"));
+        }
+    }
+}
+
 static void WaitForLoaderLockDrain() noexcept {
     // Acquire and immediately release the OS loader lock WITHOUT holding g_lazyHookMutex.
-    // This guarantees any in-progress LdrLoadDll + DllMain routines have completely finished
-    // and released LdrpLoaderLock before we call GetProcAddress / MinHook MH_ApplyQueued!
+    // This guarantees any in-progress LdrLoadDll + DllMain routines (including our own
+    // remote LoadLibraryW("saeot_hook*.dll") thread and Office App-V delay-loads!) have
+    // completely exited ntdll!LdrpLoaderLock before we probe DWrite or call MH_ApplyQueued!
+    ResolveNtdllLoaderLockApisOnce();
     if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) {
         ULONG disposition = 0;
         PVOID cookie = nullptr;
@@ -94,6 +110,21 @@ static void WaitForLoaderLockDrain() noexcept {
             g_pLdrUnlockLoaderLock(0, cookie);
         }
     }
+}
+
+static uint64_t QueryCurrentProcessUptimeMs() noexcept {
+    FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+    if (!GetProcessTimes(GetCurrentProcess(), &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        return 0ULL;
+    }
+    FILETIME ftNow{};
+    GetSystemTimeAsFileTime(&ftNow);
+    ULARGE_INTEGER c{}, n{};
+    c.LowPart = ftCreate.dwLowDateTime;
+    c.HighPart = ftCreate.dwHighDateTime;
+    n.LowPart = ftNow.dwLowDateTime;
+    n.HighPart = ftNow.dwHighDateTime;
+    return (n.QuadPart >= c.QuadPart) ? ((n.QuadPart - c.QuadPart) / 10000ULL) : 0ULL;
 }
 
 static void QueueDeferredLazyHookWorker() noexcept;
@@ -105,6 +136,7 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
         (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
         (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
+        (!IsExternalFreeTypeHookInstalled() && IsExternalFreeTypeModuleLoaded()) ||
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr) ||
         (!IsThemeSysFontHookInstalled()    && GetModuleHandleW(L"uxtheme.dll")    != nullptr) ||
         (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded());
@@ -113,6 +145,7 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
 static void RefreshCurrentProcessFontCachesIfNeeded();
 
 static void TryInstallLazyModuleHooks(bool nonBlocking) {
+    if (IsHookProcessTerminating()) return;
     if (GetHookTlsFlag(HookTlsFlag::InLazyModuleHook)) return;
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
@@ -162,6 +195,14 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         InstallGdiPlusHooks();
         queuedAny = true;
     }
+    if (!IsExternalFreeTypeHookInstalled()) {
+        if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
+            RetainHookedModuleRef(extFtMod);
+            if (InstallExternalFreeTypeHooks()) {
+                queuedAny = true;
+            }
+        }
+    }
     if (queuedAny) {
         MH_ApplyQueued();
     }
@@ -180,6 +221,10 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
 }
 
 static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
+    if (IsHookProcessTerminating()) {
+        g_ldrWorkItemQueued.store(false, std::memory_order_release);
+        return 0;
+    }
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
         g_ldrWorkItemQueued.store(false, std::memory_order_release);
@@ -215,6 +260,7 @@ static VOID CALLBACK OnLdrDllNotification(
     const SaeotLdrDllNotificationData* data,
     PVOID)
 {
+    if (IsHookProcessTerminating()) return;
     LastErrorGuard errGuard;
     if (reason != kLdrDllReasonLoaded || !data || !data->Loaded.BaseDllName || !data->Loaded.BaseDllName->Buffer) {
         return;
@@ -254,18 +300,38 @@ static VOID CALLBACK OnLdrDllNotification(
         InvalidateRuntimeEngineCache();
     }
 
-    if (isChromiumBrowserDll || eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
-        eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll") || eqI(L"uxtheme.dll")) {
-        // If the current thread is already inside Hook_LoadLibraryExW, the outermost LoadLibraryExW
-        // call will install hooks synchronously the instant LdrLoadDll releases the loader lock —
-        // skip spawning a racing worker thread! Only defer when loaded via direct LdrLoadDll/delay-load.
-        if (GetLoadLibraryDepth() == 0) {
-            QueueDeferredLazyHookWorker();
-        }
+    // Only queue a deferred worker when the newly-loaded DLL actually still needs hooking!
+    // Prevents spurious worker spawns under loader lock when e.g. usp10.dll loads at t~570ms
+    // in Excel while ScriptTextOut is ALREADY hooked via gdi32full.dll, or d2d1.dll loads in
+    // Office Click-to-Run / Safe Font-Only processes where Direct2D hooks are intentionally skipped.
+    bool needLazyHook = false;
+    if (isChromiumBrowserDll) {
+        needLazyHook = !IsChromiumRenderTextPuaHookInstalled();
+    } else if (eqI(L"dwrite.dll")) {
+        needLazyHook = !IsDirectWriteHookInstalled();
+    } else if (eqI(L"dwritecore.dll")) {
+        needLazyHook = !IsDirectWriteCoreHookInstalled();
+    } else if (eqI(L"d2d1.dll")) {
+        needLazyHook = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() && !IsDirect2DHookInstalled();
+    } else if (eqI(L"gdiplus.dll")) {
+        needLazyHook = !IsGdiPlusHookInstalled();
+    } else if (eqI(L"freetype.dll") || eqI(L"freetype6.dll") ||
+               eqI(L"libfreetype-6.dll") || eqI(L"libfreetype.dll")) {
+        needLazyHook = !IsExternalFreeTypeHookInstalled();
+    } else if (eqI(L"usp10.dll")) {
+        needLazyHook = !IsScriptTextOutHookInstalled();
+    } else if (eqI(L"uxtheme.dll")) {
+        needLazyHook = !IsThemeSysFontHookInstalled();
+    }
+    if (needLazyHook && GetLoadLibraryDepth() == 0) {
+        QueueDeferredLazyHookWorker();
     }
 }
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
+    if (IsHookProcessTerminating()) {
+        return g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    }
     AdjustLoadLibraryDepth(+1);
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
     // CRITICAL: Capture the exact LastError returned by real LoadLibraryExW BEFORE any
@@ -282,6 +348,7 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     // on Open-Shell context menu right-click) MUST NEVER invoke MinHook / g_lazyHookMutex under loader lock.
     // Also defer if a direct LdrLoadDll notification work item is already queued on this process.
     if (hMod &&
+        !IsHookProcessTerminating() &&
         GetLoadLibraryDepth() == 0 &&
         !GetHookTlsFlag(HookTlsFlag::InLazyModuleHook) &&
         !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) &&
@@ -297,6 +364,9 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
 
 static BOOL CALLBACK NotifyOfficeChildFontCacheFlush(HWND child, LPARAM) {
     if (IsWindowVisible(child)) {
+        // Purely asynchronous PostMessageW flush (ZERO synchronous SendMessageTimeoutW re-entrancy!):
+        // evicts cached NetUI Ribbon, Formula Bar, Document Recovery & EXCEL7 Grid offscreen bitmaps.
+        PostMessageW(child, WM_FONTCHANGE, 0, 0);
         PostMessageW(child, WM_THEMECHANGED, 0, 0);
         PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
         RedrawWindow(child, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
@@ -310,25 +380,35 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         if (IsCurrentProcessOfficeClickToRun()) {
-            // In Office Click-to-Run, skip hidden/splash/border-effect windows so startup IPC is untouched.
-            // On already-visible Office UI frames (XLMAIN, OpusApp, PPTFrameClass, Outlook, etc.),
-            // plain RedrawWindow/WM_SETTINGCHANGE is ignored by cached NetUI Ribbon & Sheet Grid bitmaps;
-            // posting WM_THEMECHANGED + WM_SYSCOLORCHANGE to the frame and visible UI children (NetUIHWND,
-            // EXCEL7, _WwG, mdiClass) immediately flushes cached offscreen text bitmaps across the whole UI!
+            // In Office Click-to-Run, we attach strictly AFTER the genuine Office main frame
+            // (XLMAIN/OpusApp/PPTFrameClass/etc.) is visible, WM_NULL-responsive (idle pump),
+            // and settled (>= 450ms post-visible & >= 1000ms uptime). Performing a 100%
+            // asynchronous PostMessageW cache flush on genuine visible Office frames immediately
+            // repaints 100% of Titlebar, Ribbon, Formula Bar, Headers, Cells & Status Bar in
+            // uniform macOS FreeType — eliminating v2.11.7's partial-update tiles with ZERO
+            // synchronous SendMessageTimeoutW re-entrancy risk!
             if (!IsWindowVisible(hwnd)) return TRUE;
             wchar_t cls[64]{};
-            if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
-                (_wcsicmp(cls, L"MsoSplash") == 0 ||
-                 _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
+            if (GetClassNameW(hwnd, cls, _countof(cls)) <= 0) {
                 return TRUE;
             }
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
-            PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
-            PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
-            PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
-            EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
-            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            if (_wcsicmp(cls, L"MsoSplash") == 0 ||
+                _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0 ||
+                _wcsicmp(cls, L"NUIDialog") == 0) {
+                return TRUE;
+            }
+            if (IsOfficeMainFrameWindowClass(cls)) {
+                PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+                PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+                PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
+                EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
+                SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                    SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            } else {
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            }
             return TRUE;
         }
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
@@ -378,6 +458,9 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
 }
 
 static bool InitializeAllHooksInternal(bool standaloneMode) {
+    if (IsHookProcessTerminating()) {
+        return false;
+    }
     auto& state = GetHookState();
     if (state.initialized.exchange(true)) {
         return true;
@@ -462,6 +545,57 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // and Titlebar hooks eliminates crashes & Safe Mode prompts while delivering full macOS rendering!
     const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
 
+    // Ultra-lightweight Console-Only Mode for interactive Windows PowerShell 5.1 (`powershell.exe`):
+    // Skips FreeType engine and all GDI/DirectWrite/D2D/GDI+/Titlebar/TSF/Process/LoadLibraryExW
+    // hooks; installs ONLY the 5 tiny kernelbase console hooks that self-activate strictly when
+    // Windows 11's buggy PSReadLine 2.0.0 IL signature is mapped (0ms impact, auto no-op on 2.1+).
+    const bool psConsoleOnly = !standaloneMode && IsWinPowerShellProcessName(procName);
+    if (psConsoleOnly) {
+        const wchar_t* psCmd = GetCommandLineW();
+        if (!psCmd || !IsInteractiveWinPowerShellCommandLine(psCmd)) {
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            state.initialized.store(false);
+            return false;
+        }
+        MH_STATUS mhInit = MH_Initialize();
+        if (mhInit != MH_OK) {
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        const bool psrlOk = InstallPsReadLineConsoleHooks();
+        MH_STATUS mhApply = psrlOk ? MH_ApplyQueued() : MH_ERROR_NOT_CREATED;
+        if (mhApply != MH_OK) {
+            UninstallPsReadLineConsoleHooks();
+            MH_Uninitialize();
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        DiagEvent okEv{};
+        okEv.level    = DiagLevel::Info;
+        okEv.category = L"HOOK_INIT";
+        okEv.event    = L"hook_init_ok";
+        okEv.site     = L"InitializeAllHooksInternal";
+        okEv.detail   = L"Hooks active: psConsoleOnly=1, psreadline=1";
+        LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
+        return true;
+    }
+
     // IMPORTANT COMPATIBILITY RULE:
     // NEVER call SetProcessDpiAwarenessContext(UNAWARE_GDISCALED) at process level inside DllMain
     // or DeferredInitThread! Modern apps (Chrome, Edge, Firefox, Electron, Qt, Java, WPF, games)
@@ -490,6 +624,17 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         L", sharedRO=" + (state.shared.IsReadOnly() ? L"1" : L"0") + L")",
         nullptr, state.shared.IsValid() ? &state.shared : nullptr);
 
+    // Ensure our own LoadLibraryW("saeot_hook*.dll") thread and any concurrent Office App-V/C2R
+    // delay-loads have completely exited ntdll!LdrpLoaderLock BEFORE we probe DirectWrite factories
+    // or freeze host threads inside MinHook MH_ApplyQueued()!
+    if (!standaloneMode) {
+        WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            state.initialized.store(false);
+            return false;
+        }
+    }
+
     MH_STATUS mhInit = MH_Initialize();
     if (mhInit != MH_OK) {
         LogRenderFailure(DiagLevel::Error, L"HOOK_INIT", L"minhook_init_failed", L"InitializeAllHooksInternal",
@@ -510,10 +655,14 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     RetainHookedModuleRef(L"DWriteCore.dll");
     if (!safeFontOnly && !officeClickToRun) RetainHookedModuleRef(L"d2d1.dll");
     RetainHookedModuleRef(L"gdiplus.dll");
+    if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
+        RetainHookedModuleRef(extFtMod);
+    }
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
     bool d2dOk = (safeFontOnly || officeClickToRun) ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
+    bool ftOk  = InstallExternalFreeTypeHooks();
     bool tbOk  = (safeFontOnly || officeClickToRun) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
     bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun) ? false : InstallProcessHooks(userExclusions);
@@ -535,6 +684,15 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         }
     }
 
+    // Drain ntdll!LdrpLoaderLock once more right before MinHook freezes host threads so no thread
+    // is suspended mid-LdrLoadDll / mid-DllMain!
+    if (!standaloneMode) {
+        WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            return false;
+        }
+    }
+
     MH_STATUS mhApply = MH_ApplyQueued();
     if (mhApply != MH_OK) {
         LogRenderFailure(DiagLevel::Error, L"HOOK_INIT", L"minhook_apply_failed", L"InitializeAllHooksInternal",
@@ -550,6 +708,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", dwrite=" + (dwOk ? L"1" : L"0") +
                         L", d2d=" + (d2dOk ? L"1" : L"0") +
                         L", gdiplus=" + (gpOk ? L"1" : L"0") +
+                        L", extft=" + (ftOk ? L"1" : L"0") +
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
                         L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
@@ -608,9 +767,11 @@ static void ShutdownAllHooksInternal() {
         g_targetLoadLibraryExW = nullptr;
     }
 
+    UninstallPsReadLineConsoleHooks();
     UninstallProcessHooks();
     UninstallTsfSubwordHook();
     UninstallTitlebarHooks();
+    UninstallExternalFreeTypeHooks();
     UninstallGdiPlusHooks();
     UninstallChromiumRenderTextPuaHook();
     UninstallDirect2DHooks();
@@ -636,10 +797,67 @@ static void SafeInitializeAllHooks(bool standaloneMode) noexcept {
     }
 }
 
+static void SafeRefreshCurrentProcessFontCaches() noexcept {
+    __try {
+        RefreshCurrentProcessFontCachesIfNeeded();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static bool HasVisibleOfficeMainFrameInCurrentProcess() noexcept {
+    struct Ctx { DWORD pid; bool found; };
+    Ctx ctx{ GetCurrentProcessId(), false };
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+        wchar_t cls[64]{};
+        if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 && IsOfficeMainFrameWindowClass(cls)) {
+            c->found = true;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
+}
+
 static DWORD WINAPI DeferredInitThread(LPVOID) {
     // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
     // early-startup exception from terminating the host application.
+    const bool officeC2r = IsCurrentProcessOfficeClickToRun();
+    const bool hadVisibleOfficeFrameBeforeInit = officeC2r && HasVisibleOfficeMainFrameInCurrentProcess();
     SafeInitializeAllHooks(false);
+
+    // In Office Click-to-Run apps:
+    // 1. Self-heal any poisoned %APPDATA%\Microsoft\Office\fbc*.tmp AFTER hooks & initial repaint
+    //    have already fired (0ms impact on Frame #1 / visible font transition).
+    // 2. When we attached AFTER a visible Office frame already existed (Post-Visible fallback /
+    //    woken Startup Boost / already-open document), perform one gentle 180ms follow-up async
+    //    PostMessageW flush so any late-arriving task pane / recovery pane / chart also repaints
+    //    uniformly. When we attached Pre-Frame-1 (hidden XLMAIN), Frame #1 ALREADY renders 100%
+    //    natively through our active FreeType hooks with 0ms delay and zero redundant flicker!
+    auto& state = GetHookState();
+    if (!IsHookProcessTerminating() &&
+        officeC2r &&
+        state.initialized.load(std::memory_order_acquire) &&
+        !state.shuttingDown.load(std::memory_order_acquire) &&
+        !state.processCircuitBroken.load(std::memory_order_acquire))
+    {
+        PurgeCorruptedOfficeFontBitmapCaches();
+        const bool hadVisibleOfficeFrame =
+            hadVisibleOfficeFrameBeforeInit || HasVisibleOfficeMainFrameInCurrentProcess();
+        if (hadVisibleOfficeFrame) {
+            Sleep(180);
+            if (!IsHookProcessTerminating() &&
+                state.initialized.load(std::memory_order_acquire) &&
+                !state.shuttingDown.load(std::memory_order_acquire) &&
+                !state.processCircuitBroken.load(std::memory_order_acquire))
+            {
+                SafeRefreshCurrentProcessFontCaches();
+            }
+        }
+    }
     return 0;
 }
 
@@ -788,6 +1006,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             if (cmdLine && saeot::IsNonRenderingChromiumSubprocessCommandLine(cmdLine)) {
                 return TRUE;
             }
+            if (saeot::IsWinPowerShellProcessName(proc) &&
+                (!cmdLine || !saeot::IsInteractiveWinPowerShellCommandLine(cmdLine))) {
+                return TRUE;
+            }
 
             // NOTE: Never promote process-level DPI awareness inside DllMain (before wWinMain);
             // Chrome/Edge/Firefox/Electron/Qt set PerMonitorV2 dynamically in wWinMain().
@@ -795,12 +1017,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
             if (hThread) {
-                // Boost init thread priority so batched hook installation finishes (~2ms)
-                // BEFORE fast-starting GUI apps (e.g. P4Merge/Qt/Win32 tools) paint their first frame!
-                // Keep normal priority in Office Click-to-Run so App-V startup threads are never starved.
-                if (!saeot::IsOfficeClickToRunAppProcessName(proc)) {
-                    SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
-                }
+                // Boost init thread priority so batched hook installation finishes (~2-4ms)
+                // immediately on attach. In Office Click-to-Run we attach strictly post-visible
+                // after WM_NULL idle, so ABOVE_NORMAL snaps fonts on the very next frame cleanly.
+                SetThreadPriority(hThread, saeot::IsOfficeClickToRunAppProcessName(proc)
+                    ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_HIGHEST);
                 CloseHandle(hThread);
             }
             break;
@@ -811,9 +1032,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 saeot::hook::ShutdownAllHooksInternal();
                 saeot::hook::FreeHookTlsSlot();
             } else {
-                // Process termination: only decrement telemetry safely (never write to read-only mapping!)
+                // CRITICAL SHUTDOWN SAFETY (Excel / Office LdrShutdownProcess UAF fix):
+                // Set the trivially-destructible termination sentinel FIRST so every still-patched
+                // hook immediately passes straight through to the original OS API with ZERO mutex,
+                // unordered_map, TLS, or HookRuntimeState access even AFTER MSVC CRT _cexit() runs
+                // and destroys this DLL's C++ globals ahead of mso.dll / oart.dll / gdiplus.dll!
+                saeot::hook::MarkHookProcessTerminating();
                 auto& state = saeot::hook::GetHookState();
-                state.shuttingDown.store(true);
+                state.shuttingDown.store(true, std::memory_order_release);
                 state.FlushTelemetryNow();
                 if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
                     InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);

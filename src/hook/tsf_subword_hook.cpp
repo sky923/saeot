@@ -213,6 +213,9 @@ void ExecuteTsfReadSehSafe(LONG reqSeq) noexcept {
 }
 
 LRESULT WINAPI Hook_TsfDefWindowProcW(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    if (IsHookProcessTerminating()) {
+        return g_origDefWindowProcW(hwnd, uMsg, wParam, lParam);
+    }
     if (HandleTsfSubwordQueryMessage(uMsg, wParam)) {
         return 1;
     }

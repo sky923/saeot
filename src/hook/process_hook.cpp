@@ -221,13 +221,20 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     }
 
     // Generalized PE-header classification (ZERO app-name hardcoding!):
-    // Inject ONLY same-architecture Windows GUI subsystem executables (IMAGE_SUBSYSTEM_WINDOWS_GUI).
-    // Console/CLI tools (cmd, git, p4, cl, python, node, etc.) are CUI and skipped in ~15us!
+    // Inject same-architecture Windows GUI subsystem executables (IMAGE_SUBSYSTEM_WINDOWS_GUI) plus
+    // explicitly interactive CUI Java GUI launchers (e.g. JetBrains Patch Updater com.intellij.updater.Runner).
+    // Console/CLI tools (cmd, git, p4, cl, python, node, headless java/gradle/maven) are skipped in ~15us!
     PeExecInfo pe{};
     if (!QueryExecutablePeInfo(exePath, pe)) {
         return false;
     }
-    if (!pe.IsGuiSubsystem()) {
+    const bool isInteractiveJavaUi =
+        IsJavaConsoleLauncherProcessName(baseLower) &&
+        IsInteractiveJavaUiCommandLine(cmdLine, exePath);
+    const bool isInteractiveWinPs =
+        IsWinPowerShellProcessName(baseLower) &&
+        IsInteractiveWinPowerShellCommandLine(cmdLine);
+    if (!pe.IsGuiSubsystem() && !isInteractiveJavaUi && !isInteractiveWinPs) {
         return false;
     }
     // Never pre-entry APC inject Microsoft Office Click-to-Run (.c2r) or embedded Detours (.detourc)
@@ -379,6 +386,7 @@ bool SafeQueueEarlyApc(
 }
 
 bool CanInterceptChildProcess(DWORD dwCreationFlags, LPPROCESS_INFORMATION lpProcessInformation) noexcept {
+    if (IsHookProcessTerminating()) return false;
     if (!lpProcessInformation) return false;
     if (ReentrancyGuard::IsInsideHook()) return false;
     if (IsCurrentProcessSandboxed()) return false;
