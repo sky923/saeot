@@ -4,6 +4,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
+#include "../common/saeot_titlebar_layout.h"
 #include "../engine/macos_color_emoji.h"
 
 #include "saeot_hook_api.h"
@@ -1768,21 +1769,24 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     const int winW = winRc.right - winRc.left;
     const int extW = extRc.right - extRc.left;
     bool convertedViaWin32 = false;
-    if (g_pPhysicalToLogicalPointPMDpi) {
+    DPI_AWARENESS curThreadAwareness = DPI_AWARENESS_INVALID;
+    if (g_pGetThreadDpiAwarenessContext && g_pGetAwarenessFromDpiAwarenessCtx) {
+        curThreadAwareness = g_pGetAwarenessFromDpiAwarenessCtx(g_pGetThreadDpiAwarenessContext());
+    }
+    // Only invoke PhysicalToLogicalPointForPerMonitorDPI when the thread is NOT already in
+    // PER_MONITOR_AWARE_V2 (pre-1703 fallback). In PMv2, winRc and extRc are ALREADY physical pixels;
+    // running P2L on System-Aware apps (e.g. Notepad++) on mixed-DPI displays shifts extRc into wrong logical coords!
+    if (g_pPhysicalToLogicalPointPMDpi && ShouldConvertDwmExtRectWithP2L(curThreadAwareness)) {
         POINT tl{ extRc.left, extRc.top };
         POINT br{ extRc.right, extRc.bottom };
         if (g_pPhysicalToLogicalPointPMDpi(hwnd, &tl) && g_pPhysicalToLogicalPointPMDpi(hwnd, &br)) {
             const int convW = br.x - tl.x;
             if (convW > 0 && winW > 0 && std::abs(convW - winW) <= std::max(32, winW / 6)) {
                 if (extW > 0 && std::abs(convW - extW) > 4) {
-                    // On DPI-unaware windows at 150%+ scale, Windows 11 returns DWMWA_CAPTION_BUTTON_BOUNDS
-                    // X coordinates ALREADY in logical window space (capBtnRc.right <= winW), while Y height
-                    // may still be physical. Never double-scale X when it already fits inside winW!
                     if (capBtnRc.right > winW + 16) {
                         capBtnRc.left  = MulDiv(capBtnRc.left,  convW, extW);
                         capBtnRc.right = MulDiv(capBtnRc.right, convW, extW);
                     } else if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
-                        // Windows 11 mixed-DPI quirk: capBtnRc.right is logical while button width/height are physical.
                         int scaledBtnW = MulDiv(capBtnRc.right - capBtnRc.left, convW, extW);
                         capBtnRc.left = std::max<int>(0, capBtnRc.right - scaledBtnW);
                     }
@@ -1837,11 +1841,25 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         const LONG st = GetWindowLongW(hwnd, GWL_STYLE);
         const int rawBorderX = clientOrigin.x - winRc.left;
         if (isMaximized) {
-            const int maxFrame = std::clamp<int>(rawBorderX, 0, maxFrameTol);
-            extRc.left   = winRc.left   + maxFrame;
-            extRc.top    = winRc.top    + maxFrame;
-            extRc.right  = winRc.right  - maxFrame;
-            extRc.bottom = winRc.bottom - maxFrame;
+            bool anchoredToWork = false;
+            HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (hMon && GetMonitorInfoW(hMon, &mi) &&
+                winRc.left <= mi.rcWork.left && winRc.top <= mi.rcWork.top &&
+                winRc.right >= mi.rcWork.right && winRc.bottom >= mi.rcWork.bottom &&
+                (mi.rcWork.left - winRc.left) <= maxFrameTol &&
+                (mi.rcWork.top  - winRc.top)  <= maxFrameTol) {
+                extRc = mi.rcWork;
+                anchoredToWork = true;
+            }
+            if (!anchoredToWork) {
+                const int maxFrame = std::clamp<int>(rawBorderX, 0, maxFrameTol);
+                extRc.left   = winRc.left   + maxFrame;
+                extRc.top    = winRc.top    + maxFrame;
+                extRc.right  = winRc.right  - maxFrame;
+                extRc.bottom = winRc.bottom - maxFrame;
+            }
         } else {
             const int borderX = (rawBorderX >= 2 && rawBorderX <= MulDiv(16, static_cast<int>(outDpi), 96))
                 ? std::max(0, rawBorderX - MulDiv(1, static_cast<int>(outDpi), 96))
@@ -1910,23 +1928,18 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     //      matching Sizable, FixedSingle/FixedDialog/FixedTool, and Fixed3D to 0px!).
     //   - When a small caption icon is present, text shifts right by SM_CXSMICON(dpi) + MulDiv(5, dpi, 96)
     //     (96 DPI: 16+5=21; 168 DPI: 28+9=37).
-    int basePad = 2;
-    if (!isMaximized) {
-        const int extOff   = std::clamp<int>(extRc.left - winRc.left, 0, MulDiv(24, static_cast<int>(outDpi), 96));
-        const int borderPx = std::clamp<int>(clientOrigin.x - extRc.left, 1, MulDiv(4, static_cast<int>(outDpi), 96));
-        basePad = extOff + 2 * borderPx;
-    }
     const int iconW = g_pGetSystemMetricsForDpi
         ? g_pGetSystemMetricsForDpi(SM_CXSMICON, outDpi)
         : MulDiv(16, static_cast<int>(outDpi), 96);
-    const int iconGap = MulDiv(5, static_cast<int>(outDpi), 96);
-    const int leftPad  = basePad + (hasIcon ? (iconW + iconGap) : 0);
+    const int leftPad  = ComputeCaptionLeftPad(
+        isMaximized, hasIcon, extRc.left - winRc.left, clientOrigin.x - extRc.left, iconW, outDpi);
     const int rightPad = MulDiv(3, static_cast<int>(outDpi), 96);
 
     outRect.left   = extRc.left + leftPad;
     outRect.top    = extRc.top;
     outRect.right  = winRc.left + capBtnRc.left - rightPad;
-    outRect.bottom = extRc.top + std::min<int>(topChromeH, capBtnH + 1);
+    outRect.bottom = ComputeMaximizedAwareCaptionBottom(
+        winRc.top, extRc.top, clientOrigin.y, capBtnRc.bottom, capBtnH);
 
     return (outRect.right - outRect.left) >= 24 && (outRect.bottom - outRect.top) >= 16;
 }

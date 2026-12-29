@@ -28,6 +28,7 @@
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_system_icons.h"
 #include "../src/common/saeot_symbols_font.h"
+#include "../src/common/saeot_titlebar_layout.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_external_freetype.h"
@@ -15800,6 +15801,140 @@ static void TestWinPowerShellPsReadLineCaretDriftCompat() {
 #endif
 }
 
+// ============================================================================
+// Test 25: Console/Terminal & Scintilla(Notepad++) Subword + Maximized HMENU Titlebar + Always-On Shadow
+// ============================================================================
+static void TestConsoleScintillaSubwordAndMaximizedTitlebar() {
+    printf("\n[Test 25] Console/WT+cmd & Notepad++(Scintilla) Subword, Maximized HMENU Titlebar & Always-On Shadow\n");
+
+    // 25A. Console / Terminal detection & trailing blank-column padding trim
+    {
+        const bool termDetectOk =
+            IsConsoleOrTerminalFocus(L"ConsoleWindowClass", L"cmd.exe", L"") &&
+            IsConsoleOrTerminalFocus(L"CASCADIA_HOSTING_WINDOW_CLASS", L"windowsterminal.exe", L"TermControl") &&
+            IsConsoleOrTerminalFocus(L"SomeHost", L"foo.exe", L"TermControl") &&
+            IsConsoleOrTerminalFocus(L"mintty", L"mintty.exe", L"") &&
+            !IsConsoleOrTerminalFocus(L"Notepad", L"notepad.exe", L"RichEditD2DPT") &&
+            !IsConsoleOrTerminalFocus(L"Notepad++", L"notepad++.exe", L"Scintilla") &&
+            !IsConsoleOrTerminalFocus(L"Chrome_WidgetWin_1", L"chrome.exe", L"");
+
+        const std::wstring paddedEnd = L"C:\\Users\\nice>fooBarBaz" + std::wstring(90, L' ');
+        const auto trimmedEnd = TrimConsoleTrailingPadding(paddedEnd, 23u);
+        const std::wstring paddedMid = L"C:\\Users\\nice>foo BarBaz" + std::wstring(90, L' ');
+        const auto trimmedMid = TrimConsoleTrailingPadding(paddedMid, 17u);
+        const std::wstring userSpaces = L"C:\\Users\\nice>foo   " + std::wstring(80, L' ');
+        const auto trimmedUserSp = TrimConsoleTrailingPadding(userSpaces, 20u);
+
+        const bool trimOk =
+            (trimmedEnd == L"C:\\Users\\nice>fooBarBaz") &&
+            (trimmedMid == L"C:\\Users\\nice>foo BarBaz") &&
+            (trimmedUserSp == L"C:\\Users\\nice>foo   ") &&
+            (ComputeSubwordBoundary(trimmedEnd, 23u, false) == 20u) && // deletes "Baz" (3x VK_BACK)
+            (ComputeSubwordBoundary(trimmedMid, 18u, true) == 21u);    // deletes "Bar" (3x VK_DELETE)
+
+        CHECK(termDetectOk && trimOk,
+              "Console/WT+cmd focus detection routes delete to direct VK_BACK/VK_DELETE steps & trims empty screen-buffer padding");
+    }
+
+    // 25B. Scintilla (Notepad++) class detection & encoded byte-offset subword boundary calculation
+    {
+        const bool clsOk =
+            IsScintillaWindowClassName(L"Scintilla") &&
+            IsScintillaWindowClassName(L"SCINTILLA") &&
+            !IsScintillaWindowClassName(L"Edit") &&
+            !IsScintillaWindowClassName(L"");
+
+        // ASCII CamelCase + Acronym + Underscore
+        const std::string ascii = "XMLHttpRequest_parseUrl";
+        const bool asciiOk =
+            ComputeEncodedSubwordByteTarget(ascii, 23u, CP_UTF8, false) == 20u && // Url
+            ComputeEncodedSubwordByteTarget(ascii, 20u, CP_UTF8, false) == 15u && // parse
+            ComputeEncodedSubwordByteTarget(ascii, 15u, CP_UTF8, false) == 14u && // _
+            ComputeEncodedSubwordByteTarget(ascii, 14u, CP_UTF8, false) == 7u  && // Request
+            ComputeEncodedSubwordByteTarget(ascii, 7u,  CP_UTF8, false) == 3u  && // Http
+            ComputeEncodedSubwordByteTarget(ascii, 3u,  CP_UTF8, false) == 0u  && // XML
+            ComputeEncodedSubwordByteTarget(ascii, 0u,  CP_UTF8, true)  == 3u  &&
+            ComputeEncodedSubwordByteTarget(ascii, 3u,  CP_UTF8, true)  == 7u  &&
+            ComputeEncodedSubwordByteTarget(ascii, 7u,  CP_UTF8, true)  == 14u &&
+            ComputeEncodedSubwordByteTarget(ascii, 14u, CP_UTF8, true)  == 15u &&
+            ComputeEncodedSubwordByteTarget(ascii, 15u, CP_UTF8, true)  == 20u &&
+            ComputeEncodedSubwordByteTarget(ascii, 20u, CP_UTF8, true)  == 23u;
+
+        // Multi-byte UTF-8: "한글CamelCase끝"
+        // Byte layout: "한글" = 6 bytes, "Camel" = 5 bytes (6..11), "Case" = 4 bytes (11..15), "" = 3 bytes (15..18), "끝" = 3 bytes (18..21)
+        const std::string utf8Mixed = "\xED\x95\x9C\xEA\xB8\x80""CamelCase""\xEF\xA3\xBF""\xEB\x81\x9D";
+        const bool utf8Ok =
+            (utf8Mixed.size() == 21u) &&
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 21u, CP_UTF8, false) == 18u && // 끝 (3 bytes)
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 18u, CP_UTF8, false) == 15u && //  (3 bytes)
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 15u, CP_UTF8, false) == 11u && // Case (4 bytes)
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 11u, CP_UTF8, false) == 6u  && // Camel (5 bytes)
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 6u,  CP_UTF8, false) == 0u  && // 한글 (6 bytes)
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 0u,  CP_UTF8, true)  == 6u  &&
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 6u,  CP_UTF8, true)  == 11u &&
+            ComputeEncodedSubwordByteTarget(utf8Mixed, 15u, CP_UTF8, true)  == 18u;
+
+        CHECK(clsOk && asciiOk && utf8Ok,
+              "Scintilla (Notepad++) classifier & UTF-8/ANSI byte-offset subword engine match exact CamelCase/Acronym/CJK/Symbol boundaries");
+    }
+
+    // 25C. Maximized HMENU Titlebar geometry (Notepad++) & cross-DPI P2L guard
+    {
+        // Normal window with HMENU at 144 DPI: titlebar 45px + menu bar 30px = 75px topChromeH -> caption bottom = 145
+        const int normHmenuBot = ComputeMaximizedAwareCaptionBottom(100, 100, 175, 44, 44);
+        // Maximized window with HMENU at 144 DPI (Notepad++): winTop=-11, extTop=0, clientTop=64, capBtnBottom=44 -> caption bottom = 34 (NOT 45!)
+        const int maxHmenu144  = ComputeMaximizedAwareCaptionBottom(-11, 0, 64, 44, 44);
+        // Maximized window with HMENU at 96 DPI: winTop=-8, extTop=0, clientTop=43, capBtnBottom=30 -> caption bottom = 23 (NOT 31!)
+        const int maxHmenu96   = ComputeMaximizedAwareCaptionBottom(-8, 0, 43, 30, 30);
+        // Maximized window WITHOUT HMENU at 144 DPI: clientTop=34 -> caption bottom = 34
+        const int maxPlain144  = ComputeMaximizedAwareCaptionBottom(-11, 0, 34, 44, 44);
+        // Maximized HMENU on negative-Y secondary monitor: winTop=-1088, extTop=-1080, clientTop=-1037, capBtnBottom=30 -> -1057 (23px tall)
+        const int maxSecMon    = ComputeMaximizedAwareCaptionBottom(-1088, -1080, -1037, 30, 30);
+
+        const int leftPadMax144 = ComputeCaptionLeftPad(true, true, 11, 1, 24, 144);
+        const int leftPadMax96  = ComputeCaptionLeftPad(true, true, 8,  1, 16, 96);
+        const bool p2lGuardOk =
+            !ShouldConvertDwmExtRectWithP2L(DPI_AWARENESS_PER_MONITOR_AWARE) &&
+             ShouldConvertDwmExtRectWithP2L(DPI_AWARENESS_SYSTEM_AWARE) &&
+             ShouldConvertDwmExtRectWithP2L(DPI_AWARENESS_UNAWARE);
+
+        CHECK(normHmenuBot == 145 && maxHmenu144 == 34 && maxHmenu96 == 23 &&
+              maxPlain144 == 34 && maxSecMon == -1057 &&
+              leftPadMax144 == 35 && leftPadMax96 == 23 && p2lGuardOk,
+              "Maximized HMENU (Notepad++) titlebar geometry anchors capBtnBottom to winTop & skips PMv2 P2L corruption");
+    }
+
+    // 25D. Settings Window always-visible content viewport shadows XAML & C++ contract
+    {
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        const std::wstring xamlPath = findRepoFile(L"src\\ui\\MainWindow.xaml");
+        const std::wstring cppPath  = findRepoFile(L"src\\ui\\MainWindow.xaml.cpp");
+        bool shadowContractOk = true;
+        if (!xamlPath.empty() && !cppPath.empty()) {
+            std::ifstream fx(xamlPath), fc(cppPath);
+            const std::string xaml((std::istreambuf_iterator<char>(fx)), std::istreambuf_iterator<char>());
+            const std::string cpp((std::istreambuf_iterator<char>(fc)), std::istreambuf_iterator<char>());
+            shadowContractOk =
+                xaml.find("x:Name=\"ViewportTopDepthShadow\"") != std::string::npos &&
+                xaml.find("x:Name=\"ViewportLeftDepthShadow\"") != std::string::npos &&
+                cpp.find("ViewportTopDepthShadow()") != std::string::npos &&
+                cpp.find("kAlwaysOnBottomShadowOpacity") != std::string::npos;
+        }
+        CHECK(shadowContractOk,
+              "Settings UI defines always-visible ViewportTopDepthShadow, ViewportLeftDepthShadow & resting bottom depth shadow");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -16067,6 +16202,7 @@ int main(int argc, char** argv) {
     TestExternalFreeTypeAndJetBrainsUpdater();
     TestMonospaceSymbolFittingAndTerminalCaretParity();
     TestWinPowerShellPsReadLineCaretDriftCompat();
+    TestConsoleScintillaSubwordAndMaximizedTitlebar();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

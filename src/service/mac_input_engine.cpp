@@ -1936,6 +1936,28 @@ void SendDirectDeleteKey(const InputWorkItem& item) {
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
 
+// Deletes `steps` characters directly with repeated VK_BACK (backward) or VK_DELETE (forward).
+// Essential for console/terminal hosts (conhost.exe, Windows Terminal + cmd.exe, WSL/bash) where
+// Shift+Arrow triggers terminal mark-mode selection or is ignored by ReadConsoleW cooked line edit!
+void SendDirectDeleteSteps(const InputWorkItem& item, size_t steps) {
+    if (steps == 0) {
+        FlushTriggerReleaseIfNeeded(item);
+        return;
+    }
+    if (steps > 128u) steps = 128u;
+    std::vector<INPUT> inputs;
+    inputs.reserve(12 + steps * 2u);
+    AppendReleaseTriggerModifiers(inputs, item);
+
+    const bool forward = (item.subwordAction == SubwordAction::DeleteForward);
+    const WORD delVk   = forward ? VK_DELETE : VK_BACK;
+    for (size_t i = 0; i < steps; ++i) {
+        AppendKeyInput(inputs, delVk, false, forward);
+        AppendKeyInput(inputs, delVk, true, forward);
+    }
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
 // Selects `steps` characters toward the subword boundary with Shift+Arrow, releases Shift,
 // and deletes the selection atomically with VK_BACK (preserves native Undo & never triggers Shift+Del Cut!).
 void SendSelectAndDeleteSubword(const InputWorkItem& item, size_t steps) {
@@ -1989,6 +2011,203 @@ bool IsClassicWin32EditClass(HWND hwnd) noexcept {
     wchar_t cls[64]{};
     if (GetClassNameW(hwnd, cls, _countof(cls)) <= 0) return false;
     return _wcsicmp(cls, L"Edit") == 0;
+}
+
+bool IsScintillaClass(HWND hwnd) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    wchar_t cls[64]{};
+    const int n = GetClassNameW(hwnd, cls, _countof(cls));
+    return n > 0 && IsScintillaWindowClassName(std::wstring_view(cls, static_cast<size_t>(n)));
+}
+
+// Pointer-free native Scintilla subword engine (Notepad++, SciTE, TortoiseGit, etc.):
+// Works across x64/x86/ARM64 without VirtualAllocEx or DLL injection, supporting CamelCase,
+// Acronyms, symbols, UTF-8 Korean/CJK/Emoji, Shift-selection, Backspace/Delete with native Undo,
+// line-boundary crossing, ReadOnly guards, and multi-cursor editing!
+bool TrySubwordViaScintilla(const InputWorkItem& item) {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
+    if (!fgTid) return false;
+
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    if (!GetGUIThreadInfo(fgTid, &gti) || !gti.hwndFocus) return false;
+
+    HWND hwndSci = gti.hwndFocus;
+    if (!IsScintillaClass(hwndSci)) return false;
+
+    constexpr UINT kSciGetCharAt          = 2007u;
+    constexpr UINT kSciGetCurrentPos      = 2008u;
+    constexpr UINT kSciGetAnchor          = 2009u;
+    constexpr UINT kSciGotoPos            = 2025u;
+    constexpr UINT kSciBeginUndoAction    = 2078u;
+    constexpr UINT kSciEndUndoAction      = 2079u;
+    constexpr UINT kSciGetLineEndPosition = 2136u;
+    constexpr UINT kSciGetCodePage        = 2137u;
+    constexpr UINT kSciGetReadOnly        = 2140u;
+    constexpr UINT kSciLineFromPosition   = 2166u;
+    constexpr UINT kSciPositionFromLine   = 2167u;
+    constexpr UINT kSciScrollCaret        = 2169u;
+    constexpr UINT kSciClear              = 2180u;
+    constexpr UINT kSciGetTextLength      = 2183u;
+    constexpr UINT kSciWordPartLeft       = 2390u;
+    constexpr UINT kSciWordPartLeftExt    = 2391u;
+    constexpr UINT kSciWordPartRight      = 2392u;
+    constexpr UINT kSciWordPartRightExt   = 2393u;
+    constexpr UINT kSciChooseCaretX       = 2399u;
+    constexpr UINT kSciPositionBefore     = 2417u;
+    constexpr UINT kSciPositionAfter      = 2418u;
+    constexpr UINT kSciGetSelections      = 2570u;
+    constexpr UINT kSciSetSelection       = 2572u;
+    constexpr UINT kSciDeleteRange        = 2645u;
+    constexpr UINT kSciGetSelectionEmpty  = 2650u;
+
+    auto sendSci = [&](UINT msg, WPARAM wp, LPARAM lp, DWORD_PTR& out) noexcept -> bool {
+        out = 0;
+        return SendMessageTimeoutW(hwndSci, msg, wp, lp,
+                                   SMTO_ABORTIFHUNG | SMTO_BLOCK, kEditTimeoutMs, &out) != 0;
+    };
+
+    DWORD_PTR caretRes = 0, anchorRes = 0, docLenRes = 0, selCountRes = 0;
+    if (!sendSci(kSciGetCurrentPos, 0, 0, caretRes) ||
+        !sendSci(kSciGetAnchor, 0, 0, anchorRes) ||
+        !sendSci(kSciGetTextLength, 0, 0, docLenRes)) {
+        return false;
+    }
+
+    FlushTriggerReleaseIfNeeded(item);
+
+    const bool isDelete  = IsSubwordDeleteAction(item.subwordAction);
+    const bool moveRight = IsSubwordForwardAction(item.subwordAction);
+    const size_t caretByte  = static_cast<size_t>(caretRes);
+    const size_t anchorByte = static_cast<size_t>(anchorRes);
+    const size_t docLen     = static_cast<size_t>(docLenRes);
+
+    // Multi-cursor / rectangular selection path: delegate cleanly to Scintilla's built-in multi-caret WORDPART commands
+    if (sendSci(kSciGetSelections, 0, 0, selCountRes) && selCountRes > 1u) {
+        DWORD_PTR dummy = 0;
+        if (isDelete) {
+            DWORD_PTR ro = 0;
+            if (sendSci(kSciGetReadOnly, 0, 0, ro) && ro != 0) return true;
+            DWORD_PTR selEmpty = 1;
+            sendSci(kSciGetSelectionEmpty, 0, 0, selEmpty);
+            sendSci(kSciBeginUndoAction, 0, 0, dummy);
+            if (selEmpty != 0) {
+                sendSci(moveRight ? kSciWordPartRightExt : kSciWordPartLeftExt, 0, 0, dummy);
+            }
+            sendSci(kSciClear, 0, 0, dummy);
+            sendSci(kSciEndUndoAction, 0, 0, dummy);
+            sendSci(kSciScrollCaret, 0, 0, dummy);
+        } else {
+            const UINT cmd = moveRight
+                ? (item.shiftHeld ? kSciWordPartRightExt : kSciWordPartRight)
+                : (item.shiftHeld ? kSciWordPartLeftExt  : kSciWordPartLeft);
+            sendSci(cmd, 0, 0, dummy);
+        }
+        return true;
+    }
+
+    if (isDelete) {
+        DWORD_PTR ro = 0;
+        if (sendSci(kSciGetReadOnly, 0, 0, ro) && ro != 0) return true;
+        if (caretByte != anchorByte) {
+            DWORD_PTR dummy = 0;
+            sendSci(kSciClear, 0, 0, dummy);
+            sendSci(kSciScrollCaret, 0, 0, dummy);
+            return true;
+        }
+    }
+
+    DWORD_PTR lineRes = 0, lineStartRes = 0, lineEndRes = 0, cpRes = 0;
+    if (!sendSci(kSciLineFromPosition, static_cast<WPARAM>(caretByte), 0, lineRes) ||
+        !sendSci(kSciPositionFromLine, static_cast<WPARAM>(lineRes), 0, lineStartRes) ||
+        !sendSci(kSciGetLineEndPosition, static_cast<WPARAM>(lineRes), 0, lineEndRes)) {
+        return false;
+    }
+    sendSci(kSciGetCodePage, 0, 0, cpRes);
+    const UINT cp = (cpRes == 0u) ? CP_ACP : static_cast<UINT>(cpRes);
+
+    const size_t lineStart = static_cast<size_t>(lineStartRes);
+    const size_t lineEnd   = std::min<size_t>(static_cast<size_t>(lineEndRes), docLen);
+
+    auto applyTargetPos = [&](size_t targetByte) {
+        DWORD_PTR dummy = 0;
+        if (isDelete) {
+            const size_t delStart = std::min(caretByte, targetByte);
+            const size_t delLen   = (caretByte > targetByte) ? (caretByte - targetByte) : (targetByte - caretByte);
+            if (delLen > 0u) {
+                sendSci(kSciDeleteRange, static_cast<WPARAM>(delStart), static_cast<LPARAM>(delLen), dummy);
+                sendSci(kSciScrollCaret, 0, 0, dummy);
+            }
+        } else if (item.shiftHeld) {
+            sendSci(kSciSetSelection, static_cast<WPARAM>(targetByte), static_cast<LPARAM>(anchorByte), dummy);
+            sendSci(kSciChooseCaretX, 0, 0, dummy);
+            sendSci(kSciScrollCaret, 0, 0, dummy);
+        } else {
+            sendSci(kSciGotoPos, static_cast<WPARAM>(targetByte), 0, dummy);
+        }
+    };
+
+    // Cross line boundaries cleanly (handles both CRLF and LF via SCI_POSITIONBEFORE/AFTER!)
+    if (!moveRight && caretByte <= lineStart) {
+        if (caretByte > 0u) {
+            DWORD_PTR prevRes = 0;
+            if (sendSci(kSciPositionBefore, static_cast<WPARAM>(caretByte), 0, prevRes)) {
+                applyTargetPos(static_cast<size_t>(prevRes));
+            }
+        }
+        return true;
+    }
+    if (moveRight && caretByte >= lineEnd) {
+        if (caretByte < docLen) {
+            DWORD_PTR nextRes = 0;
+            if (sendSci(kSciPositionAfter, static_cast<WPARAM>(caretByte), 0, nextRes)) {
+                applyTargetPos(static_cast<size_t>(nextRes));
+            }
+        }
+        return true;
+    }
+
+    // Read a compact window strictly within [lineStart, lineEnd] using pointer-free SCI_GETCHARAT
+    constexpr size_t kHalfWin = 192u;
+    size_t winStart = (caretByte > lineStart + kHalfWin) ? (caretByte - kHalfWin) : lineStart;
+    size_t winEnd   = std::min<size_t>(lineEnd, caretByte + kHalfWin);
+
+    std::string raw;
+    raw.reserve(winEnd - winStart);
+    for (size_t pos = winStart; pos < winEnd; ++pos) {
+        DWORD_PTR chRes = 0;
+        if (!sendSci(kSciGetCharAt, static_cast<WPARAM>(pos), 0, chRes)) {
+            return false;
+        }
+        raw.push_back(static_cast<char>(chRes & 0xFFu));
+    }
+
+    // Align UTF-8 window edges strictly to lead-byte boundaries so MultiByteToWideChar never splits a glyph
+    size_t trimLead = 0u;
+    size_t trimTail = raw.size();
+    const size_t relCaretOrig = caretByte - winStart;
+    if (cp == CP_UTF8) {
+        while (trimLead < relCaretOrig && (static_cast<uint8_t>(raw[trimLead]) & 0xC0u) == 0x80u) {
+            ++trimLead;
+        }
+        if (trimTail > relCaretOrig && trimTail < (lineEnd - winStart)) {
+            while (trimTail > relCaretOrig && (static_cast<uint8_t>(raw[trimTail - 1u]) & 0xC0u) == 0x80u) {
+                --trimTail;
+            }
+            if (trimTail > relCaretOrig && (static_cast<uint8_t>(raw[trimTail - 1u]) & 0x80u) != 0u) {
+                --trimTail;
+            }
+        }
+    }
+
+    const std::string_view winView(raw.data() + trimLead, trimTail - trimLead);
+    const size_t caretInWin = relCaretOrig - trimLead;
+    const size_t targetInWin = ComputeEncodedSubwordByteTarget(winView, caretInWin, cp, moveRight);
+    const size_t targetByte  = winStart + trimLead + targetInWin;
+    applyTargetPos(targetByte);
+    return true;
 }
 
 bool IsClassicEditPassword(HWND hwnd) noexcept {
@@ -2157,10 +2376,15 @@ bool TrySubwordViaInProcessTsf(
     return true;
 }
 
-// UI Automation STA path: works across Chrome, Edge, Firefox, Win11 Notepad, WinUI 3, WPF, Word, Electron, etc.
-bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWasPassword) {
+// UI Automation STA path: works across Chrome, Edge, Firefox, Win11 Notepad, WinUI 3, WPF, Word, Electron, conhost, wt.exe, etc.
+bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, const std::wstring& fgProcLower, bool& outWasPassword) {
     outWasPassword = false;
     if (!uia) return false;
+
+    HWND fg = GetForegroundWindow();
+    wchar_t fgClsBuf[96]{};
+    const int fgClsLen = fg ? GetClassNameW(fg, fgClsBuf, _countof(fgClsBuf)) : 0;
+    const std::wstring_view fgCls(fgClsBuf, fgClsLen > 0 ? static_cast<size_t>(fgClsLen) : 0u);
 
     IUIAutomationElement* elem = nullptr;
     if (FAILED(uia->GetFocusedElement(&elem)) || !elem) {
@@ -2174,6 +2398,9 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
         elem->Release();
         return false;
     }
+
+    const std::wstring elemCls = GetUiaElementClassName(elem);
+    const bool isConsoleSurface = IsConsoleOrTerminalFocus(fgCls, fgProcLower, elemCls);
 
     const bool isDelete  = IsSubwordDeleteAction(item.subwordAction);
     const bool moveRight = IsSubwordForwardAction(item.subwordAction);
@@ -2326,23 +2553,32 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
                     caretInSlice = std::min(caretInSlice, sliceEnd - sliceStart);
                 }
 
-                const std::wstring_view lineView(lineText.data() + sliceStart, sliceEnd - sliceStart);
+                std::wstring_view lineView(lineText.data() + sliceStart, sliceEnd - sliceStart);
                 const size_t caretOffset = std::min(caretInSlice, lineView.size());
+                if (isConsoleSurface) {
+                    lineView = TrimConsoleTrailingPadding(lineView, caretOffset);
+                }
 
                 if (moveRight && caretOffset >= lineView.size()) {
-                    if (isDelete) SendDirectDeleteKey(item);
-                    else          SendArrowSteps(item, 1);
+                    if (isConsoleSurface) FlushTriggerReleaseIfNeeded(item);
+                    else if (isDelete)    SendDirectDeleteKey(item);
+                    else                  SendArrowSteps(item, 1);
                     handled = true;
                 } else if (!moveRight && caretOffset == 0) {
-                    if (isDelete) SendDirectDeleteKey(item);
-                    else          SendArrowSteps(item, 1);
+                    if (isConsoleSurface) FlushTriggerReleaseIfNeeded(item);
+                    else if (isDelete)    SendDirectDeleteKey(item);
+                    else                  SendArrowSteps(item, 1);
                     handled = true;
                 } else {
                     const size_t targetOffset = ComputeSubwordBoundary(lineView, caretOffset, moveRight);
                     const size_t steps = CountArrowStepsBetween(lineView, caretOffset, targetOffset);
                     if (steps > 0) {
-                        if (isDelete) SendSelectAndDeleteSubword(item, steps);
-                        else          SendArrowSteps(item, steps);
+                        if (isDelete) {
+                            if (isConsoleSurface) SendDirectDeleteSteps(item, steps);
+                            else                  SendSelectAndDeleteSubword(item, steps);
+                        } else {
+                            SendArrowSteps(item, steps);
+                        }
                     } else {
                         FlushTriggerReleaseIfNeeded(item);
                     }
@@ -2593,8 +2829,9 @@ struct MacInputEngine::Impl {
             DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
             GUITHREADINFO gti{};
             gti.cbSize = sizeof(gti);
-            if (fgTid && GetGUIThreadInfo(fgTid, &gti) && gti.hwndFocus && IsClassicWin32EditClass(gti.hwndFocus)) {
-                next.focusIsPassword      = IsClassicEditPassword(gti.hwndFocus);
+            if (fgTid && GetGUIThreadInfo(fgTid, &gti) && gti.hwndFocus &&
+                (IsClassicWin32EditClass(gti.hwndFocus) || IsScintillaClass(gti.hwndFocus))) {
+                next.focusIsPassword      = IsClassicWin32EditClass(gti.hwndFocus) && IsClassicEditPassword(gti.hwndFocus);
                 next.focusSupportsSubword = !next.focusIsPassword;
                 next.focusKnownNonEdit    = false;
             } else if (uia) {
@@ -3181,14 +3418,22 @@ struct MacInputEngine::Impl {
                         if (done && item.shiftHeld) {
                             lastSyntheticArrowTick = GetTickCount64();
                         } else if (!done) {
-                            if (item.allowTsfRead && tsfIpc) {
-                                done = TrySubwordViaInProcessTsf(tsfIpc, wmTsfQuery, item, wasPassword);
-                            }
-                            if (!done && !wasPassword) {
-                                done = TrySubwordViaUia(uia, item, wasPassword);
-                            }
-                            if (done) {
-                                lastSyntheticArrowTick = GetTickCount64();
+                            done = TrySubwordViaScintilla(item);
+                            if (!done) {
+                                if (item.allowTsfRead && tsfIpc) {
+                                    done = TrySubwordViaInProcessTsf(tsfIpc, wmTsfQuery, item, wasPassword);
+                                }
+                                if (!done && !wasPassword) {
+                                    std::wstring liveFgProc;
+                                    {
+                                        std::lock_guard<std::mutex> lock(focusMutex);
+                                        liveFgProc = focusCache.fgProcLower;
+                                    }
+                                    done = TrySubwordViaUia(uia, item, liveFgProc, wasPassword);
+                                }
+                                if (done) {
+                                    lastSyntheticArrowTick = GetTickCount64();
+                                }
                             }
                         }
                         if (!done) {

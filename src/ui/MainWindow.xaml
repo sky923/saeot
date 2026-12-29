@@ -3389,19 +3389,26 @@
                     </Grid>
                 </ScrollViewer>
 
-                <!-- Antigravity-Style Scroll & View Depth Overlays -->
-                <!-- Top Scroll-Depth Fade + Drop Shadow (smoothly fades scrolled content under TitleBar) -->
+                <!-- Antigravity-Style Always-On & Scroll Depth Overlays -->
+                <!-- Always-visible Top Edge Depth Shadow separating TitleBar from recessed content viewport -->
+                <Border x:Name="ViewportTopDepthShadow" Height="14"
+                        CornerRadius="12,0,0,0"
+                        VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                        IsHitTestVisible="False" Canvas.ZIndex="75" />
+                <!-- Top Scroll-Depth Fade + Drop Shadow (smoothly deepens as content scrolls under TitleBar) -->
                 <Border x:Name="ViewportTopScrollShadow" Height="32"
+                        CornerRadius="12,0,0,0"
                         VerticalAlignment="Top" HorizontalAlignment="Stretch"
                         IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="80" />
-                <!-- Subtle Left Edge Depth Shadow separating NavigationView menu from content viewport -->
-                <Border x:Name="ViewportLeftDepthShadow" Width="10"
+                <!-- Always-visible Left Edge Depth Shadow separating NavigationView menu from content viewport -->
+                <Border x:Name="ViewportLeftDepthShadow" Width="12"
+                        CornerRadius="12,0,0,0"
                         HorizontalAlignment="Left" VerticalAlignment="Stretch"
                         IsHitTestVisible="False" Canvas.ZIndex="75" />
-                <!-- Bottom Scroll-Depth Fade (for pages without sticky footer: Updates / General) -->
+                <!-- Bottom Scroll-Depth Fade (for pages without sticky footer: Updates / General / EBDT / Diag) -->
                 <Border x:Name="ViewportBottomScrollShadow" Height="26"
                         VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
-                        IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="80" />
+                        IsHitTestVisible="False" Opacity="0.58" Canvas.ZIndex="80" />
             </Grid>
             </Border>
         </NavigationView>

@@ -1647,4 +1647,98 @@ bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc) {
     return found;
 }
 
+static bool EqualsIgnoreCaseW(std::wstring_view a, const wchar_t* b) noexcept {
+    if (!b) return false;
+    const size_t bLen = wcslen(b);
+    if (a.size() != bLen) return false;
+    for (size_t i = 0; i < bLen; ++i) {
+        if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+    }
+    return true;
+}
+
+bool IsConsoleOrTerminalFocus(
+    std::wstring_view fgClass,
+    std::wstring_view fgProcLower,
+    std::wstring_view elemClass) noexcept
+{
+    if (EqualsIgnoreCaseW(fgClass, L"ConsoleWindowClass") ||
+        EqualsIgnoreCaseW(fgClass, L"CASCADIA_HOSTING_WINDOW_CLASS") ||
+        EqualsIgnoreCaseW(elemClass, L"TermControl")) {
+        return true;
+    }
+    static constexpr const wchar_t* kTerminalProcs[] = {
+        L"conhost.exe",
+        L"openconsole.exe",
+        L"windowsterminal.exe",
+        L"wt.exe",
+        L"mintty.exe",
+        L"alacritty.exe",
+        L"wezterm-gui.exe",
+        L"kitty.exe",
+        L"hyper.exe",
+        L"tabby.exe",
+    };
+    for (const wchar_t* proc : kTerminalProcs) {
+        if (EqualsIgnoreCaseW(fgProcLower, proc)) return true;
+    }
+    return false;
+}
+
+std::wstring_view TrimConsoleTrailingPadding(std::wstring_view lineView, size_t caretOffset) noexcept {
+    const size_t floorLen = std::min(caretOffset, lineView.size());
+    size_t end = lineView.size();
+    while (end > floorLen && (lineView[end - 1u] == L' ' || lineView[end - 1u] == L'\0')) {
+        --end;
+    }
+    return lineView.substr(0, end);
+}
+
+bool IsScintillaWindowClassName(std::wstring_view cls) noexcept {
+    return EqualsIgnoreCaseW(cls, L"Scintilla");
+}
+
+size_t ComputeEncodedSubwordByteTarget(
+    std::string_view encodedWindow,
+    size_t caretByteInWindow,
+    UINT codePage,
+    bool moveRight) noexcept
+{
+    const size_t winLen = encodedWindow.size();
+    if (winLen == 0u) return 0u;
+    const size_t caretByte = std::min(caretByteInWindow, winLen);
+    const UINT cp = (codePage == 0u) ? CP_ACP : codePage;
+
+    auto decodePart = [cp](const char* data, size_t len) -> std::wstring {
+        if (!data || len == 0u) return {};
+        const int needed = MultiByteToWideChar(cp, 0, data, static_cast<int>(len), nullptr, 0);
+        if (needed <= 0) return {};
+        std::wstring out(static_cast<size_t>(needed), L'\0');
+        MultiByteToWideChar(cp, 0, data, static_cast<int>(len), out.data(), needed);
+        return out;
+    };
+
+    const std::wstring wPre  = decodePart(encodedWindow.data(), caretByte);
+    const std::wstring wPost = decodePart(encodedWindow.data() + caretByte, winLen - caretByte);
+    const std::wstring wFull = wPre + wPost;
+    const size_t caretUtf16  = wPre.size();
+    const size_t targetUtf16 = ComputeSubwordBoundary(wFull, caretUtf16, moveRight);
+    if (targetUtf16 == caretUtf16) {
+        return caretByte;
+    }
+
+    auto measureUtf16Bytes = [cp](const wchar_t* data, size_t count) -> size_t {
+        if (!data || count == 0u) return 0u;
+        const int bytes = WideCharToMultiByte(cp, 0, data, static_cast<int>(count), nullptr, 0, nullptr, nullptr);
+        return (bytes > 0) ? static_cast<size_t>(bytes) : 0u;
+    };
+
+    if (targetUtf16 > caretUtf16) {
+        const size_t deltaBytes = measureUtf16Bytes(wFull.data() + caretUtf16, targetUtf16 - caretUtf16);
+        return std::min(winLen, caretByte + deltaBytes);
+    }
+    const size_t deltaBytes = measureUtf16Bytes(wFull.data() + targetUtf16, caretUtf16 - targetUtf16);
+    return (deltaBytes <= caretByte) ? (caretByte - deltaBytes) : 0u;
+}
+
 } // namespace saeot

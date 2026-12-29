@@ -2032,10 +2032,18 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
         if (bs) bs.Background(makeBottomBrush());
     }
 
+    if (ViewportTopDepthShadow()) {
+        ViewportTopDepthShadow().Background(MakeVerticalGradient({
+            { 0.00, Color{ static_cast<uint8_t>(isDark ? 116 : 36), shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 0.42, Color{ static_cast<uint8_t>(isDark ? 44  : 14), shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 1.00, Color{ 0, shadowInk.R, shadowInk.G, shadowInk.B } },
+        }));
+    }
+
     if (ViewportLeftDepthShadow()) {
         ViewportLeftDepthShadow().Background(MakeHorizontalGradient({
-            { 0.00, Color{ static_cast<uint8_t>(isDark ? 72 : 24), shadowInk.R, shadowInk.G, shadowInk.B } },
-            { 0.38, Color{ static_cast<uint8_t>(isDark ? 26 : 9),  shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 0.00, Color{ static_cast<uint8_t>(isDark ? 96 : 30), shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 0.40, Color{ static_cast<uint8_t>(isDark ? 36 : 12), shadowInk.R, shadowInk.G, shadowInk.B } },
             { 1.00, Color{ 0, shadowInk.R, shadowInk.G, shadowInk.B } },
         }));
     }
@@ -2074,7 +2082,11 @@ void MainWindow::UpdateViewportChromeForNavDisplayMode() {
             PageViewportFrame().BorderThickness({ 1, 1, 0, 0 });
         }
     }
+    const CornerRadius vpRadius = minimal ? CornerRadius{ 0, 0, 0, 0 } : CornerRadius{ 12, 0, 0, 0 };
+    if (ViewportTopDepthShadow())  ViewportTopDepthShadow().CornerRadius(vpRadius);
+    if (ViewportTopScrollShadow()) ViewportTopScrollShadow().CornerRadius(vpRadius);
     if (ViewportLeftDepthShadow()) {
+        ViewportLeftDepthShadow().CornerRadius(vpRadius);
         ViewportLeftDepthShadow().Visibility(minimal ? Visibility::Collapsed : Visibility::Visible);
     }
 }
@@ -2126,6 +2138,7 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
             activeBottom = ViewportBottomScrollShadow();
             break;
         default:
+            activeBottom = ViewportBottomScrollShadow();
             break;
     }
 
@@ -2138,9 +2151,12 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
         if (bs && bs != activeBottom) bs.Opacity(0.0);
     }
 
+    // Keep content viewport depth shadows always visible at a clean resting elevation,
+    // smoothly deepening as the user scrolls content beneath the top/bottom edges.
+    constexpr double kAlwaysOnBottomShadowOpacity = 0.58;
     if (!activeSv) {
         if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(0.0);
-        if (activeBottom) activeBottom.Opacity(0.0);
+        if (activeBottom) activeBottom.Opacity(kAlwaysOnBottomShadowOpacity);
         return;
     }
 
@@ -2148,7 +2164,8 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
     const double sMax = activeSv.ScrollableHeight();
     const double topOp = (sMax > 1.0 && vOff > 0.5) ? std::clamp(vOff / 24.0, 0.0, 1.0) : 0.0;
     const double rem   = std::max(0.0, sMax - vOff);
-    const double botOp = (sMax > 1.0 && rem > 1.0) ? std::clamp(rem / 24.0, 0.0, 1.0) : 0.0;
+    const double extraBot = (sMax > 1.0 && rem > 1.0) ? std::clamp(rem / 24.0, 0.0, 1.0) : 0.0;
+    const double botOp = kAlwaysOnBottomShadowOpacity + (1.0 - kAlwaysOnBottomShadowOpacity) * extraBot;
 
     if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(topOp);
     if (activeBottom) activeBottom.Opacity(botOp);
