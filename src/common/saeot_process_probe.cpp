@@ -1893,6 +1893,104 @@ bool IsInteractiveMsiInstallerPid(DWORD pid) {
     return IsInteractiveMsiInstallerCommandLine(cmdLine);
 }
 
+bool IsInteractiveJavaUiCommandLine(const std::wstring& cmdLine, const std::wstring& exePath) noexcept {
+    if (cmdLine.empty() && exePath.empty()) return false;
+
+    const std::wstring lowerCmd = ToLowerW(cmdLine);
+    const std::wstring lowerExe = ToLowerW(exePath);
+
+    // Strictly reject explicit headless mode and common CLI/build-daemon invocations.
+    if (lowerCmd.find(L"java.awt.headless=true") != std::wstring::npos) {
+        return false;
+    }
+
+    static const wchar_t* const kHeadlessMarkers[] = {
+        L"org.gradle.",
+        L"gradle-launcher",
+        L"org.apache.maven.",
+        L"maven-wrapper",
+        L"org.codehaus.plexus.",
+        L"org.jetbrains.jps.",
+        L"org.jetbrains.kotlin.daemon.",
+        L"com.intellij.compiler.",
+        L"com.sun.tools.",
+        L"sun.tools.jps",
+        L"sun.tools.jstack",
+        L"sun.tools.jmap",
+        L"kotlin.cli.",
+    };
+    for (const wchar_t* m : kHeadlessMarkers) {
+        if (lowerCmd.find(m) != std::wstring::npos) {
+            return false;
+        }
+    }
+
+    // Reject standalone informational switches (-version, --version, -showversion, -help, -XshowSettings)
+    if (!lowerCmd.empty()) {
+        size_t i = 0;
+        const size_t n = lowerCmd.size();
+        int tokIndex = 0;
+        while (i < n) {
+            while (i < n && (lowerCmd[i] == L' ' || lowerCmd[i] == L'\t')) ++i;
+            if (i >= n) break;
+            std::wstring tok;
+            bool inQuotes = false;
+            while (i < n) {
+                wchar_t ch = lowerCmd[i++];
+                if (ch == L'"') {
+                    inQuotes = !inQuotes;
+                } else if (!inQuotes && (ch == L' ' || ch == L'\t')) {
+                    break;
+                } else {
+                    tok.push_back(ch);
+                }
+            }
+            if (tokIndex > 0 && !tok.empty()) {
+                if (tok == L"-version" || tok == L"--version" || tok == L"-showversion" ||
+                    tok == L"-help" || tok == L"--help" || tok == L"-?" ||
+                    tok.rfind(L"-xshowsettings", 0) == 0) {
+                    return false;
+                }
+            }
+            ++tokIndex;
+        }
+    }
+
+    // Interactive Swing / AWT / JetBrains Patch Updater indicators:
+    static const wchar_t* const kGuiCmdMarkers[] = {
+        L"com.intellij.updater.runner",
+        L"-didea.updater.log=",
+        L"-dswing.defaultlaf=",
+        L"-dawt.toolkit",
+        L"-dawt.usesystemaafontsettings",
+        L"-dswing.aatext",
+        L"-dsun.java2d.",
+        L"com.intellij.idea.main",
+    };
+    for (const wchar_t* m : kGuiCmdMarkers) {
+        if (lowerCmd.find(m) != std::wstring::npos) {
+            return true;
+        }
+    }
+
+    // JetBrains Patch Updater copies JBR into ...\tmp\patch-update\jre\bin\java.exe
+    if (lowerExe.find(L"\\patch-update\\jre\\") != std::wstring::npos ||
+        lowerExe.find(L"/patch-update/jre/") != std::wstring::npos ||
+        lowerCmd.find(L"\\patch-update\\jre\\") != std::wstring::npos ||
+        lowerCmd.find(L"/patch-update/jre/") != std::wstring::npos) {
+        return true;
+    }
+
+    return false;
+}
+
+bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath) {
+    std::wstring cmdLine;
+    const bool hasCmd = QueryProcessCommandLineW(pid, cmdLine);
+    if (!hasCmd && exePath.empty()) return false;
+    return IsInteractiveJavaUiCommandLine(cmdLine, exePath);
+}
+
 namespace {
 
 struct VisibleTopWinCtx {

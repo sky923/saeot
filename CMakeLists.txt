@@ -201,6 +201,8 @@ set(SAEOT_HOOK_SOURCES
     src/hook/chromium_pua_hook.cpp
     src/hook/d2d_gdiplus_hook.h
     src/hook/d2d_gdiplus_hook.cpp
+    src/hook/freetype_hook.h
+    src/hook/freetype_hook.cpp
     src/hook/titlebar_hook.h
     src/hook/titlebar_hook.cpp
     src/hook/tsf_subword_hook.h

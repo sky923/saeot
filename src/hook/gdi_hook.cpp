@@ -3,6 +3,7 @@
 #include "hook_state.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_external_freetype.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_gdi_scaling.h"
 #include "../common/saeot_gsub_dlig_guard.h"
@@ -8277,8 +8278,43 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
     return modified;
 }
 
+static bool PatchJavaFontSmoothingSpi(UINT uiAction, PVOID pvParam) noexcept {
+    if (!pvParam) return false;
+    if (uiAction != SPI_GETFONTSMOOTHING && uiAction != SPI_GETFONTSMOOTHINGTYPE) {
+        return false;
+    }
+    // Only applies inside Java AWT/Swing/JetBrains Runtime processes (awt.dll loaded).
+    // When saeot disables system ClearType (FE_FONTSMOOTHINGSTANDARD), OpenJDK WDesktopProperties
+    // maps standard smoothing to VALUE_TEXT_ANTIALIAS_GASP, which disables alpha-blending for
+    // Arial/Gulim/Tahoma/Verdana at 9-17px (forcing 1-bit monochrome in JetBrains Patch Updater!).
+    // Reporting FE_FONTSMOOTHINGCLEARTYPE activates Java2D's 8-bit antialiased pipeline for every
+    // font and size while our external FreeType hook (freetype_hook.cpp) renders fringe-free macOS
+    // grayscale (or configured Light LCD) with unhinted outlines, stem darkening & optical LUT!
+    if (!GetModuleHandleW(L"awt.dll")) {
+        return false;
+    }
+    auto& state = GetHookState();
+    if (!state.IsExternalFreeTypeActive()) {
+        return false;
+    }
+    const SaeotConfig cfg = state.GetEffectiveConfig();
+    if (!ShouldPresentClearTypeToJavaAwt(cfg)) {
+        return false;
+    }
+    if (uiAction == SPI_GETFONTSMOOTHING) {
+        *reinterpret_cast<BOOL*>(pvParam) = TRUE;
+        return true;
+    }
+    if (uiAction == SPI_GETFONTSMOOTHINGTYPE) {
+        *reinterpret_cast<UINT*>(pvParam) = FE_FONTSMOOTHINGCLEARTYPE;
+        return true;
+    }
+    return false;
+}
+
 static void PatchSpiOutputW(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (PatchJavaFontSmoothingSpi(uiAction, pvParam)) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
@@ -8305,6 +8341,7 @@ static void PatchSpiOutputW(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u)
 
 static void PatchSpiOutputA(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (PatchJavaFontSmoothingSpi(uiAction, pvParam)) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;

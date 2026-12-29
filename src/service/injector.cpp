@@ -422,6 +422,11 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
         if (IsMsiInstallerProcessName(baseLower)) {
             return IsInteractiveMsiInstallerPid(pid) || HasVisibleTopLevelWindowForPid(pid);
         }
+        if (IsJavaConsoleLauncherProcessName(baseLower)) {
+            if (IsInteractiveJavaUiPid(pid, fullPath) || HasVisibleTopLevelWindowForPid(pid)) {
+                return true;
+            }
+        }
     }
 
     // Skip suspended (CREATE_SUSPENDED / AppCompat Fondue hold / UWP frozen) or uninitialized processes
@@ -500,7 +505,8 @@ void TryInjectSinglePid(
             if (!IsProcessReadyForClickToRunInjection(pid)) {
                 return;
             }
-        } else if (!HasVisibleTopLevelWindowForPid(pid)) {
+        } else if (!HasVisibleTopLevelWindowForPid(pid) &&
+                   !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
             return;
         }
     }
@@ -1428,6 +1434,21 @@ void InjectGuiProcessByPidEarly(
         if (!isInteractiveMsi) {
             return;
         }
+    } else if (IsJavaConsoleLauncherProcessName(nameLower)) {
+        // Early-inject interactive CUI Java GUI launches (e.g. JetBrains IDE Patch Updater
+        // `com.intellij.updater.Runner` / `-Dswing.defaultlaf=...` / `patch-update\jre\bin\java.exe`)
+        // at t~10ms BEFORE awt.dll / fontmanager.dll / freetype.dll initialize and cache glyphs,
+        // while keeping headless CLI java invocations (gradle, maven, javac, -version) untouched!
+        bool isInteractiveJava = IsInteractiveJavaUiPid(pid, fullPath);
+        if (!isInteractiveJava) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractiveJava = IsInteractiveJavaUiPid(pid, fullPath);
+        }
+        if (!isInteractiveJava) {
+            return;
+        }
     } else {
         PeExecInfo pe{};
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
@@ -1552,6 +1573,25 @@ void ScanAndInjectNewGuiProcesses(
             continue;
         }
 
+        // Skip CUI/background processes that were recently scanned and still have no visible UI window
+        // (avoids re-scanning long-lived headless daemons every 2s while letting WinEvent wake up in 0ms!).
+        {
+            bool skipDeferredSweep = false;
+            {
+                std::lock_guard<std::mutex> lock(g_injCacheMutex);
+                auto it = g_pidStates.find(c.first);
+                if (it != g_pidStates.end() &&
+                    it->second.attempts == 0 &&
+                    it->second.deferredCount > 0 &&
+                    GetTickCount64() < it->second.nextRetryTick) {
+                    skipDeferredSweep = true;
+                }
+            }
+            if (skipDeferredSweep && !HasVisibleTopLevelWindowForPid(c.first)) {
+                continue;
+            }
+        }
+
         // Generalized PE-header + rendering-module classification:
         // Automatically catches EVERY freshly-launched GUI app (P4Merge, Qt apps, Chromium/Electron/CEF/
         // QtWebEngine renderers, WinUI/WPF/Win32 tools) even when launched from excluded CLI tools like git/p4/pwsh,
@@ -1559,11 +1599,13 @@ void ScanAndInjectNewGuiProcesses(
         if (IsGeneralizedGuiOrFontProcess(c.first, fullPath, true)) {
             TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
         } else {
-            // Re-check later during full reconciliation in case a launcher later loads GUI/font DLLs
+            // Defer background sweeps for 10s WITHOUT incrementing `attempts` (previously setting
+            // attempts=1 poisoned IsPidSettledOrBackingOff and blocked WinEvent EVENT_OBJECT_CREATE /
+            // EVENT_OBJECT_SHOW from injecting CUI-launched GUI apps like java.exe for 10 seconds!).
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             PidState& st = g_pidStates[c.first];
             if (st.attempts == 0) {
-                st.attempts = 1;
+                if (st.deferredCount < 1000000) st.deferredCount++;
                 st.nextRetryTick = GetTickCount64() + 10000ULL;
             }
         }

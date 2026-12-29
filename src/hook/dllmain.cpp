@@ -3,6 +3,7 @@
 #include "dwrite_hook.h"
 #include "chromium_pua_hook.h"
 #include "d2d_gdiplus_hook.h"
+#include "freetype_hook.h"
 #include "titlebar_hook.h"
 #include "tsf_subword_hook.h"
 #include "process_hook.h"
@@ -134,6 +135,7 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
         (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
         (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
+        (!IsExternalFreeTypeHookInstalled() && IsExternalFreeTypeModuleLoaded()) ||
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr) ||
         (!IsThemeSysFontHookInstalled()    && GetModuleHandleW(L"uxtheme.dll")    != nullptr) ||
         (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded());
@@ -191,6 +193,14 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         RetainHookedModuleRef(L"gdiplus.dll");
         InstallGdiPlusHooks();
         queuedAny = true;
+    }
+    if (!IsExternalFreeTypeHookInstalled()) {
+        if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
+            RetainHookedModuleRef(extFtMod);
+            if (InstallExternalFreeTypeHooks()) {
+                queuedAny = true;
+            }
+        }
     }
     if (queuedAny) {
         MH_ApplyQueued();
@@ -304,6 +314,9 @@ static VOID CALLBACK OnLdrDllNotification(
         needLazyHook = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() && !IsDirect2DHookInstalled();
     } else if (eqI(L"gdiplus.dll")) {
         needLazyHook = !IsGdiPlusHookInstalled();
+    } else if (eqI(L"freetype.dll") || eqI(L"freetype6.dll") ||
+               eqI(L"libfreetype-6.dll") || eqI(L"libfreetype.dll")) {
+        needLazyHook = !IsExternalFreeTypeHookInstalled();
     } else if (eqI(L"usp10.dll")) {
         needLazyHook = !IsScriptTextOutHookInstalled();
     } else if (eqI(L"uxtheme.dll")) {
@@ -590,10 +603,14 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     RetainHookedModuleRef(L"DWriteCore.dll");
     if (!safeFontOnly && !officeClickToRun) RetainHookedModuleRef(L"d2d1.dll");
     RetainHookedModuleRef(L"gdiplus.dll");
+    if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
+        RetainHookedModuleRef(extFtMod);
+    }
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
     bool d2dOk = (safeFontOnly || officeClickToRun) ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
+    bool ftOk  = InstallExternalFreeTypeHooks();
     bool tbOk  = (safeFontOnly || officeClickToRun) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
     bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun) ? false : InstallProcessHooks(userExclusions);
@@ -639,6 +656,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", dwrite=" + (dwOk ? L"1" : L"0") +
                         L", d2d=" + (d2dOk ? L"1" : L"0") +
                         L", gdiplus=" + (gpOk ? L"1" : L"0") +
+                        L", extft=" + (ftOk ? L"1" : L"0") +
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
                         L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
@@ -700,6 +718,7 @@ static void ShutdownAllHooksInternal() {
     UninstallProcessHooks();
     UninstallTsfSubwordHook();
     UninstallTitlebarHooks();
+    UninstallExternalFreeTypeHooks();
     UninstallGdiPlusHooks();
     UninstallChromiumRenderTextPuaHook();
     UninstallDirect2DHooks();

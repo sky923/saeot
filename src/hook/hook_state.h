@@ -35,6 +35,7 @@ struct HookRuntimeState {
     bool IsDWriteActive() noexcept;
     bool IsD2DActive() noexcept;
     bool IsGdiPlusActive() noexcept;
+    bool IsExternalFreeTypeActive() noexcept;
     bool IsTitlebarOverlayActive() noexcept;
 
     SaeotConfig GetEffectiveConfig() noexcept;
@@ -45,6 +46,7 @@ struct HookRuntimeState {
 
     void RecordGdiCall(uint32_t glyphCount) noexcept;
     void RecordDWriteCall(uint32_t glyphCount) noexcept;
+    void RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept;
     void RecordEbdtMirrorRedirect() noexcept;
     void RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept;
 };

@@ -147,6 +147,12 @@ bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept;
 // (/qn, /quiet), or headless custom-action / -Embedding background workers!
 bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept;
 
+// Returns true for the Windows CUI Java launcher ("java.exe"), which is used by JetBrains IDE
+// Patch Updater (com.intellij.updater.Runner / SwingUpdaterUI) and Swing desktop apps.
+// Must only be early-injected when its command line or runtime path indicates an interactive GUI
+// launch (never headless CLI tools like gradle, maven, javac, or java -version).
+bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcept;
+
 // Returns true for Microsoft Office Click-to-Run user applications (Excel, Word, PowerPoint,
 // Outlook, OneNote, Access, Publisher, Visio, Project) that load AppVIsvSubsystems*.dll /
 // Microsoft Detours (.c2r / .detourc). These stay 100% ENABLED for GDI + DirectWrite + D2D + GDI+

@@ -235,6 +235,12 @@ bool IsInteractiveUiComSurrogatePid(DWORD pid);
 // (/regserver, /unregserver, /y, /z), and background COM servers (/Embedding).
 bool IsInteractiveMsiInstallerCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsInteractiveMsiInstallerPid(DWORD pid);
+// Returns true for CUI Java ("java.exe") launches that host an interactive Swing/AWT desktop UI
+// (such as JetBrains IDE Patch Updater com.intellij.updater.Runner / -Dswing.defaultlaf=... /
+// patch-update\jre\bin\java.exe) while strictly rejecting headless/CLI invocations (-Djava.awt.headless=true,
+// -version, gradle, maven, javac, jps, compiler daemons).
+bool IsInteractiveJavaUiCommandLine(const std::wstring& cmdLine, const std::wstring& exePath = {}) noexcept;
+bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath = {});
 // Returns true if `pid` owns at least one visible top-level window with non-zero bounds or WS_CAPTION.
 bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept;
 void InvalidateRuntimeEngineCache() noexcept;

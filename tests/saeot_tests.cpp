@@ -29,6 +29,7 @@
 #include "../src/common/saeot_symbols_font.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
+#include "../src/common/saeot_external_freetype.h"
 #include "../src/common/saeot_gdi_scaling.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
@@ -14843,6 +14844,162 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
     }
 }
 
+static void TestExternalFreeTypeAndJetBrainsUpdater() {
+    printf("\n[Test 22] External FreeType Hook & JetBrains IDE Updater (Java Swing / JBR)\n");
+
+    // 1. ComputeExternalFreeTypeLoadFlags: unhinted / light / normal / aliased / EBDT / color / NO_SCALE / bitmap-only
+    {
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        cfg.renderMode = kRenderModeMacOSGrayscale;
+        cfg.hintingMode = kHintingNone;
+        cfg.ignoreEmbeddedBitmaps = 1;
+
+        const int32_t fUnhinted = ComputeExternalFreeTypeLoadFlags(
+            kExtFtLoadTargetMono | kExtFtLoadForceAutohint, cfg, true, false, true);
+        const bool unhintedOk =
+            ((fUnhinted & kExtFtLoadNoHinting) != 0) &&
+            ((fUnhinted & kExtFtLoadNoAutohint) != 0) &&
+            ((fUnhinted & kExtFtLoadNoBitmap) != 0) &&
+            ((fUnhinted & kExtFtLoadForceAutohint) == 0) &&
+            ((fUnhinted & kExtFtLoadTargetMask) == 0);
+
+        cfg.hintingMode = kHintingLight;
+        const int32_t fLight = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool lightOk = ((fLight & kExtFtLoadTargetMask) == kExtFtLoadTargetLight) &&
+                             ((fLight & kExtFtLoadNoHinting) == 0);
+
+        cfg.hintingMode = kHintingNormal;
+        cfg.renderMode  = kRenderModeMacOSClassicLCD;
+        const int32_t fNormalLcd = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool normalLcdOk = ((fNormalLcd & kExtFtLoadTargetMask) == kExtFtLoadTargetLcd);
+
+        cfg.renderMode  = kRenderModeAliasedMono;
+        cfg.hintingMode = kHintingNormal;
+        const int32_t fMono = ComputeExternalFreeTypeLoadFlags(0, cfg, true, false, false);
+        const bool monoOk = ((fMono & kExtFtLoadTargetMask) == kExtFtLoadTargetMono);
+
+        // Preserve design-unit queries, color fonts, and non-scalable bitmap-only fonts untouched
+        cfg = MakePresetConfig(kDefaultPreset);
+        const bool preserveOk =
+            (ComputeExternalFreeTypeLoadFlags(kExtFtLoadNoScale, cfg, true, false, false) == kExtFtLoadNoScale) &&
+            (ComputeExternalFreeTypeLoadFlags(kExtFtLoadColor, cfg, true, false, false) == kExtFtLoadColor) &&
+            (ComputeExternalFreeTypeLoadFlags(0, cfg, true, true, false) == 0) &&
+            (ComputeExternalFreeTypeLoadFlags(0, cfg, false, false, true) == 0);
+
+        CHECK(unhintedOk && lightOk && normalLcdOk && monoOk && preserveOk,
+              "ComputeExternalFreeTypeLoadFlags maps hinting/EBDT modes accurately & preserves NO_SCALE/color/bitmap-only fonts");
+    }
+
+    // 2. ComputeExternalFreeTypeStemDarkening26_6 & ReconcileExternalFreeTypeRenderMode
+    {
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        cfg.renderMode = kRenderModeMacOSGrayscale;
+        cfg.stemDarkeningStrength = 0.50f;
+        cfg.minPpem = 5;
+        cfg.maxPpem = 256;
+
+        int32_t dx12 = 0, dy12 = 0, dx24 = 0, dy24 = 0, dxSmall = 0, dySmall = 0, dxZero = 0, dyZero = 0;
+        const bool ok12 = ComputeExternalFreeTypeStemDarkening26_6(12.0f, 12.0f, cfg, dx12, dy12);
+        const bool ok24 = ComputeExternalFreeTypeStemDarkening26_6(24.0f, 24.0f, cfg, dx24, dy24);
+        const bool skipSmall = !ComputeExternalFreeTypeStemDarkening26_6(3.0f, 3.0f, cfg, dxSmall, dySmall);
+        const bool skipLarge = !ComputeExternalFreeTypeStemDarkening26_6(300.0f, 300.0f, cfg, dxSmall, dySmall);
+
+        SaeotConfig monoCfg = cfg;
+        monoCfg.renderMode = kRenderModeAliasedMono;
+        const bool skipMono = !ComputeExternalFreeTypeStemDarkening26_6(14.0f, 14.0f, monoCfg, dxZero, dyZero);
+
+        // Explicit 1-bit FT_RENDER_MODE_MONO is strictly preserved (never feeds 8-bit alpha into 1-bit binary pipes);
+        // Java AWT instead receives FE_FONTSMOOTHINGCLEARTYPE on SPI_GETFONTSMOOTHINGTYPE to bypass GASP 1-bit!
+        SaeotConfig nativeCfg = cfg;
+        nativeCfg.renderMode = kRenderModeWindowsNative;
+        const bool modeOk =
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeMono, cfg, true)  == kExtFtRenderModeMono) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeMono, cfg, false) == kExtFtRenderModeMono) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeNormal, cfg, true) == kExtFtRenderModeNormal) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeLight, cfg, true) == kExtFtRenderModeNormal) &&
+            (ReconcileExternalFreeTypeRenderMode(kExtFtRenderModeNormal, monoCfg, true) == kExtFtRenderModeMono) &&
+            ShouldPresentClearTypeToJavaAwt(cfg) &&
+            !ShouldPresentClearTypeToJavaAwt(monoCfg) &&
+            !ShouldPresentClearTypeToJavaAwt(nativeCfg);
+
+        CHECK(ok12 && ok24 && dx12 > dx24 && dy12 > dy24 && dx24 > 0 && skipSmall && skipLarge && skipMono && modeOk,
+              "ComputeExternalFreeTypeStemDarkening26_6, ReconcileExternalFreeTypeRenderMode & ShouldPresentClearTypeToJavaAwt enforce safe Java AA pipeline");
+    }
+
+    // 3. BuildExternalFreeTypeCoverageLut & ShapeExternalFreeTypeBitmapPixels (Grayscale, LCD->Gray, LCD BGR, negative pitch)
+    {
+        SaeotConfig grayCfg = MakePresetConfig(kDefaultPreset);
+        grayCfg.darkTextContrast = 1.45f;
+        uint8_t lut[256]{};
+        BuildExternalFreeTypeCoverageLut(grayCfg, lut);
+        const bool lutOk = (lut[0] == 0) && (lut[255] == 255) && (lut[128] > 128) && (lut[64] > 64) && (lut[64] < lut[128]);
+
+        // Grayscale positive & negative pitch
+        uint8_t grayBuf[4] = { 0, 64, 128, 255 };
+        ShapeExternalFreeTypeBitmapPixels(grayBuf, 2, 2, 2, kExtFtPixelModeGray, grayCfg, lut);
+        const bool grayPosOk = (grayBuf[0] == 0 && grayBuf[1] == lut[64] && grayBuf[2] == lut[128] && grayBuf[3] == 255);
+
+        uint8_t grayNeg[4] = { 32, 160, 0, 255 };
+        ShapeExternalFreeTypeBitmapPixels(grayNeg, 2, 2, -2, kExtFtPixelModeGray, grayCfg, lut);
+        const bool grayNegOk = (grayNeg[0] == lut[32] && grayNeg[1] == lut[160] && grayNeg[2] == 0 && grayNeg[3] == 255);
+
+        // LCD RGB buffer collapsed to fringe-free Grayscale under macOS Grayscale mode (preserves 3x width!)
+        uint8_t lcdBuf[6] = { 210, 120, 30, 0, 0, 0 };
+        ShapeExternalFreeTypeBitmapPixels(lcdBuf, 1, 6, 6, kExtFtPixelModeLcd, grayCfg, lut);
+        const uint8_t expectedAvg = lut[120];
+        const bool lcdGrayOk = (lcdBuf[0] == expectedAvg && lcdBuf[1] == expectedAvg && lcdBuf[2] == expectedAvg &&
+                                lcdBuf[3] == 0 && lcdBuf[4] == 0 && lcdBuf[5] == 0);
+
+        // LCD RGB -> BGR channel swap under Classic LCD BGR mode
+        SaeotConfig bgrCfg = grayCfg;
+        bgrCfg.renderMode = kRenderModeMacOSClassicLCDBGR;
+        uint8_t bgrBuf[3] = { 200, 120, 40 };
+        ShapeExternalFreeTypeBitmapPixels(bgrBuf, 1, 3, 3, kExtFtPixelModeLcd, bgrCfg, lut);
+        const bool lcdBgrOk = (bgrBuf[0] == lut[40] && bgrBuf[1] == lut[120] && bgrBuf[2] == lut[200]);
+
+        // Mono & BGRA untouched
+        uint8_t bgraBuf[4] = { 10, 20, 30, 40 };
+        ShapeExternalFreeTypeBitmapPixels(bgraBuf, 1, 1, 4, kExtFtPixelModeBgra, grayCfg, lut);
+        const bool bgraOk = (bgraBuf[0] == 10 && bgraBuf[1] == 20 && bgraBuf[2] == 30 && bgraBuf[3] == 40);
+
+        CHECK(lutOk && grayPosOk && grayNegOk && lcdGrayOk && lcdBgrOk && bgraOk,
+              "ShapeExternalFreeTypeBitmapPixels applies macOS optical LUT, LCD->Gray fringe collapse, BGR swap & preserves BGRA");
+    }
+
+    // 4. Interactive CUI Java / JetBrains Patch Updater process detection (rejects headless CLI Java!)
+    {
+        const bool nameOk = IsJavaConsoleLauncherProcessName(L"java.exe") &&
+                            !IsJavaConsoleLauncherProcessName(L"javaw.exe") &&
+                            !IsJavaConsoleLauncherProcessName(L"cmd.exe");
+
+        const std::wstring jbUpdaterExe = L"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\tmp\\patch-update\\jre\\bin\\java.exe";
+        const std::wstring jbUpdaterCmd =
+            L"\"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\tmp\\patch-update\\jre\\bin\\java.exe\" "
+            L"-Xmx2000m --enable-native-access=ALL-UNNAMED -cp \"patch.jar\" "
+            L"-Didea.updater.log=\"C:\\Users\\alice\\AppData\\Local\\JetBrains\\Rider2026.3\\log\" "
+            L"-Dswing.defaultlaf=com.sun.java.swing.plaf.windows.WindowsLookAndFeel "
+            L"com.intellij.updater.Runner batch-install \"C:\\Program Files\\JetBrains\\Rider\" \"patch.jar\"";
+
+        const bool uiMatches =
+            IsInteractiveJavaUiCommandLine(jbUpdaterCmd, jbUpdaterExe) &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -cp patch.jar com.intellij.updater.Runner install C:\\IDE") &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -Dswing.defaultlaf=com.sun.java.swing.plaf.windows.WindowsLookAndFeel -jar app.jar") &&
+            IsInteractiveJavaUiCommandLine(L"java.exe -jar updater.jar", jbUpdaterExe);
+
+        const bool cliRejected =
+            !IsInteractiveJavaUiCommandLine(L"java.exe -version") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe --version") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -Djava.awt.headless=true -Dswing.defaultlaf=foo com.intellij.updater.Runner") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -Xmx1g org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.10") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe org.apache.maven.wrapper.MavenWrapperMain clean test") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe org.jetbrains.jps.cmdline.BuildMain 127.0.0.1 12345") &&
+            !IsInteractiveJavaUiCommandLine(L"java.exe -jar cli-worker.jar");
+
+        CHECK(nameOk && uiMatches && cliRejected,
+              "IsInteractiveJavaUiCommandLine detects JetBrains Patch Updater & Swing launches while rejecting headless/CLI Java");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -15107,6 +15264,7 @@ int main(int argc, char** argv) {
     TestGdiUniscribeSymbolMetricParity();
     TestConhostFontDialogAndNarrowMacChars();
     TestOfficeClickToRunAndUacFreeVerification();
+    TestExternalFreeTypeAndJetBrainsUpdater();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

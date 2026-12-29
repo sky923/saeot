@@ -295,6 +295,12 @@ bool HookRuntimeState::IsGdiPlusActive() noexcept {
     return GetEffectiveConfig().hookGdiPlus != 0;
 }
 
+bool HookRuntimeState::IsExternalFreeTypeActive() noexcept {
+    if (!IsGlobalActive(*this)) return false;
+    const SaeotConfig cfg = GetEffectiveConfig();
+    return (cfg.hookGdi != 0 || cfg.hookDirectWrite != 0 || cfg.hookGdiPlus != 0);
+}
+
 bool HookRuntimeState::IsTitlebarOverlayActive() noexcept {
     if (!IsGlobalActive(*this)) return false;
     SaeotConfig cfg = GetEffectiveConfig();
@@ -328,6 +334,10 @@ void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
     if (dw == 1 || (dw & 31u) == 0) {
         FlushTelemetryNow();
     }
+}
+
+void HookRuntimeState::RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept {
+    RecordGdiCall(glyphCount);
 }
 
 void HookRuntimeState::RecordEbdtMirrorRedirect() noexcept {

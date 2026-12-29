@@ -1410,6 +1410,10 @@ bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"msiexec.exe";
 }
 
+bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"java.exe";
+}
+
 bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept {
     if (procNameLower.empty()) return false;
     static const wchar_t* kOfficeApps[] = {
