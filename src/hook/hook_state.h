@@ -46,7 +46,9 @@ struct HookRuntimeState {
     void FlushTelemetryNow() noexcept;
 
     void RecordGdiCall(uint32_t glyphCount) noexcept;
-    void RecordDWriteCall(uint32_t glyphCount) noexcept;
+    void RecordDWriteCall(uint32_t glyphCount, int64_t gpuQpcTicks = 0) noexcept;
+    void RecordD2dGpuCall(int64_t gpuQpcTicks) noexcept;
+    void RecordTitlebarCall(int64_t gpuQpcTicks) noexcept;
     void RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept;
     void RecordEbdtMirrorRedirect() noexcept;
     void RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept;
@@ -111,6 +113,11 @@ inline constexpr size_t kMinFreeTypeStackHeadroomBytes = 64u * 1024u;
 // above its stack low limit (preventing 0xC00000FD / ntdll!__chkstk 0xC0000005 crashes on
 // small-stack worker threads or deeply nested host call stacks).
 bool HasSufficientStackHeadroom(size_t requiredBytes = kMinFreeTypeStackHeadroomBytes) noexcept;
+
+// Acquires and immediately releases ntdll!LdrpLoaderLock so any concurrent LdrLoadDll/DllMain
+// (e.g. SystemSettings loading SettingsHandlers_Display.dll or GPU UMD DLLs) finishes before
+// MinHook calls SuspendThread inside MH_ApplyQueued(). Caller MUST NOT hold any internal hook mutex!
+void WaitForOsLoaderLockDrain() noexcept;
 
 // Zero-overhead RAII guard that preserves TEB->LastErrorValue across hook bookkeeping.
 // Prevents Windows APIs like TlsGetValue() (which always resets LastError to 0) or

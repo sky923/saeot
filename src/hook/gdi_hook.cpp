@@ -9,6 +9,7 @@
 #include "../common/saeot_gsub_dlig_guard.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
+#include "../common/saeot_titlebar_layout.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <usp10.h>
@@ -8277,6 +8278,28 @@ static UINT ResolveMetricPatchDpi(UINT explicitDpi) noexcept {
     return dpi;
 }
 
+static UINT ResolveThemeDcDpi(HDC hdc) noexcept {
+    if (!hdc) return 0u;
+    const DWORD objType = GetObjectType(hdc);
+    if (objType == OBJ_DC) {
+        HWND hwnd = WindowFromDC(hdc);
+        if (hwnd) {
+            using PFN_GetDpiForWindow = UINT(WINAPI*)(HWND);
+            HMODULE hUser = GetModuleHandleW(L"user32.dll");
+            auto pGetWinDpi = hUser ? reinterpret_cast<PFN_GetDpiForWindow>(GetProcAddress(hUser, "GetDpiForWindow")) : nullptr;
+            if (pGetWinDpi) {
+                const UINT winDpi = pGetWinDpi(hwnd);
+                if (winDpi >= 72u && winDpi <= 576u) return winDpi;
+            }
+        }
+        // GetDeviceCaps(screenDC, LOGPIXELSY) always returns primary system DPI on Windows;
+        // return 0u so proportional scaling preserves uxtheme.dll's per-monitor DPI baked into pFont->lfHeight!
+        return 0u;
+    }
+    const int dcDpi = GetDeviceCaps(hdc, LOGPIXELSY);
+    return (dcDpi >= 72 && dcDpi <= 576) ? static_cast<UINT>(dcDpi) : 0u;
+}
+
 // Returns true strictly for the main UI browser process of CSD-tabs-in-titlebar browsers
 // (Firefox without -contentproc, Chrome/Edge/Brave/Vivaldi/Opera/Whale without --type=).
 // Web content renderers ALWAYS return false so web pages are never altered.
@@ -8343,8 +8366,9 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
     }
     const int sizePt = ResolveSpiComponentFontSizePt(comp, gen);
     if (sizePt > 0) {
-        const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
-        const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
+        const int nativePt = ResolveRuntimeWinUiComponentNativeSizePt(comp, gen);
+        const UINT sysDpi  = ResolveMetricPatchDpi(0u);
+        const LONG newH    = ComputePerMonitorMetricFontHeight(lf.lfHeight, sizePt, nativePt, explicitDpi, sysDpi);
         if (newH != 0 && lf.lfHeight != newH) {
             lf.lfHeight = newH;
             lf.lfWidth  = 0;
@@ -8378,8 +8402,9 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
     }
     const int sizePt = ResolveSpiComponentFontSizePt(comp, gen);
     if (sizePt > 0) {
-        const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
-        const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
+        const int nativePt = ResolveRuntimeWinUiComponentNativeSizePt(comp, gen);
+        const UINT sysDpi  = ResolveMetricPatchDpi(0u);
+        const LONG newH    = ComputePerMonitorMetricFontHeight(lf.lfHeight, sizePt, nativePt, explicitDpi, sysDpi);
         if (newH != 0 && lf.lfHeight != newH) {
             lf.lfHeight = newH;
             lf.lfWidth  = 0;
@@ -8609,7 +8634,7 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                     case 806 /*TMT_ICONTITLEFONT*/:    comp = WinUiFontComponent::Icon;         break;
                     default:                           mappedSysProp = false;                   break;
                 }
-                const UINT themeDpi = hdc ? static_cast<UINT>(GetDeviceCaps(hdc, LOGPIXELSY)) : 0u;
+                const UINT themeDpi = ResolveThemeDcDpi(hdc);
                 if (mappedSysProp) {
                     PatchLogFontWForWinUiComponent(*pFont, comp, gen, themeDpi);
                 } else if (pFont->lfCharSet != SYMBOL_CHARSET && pFont->lfCharSet != OEM_CHARSET &&

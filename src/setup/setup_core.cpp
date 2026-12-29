@@ -4,6 +4,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_i18n.h"
+#include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_system_icons.h"
 #include "../common/saeot_task_broker.h"
@@ -355,13 +356,15 @@ void SchedulePostExitUninstallCleanup(const std::wstring& selfExePath, const std
     const std::wstring installedSetupExe = normDir + L"\\saeot_setup.exe";
     std::wstring targetSetup = IsPathInsideDirectory(selfExePath, normDir) ? selfExePath : installedSetupExe;
 
-    // Wait ~1.5s for saeot_setup.exe to finish exiting, delete saeot_setup.exe inside installDir,
-    // then remove installDir cleanly (if any DLL is still mapped in an open app, PendingFileRenameOperations
-    // already registered by PerformSystemUninstall removes it cleanly on next reboot).
+    // Retry up to 6 times (~5s total) after saeot_setup.exe exits so AV/OS image-mapping teardown
+    // releases saeot_setup.exe and removes installDir cleanly (if any hooked DLL is still mapped
+    // in another open app, PendingFileRenameOperations registered by PerformSystemUninstall removes it on reboot).
     std::wstring cmd =
-        L"cmd.exe /c ping -n 3 127.0.0.1 >nul & "
+        L"cmd.exe /d /c \"for /L %i in (1,1,6) do ("
+        L"ping -n 2 127.0.0.1 >nul & "
         L"del /f /q \"" + targetSetup + L"\" >nul 2>&1 & "
-        L"rmdir /s /q \"" + normDir + L"\" >nul 2>&1";
+        L"rd /s /q \"" + normDir + L"\" >nul 2>&1 & "
+        L"if not exist \"" + normDir + L"\" exit /b 0)\"";
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -564,6 +567,30 @@ bool IsSetupTempExcludedBinary(const std::wstring& relPath) noexcept {
     }
 }
 
+bool IsSetupUninstallTempExcludedFile(const std::wstring& relPath) noexcept {
+    try {
+        if (IsSetupTempExcludedBinary(relPath)) return true;
+        const std::wstring name = BasenameLowerW(relPath);
+        if (name == L"saeot_setup.exe") return true;
+        if (name.find(L".old.") != std::wstring::npos || name.find(L".bak.") != std::wstring::npos) {
+            return true;
+        }
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool IsSetupWizardCommandLine(const std::wstring& cmdLine) noexcept {
+    try {
+        if (cmdLine.empty()) return false;
+        const std::wstring low = ToLowerW(cmdLine);
+        return low.find(L"--setup-wizard") != std::wstring::npos;
+    } catch (...) {
+        return false;
+    }
+}
+
 bool IsOptionalWow64CompanionFile(const std::wstring& relPath) noexcept {
 #if defined(_WIN64)
     try {
@@ -657,7 +684,7 @@ bool CopyWinUiRuntimeForUninstallToDir(const std::wstring& srcDir, const std::ws
     std::vector<std::wstring> rels;
     CollectStageFilesRecursive(normSrc, L"", rels);
     for (const auto& rel : rels) {
-        if (IsSetupTempExcludedBinary(rel)) continue;
+        if (IsSetupUninstallTempExcludedFile(rel)) continue;
         if (!CopyFileHotSwapSafe(normSrc + L"\\" + rel, normDst + L"\\" + rel)) {
             outErr = L"Failed to copy file: " + rel;
             return false;
@@ -685,7 +712,8 @@ void StopExistingSaeotProcessesExceptSelf() {
         }
     }
 
-    // Terminate any lingering saeot daemon/helper/tray instances EXCEPT the active setup wizard itself!
+    // Terminate any lingering saeot daemon/helper/tray instances EXCEPT selfPid AND any active
+    // WinUI 3 Setup/Uninstall wizard (`saeot_tray.exe --setup-wizard ...`)!
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe{};
@@ -694,6 +722,13 @@ void StopExistingSaeotProcessesExceptSelf() {
             do {
                 if (pe.th32ProcessID <= 4 || pe.th32ProcessID == selfPid) continue;
                 if (!IsTargetProcessName(pe.szExeFile)) continue;
+                if (_wcsicmp(pe.szExeFile, L"saeot_tray.exe") == 0) {
+                    std::wstring cmdLine;
+                    if (QueryProcessCommandLineW(pe.th32ProcessID, cmdLine) &&
+                        IsSetupWizardCommandLine(cmdLine)) {
+                        continue;
+                    }
+                }
                 HANDLE hProc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
                 if (hProc) {
                     TerminateProcess(hProc, 0);
@@ -887,7 +922,8 @@ bool PerformSystemInstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr)
+    std::wstring& outErr,
+    InstallOutcomeInfo* outInfo)
 {
     auto emit = [&](int pct, const std::wstring& msg) {
         if (onProgress) onProgress(pct, msg);
@@ -1132,10 +1168,20 @@ bool PerformSystemInstall(
         InitializeFirstInstallSystemIconsIfNeeded(/*applyToRegistry=*/true);
     }
 
-    if (upgradeReport.valid && !opts.upgradeCli) {
+    // Interactive SetupWindow displays its own post-install/update restart recommendation dialog,
+    // so only persist PendingUpgradeReport for silent in-app /UPGRADE-UI upgrades to prevent
+    // duplicate overlapping dialogs when saeot_tray.exe starts right after setup finishes.
+    if (opts.upgradeUi && upgradeReport.valid && !opts.upgradeCli) {
         SavePendingUpgradeReport(upgradeReport);
-    } else if (opts.upgradeCli) {
+    } else {
         DeleteFileW(GetPendingUpgradeReportPath().c_str());
+    }
+
+    if (outInfo) {
+        outInfo->isUpgrade        = isUpgradeFlow;
+        outInfo->fromVersion      = prevInstalledVer;
+        outInfo->toVersion        = kAppVersionW;
+        outInfo->preUpgradeHooked = upgradeReport.preUpgradeHooked;
     }
 
     if (!opts.noStart) {
@@ -1179,14 +1225,25 @@ bool PerformSystemUninstall(
         L"エンジン停止・スケジュールタスク削除および Windows 標準フォントへ復元中...",
         L"正在停止引擎、删除计划任务并恢复 Windows 原生字体...",
         L"正在停止引擎、移除排程工作並還原 Windows 預設字型..."));
-    std::wstring cliPath = installDir + L"\\saeot_cli.exe";
-    if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        // --from-setup ensures saeot_cli never prompts on stdin; PerformSystemUninstall owns data cleanup
-        RunHiddenProcess(L"\"" + cliPath + L"\" uninstall --from-setup", 20000);
+    // Execute ALL engine stop, scheduled-task deletion, cache cleanup, and native OS restore
+    // directly in-process! NEVER invoke an older installed `installDir\saeot_cli.exe uninstall`,
+    // whose legacy `taskkill /F /IM saeot_tray.exe` killed the running WinUI 3 uninstall wizard
+    // (`saeot_tray.exe --setup-wizard --uninstall`) itself at 15% before anything was removed!
+    {
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            sh.TriggerEmergencyKill();
+        }
     }
-    // Always enforce full stop + scheduled-task cleanup + native font/symbol restore in-process as safety net
     StopExistingSaeotProcessesExceptSelf();
     UnregisterSaeotScheduledTasks();
+    RunHiddenProcess(L"schtasks /Delete /F /TN \"saeot\\SaeotService\"", 5000);
+    RunHiddenProcess(L"schtasks /Delete /F /TN \"saeot\\SaeotTray\"", 5000);
+    RunHiddenProcess(L"schtasks /Delete /F /TN \"WinFont\\WinFontService\"", 5000);
+    RunHiddenProcess(L"schtasks /Delete /F /TN \"WinFont\\WinFontTray\"", 5000);
+
+    ClearEbdtMirrorCache();
+    ClearUnhintedGaspCache();
     NativeRegistryGuard::RestoreNativeWindowsSettings();
     RestoreNativeShellIcons();
     BroadcastSystemFontRefresh();
@@ -1295,6 +1352,32 @@ bool PerformSystemUninstall(
              L"已解除安裝 saeot 並還原 Windows 預設字型算繪（已保留使用者設定）。"));
     (void)outErr;
     return true;
+}
+
+bool InitiateSystemRestart() {
+    HANDLE hToken = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken)) {
+        TOKEN_PRIVILEGES tp{};
+        if (LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &tp.Privileges[0].Luid)) {
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            AdjustTokenPrivileges(hToken, FALSE, &tp, sizeof(tp), nullptr, nullptr);
+        }
+        CloseHandle(hToken);
+    }
+
+    if (ExitWindowsEx(
+            EWX_REBOOT | EWX_FORCEIFHUNG,
+            SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_MINOR_INSTALLATION | SHTDN_REASON_FLAG_PLANNED)) {
+        return true;
+    }
+
+    DWORD exitCode = 1;
+    return RunHiddenProcess(L"shutdown.exe /r /t 0 /d p:4:2", 5000, &exitCode) && exitCode == 0;
+}
+
+bool RestartExplorerShellGracefully() {
+    return RefreshShellIconCache(/*restartExplorer=*/true, nullptr);
 }
 
 std::wstring BrowseForFolder(HWND owner, const std::wstring& initialDir) {

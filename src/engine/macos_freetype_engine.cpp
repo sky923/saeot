@@ -1,4 +1,5 @@
 #include "macos_freetype_engine.h"
+#include "../common/saeot_perf_ipc.h"
 #include "macos_color_emoji.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_symbols_font.h"
@@ -206,6 +207,114 @@ static void ReverseSingleOutlineContour(FT_Outline& ol, int first, int last) {
     }
 }
 
+struct ScopedSrwShared {
+    SRWLOCK* lock;
+    explicit ScopedSrwShared(SRWLOCK& l) noexcept : lock(&l) { AcquireSRWLockShared(lock); }
+    ~ScopedSrwShared() noexcept { ReleaseSRWLockShared(lock); }
+    ScopedSrwShared(const ScopedSrwShared&) = delete;
+    ScopedSrwShared& operator=(const ScopedSrwShared&) = delete;
+};
+
+struct ScopedSrwExclusive {
+    SRWLOCK* lock;
+    explicit ScopedSrwExclusive(SRWLOCK& l) noexcept : lock(&l) { AcquireSRWLockExclusive(lock); }
+    ~ScopedSrwExclusive() noexcept { ReleaseSRWLockExclusive(lock); }
+    ScopedSrwExclusive(const ScopedSrwExclusive&) = delete;
+    ScopedSrwExclusive& operator=(const ScopedSrwExclusive&) = delete;
+};
+
+struct PreparedGlyphKey {
+    GlyphCacheKey key{};
+    uint32_t phases = 1;
+    uint32_t phasesY = 1;
+    uint8_t  phase = 0;
+    uint8_t  phaseY = 0;
+    uint32_t qPpemX = 0;
+    uint32_t qPpemY = 0;
+    int8_t   skewQuant = 0;
+    bool     wantColor = false;
+    bool     ignoreEbdt = true;
+};
+
+static bool PrepareGlyphCacheKey(
+    const SaeotConfig& cfg,
+    uint64_t faceKey,
+    uint32_t glyphIndex,
+    bool faceIsColor,
+    float ppemX,
+    float ppemY,
+    float fractionalX,
+    float fractionalY,
+    uint32_t synthFlags,
+    bool allowColor,
+    float skewX,
+    PreparedGlyphKey& out) noexcept
+{
+    if (ppemX < static_cast<float>(cfg.minPpem) || ppemY < static_cast<float>(cfg.minPpem) ||
+        ppemX > static_cast<float>(cfg.maxPpem) || ppemY > static_cast<float>(cfg.maxPpem)) {
+        return false;
+    }
+
+    out.wantColor  = allowColor && faceIsColor && (cfg.enableColorEmoji != 0);
+    out.ignoreEbdt = (cfg.ignoreEmbeddedBitmaps != 0);
+
+    const float avgPpem = 0.5f * (ppemX + ppemY);
+    const uint32_t cfgPhases = (cfg.subpixelPhases >= 1 && cfg.subpixelPhases <= 8) ? cfg.subpixelPhases : 4u;
+    // Adaptive subpixel phase quantization: full precision at UI/body sizes (<=24px),
+    // lighter cache footprint at large display sizes where 1/4px shift is sub-visible.
+    // Aliased 1-bit mode snaps to integer pixels cleanly (1 phase).
+    uint32_t phases = (cfg.renderMode == kRenderModeAliasedMono) ? 1u : cfgPhases;
+    if (phases > 1u) {
+        if (avgPpem > 48.0f) phases = 1u;
+        else if (avgPpem > 24.0f) phases = std::min(phases, 2u);
+    }
+
+    // CRITICAL DPI/FRACTIONAL-X FIX:
+    // Never wrap roundedPhase modulo `phases`! When frac >= (1.0 - 0.5/phases) (common at 125%/150%/175% DPI),
+    // roundedPhase == phases translates the outline by +64 (1 full pixel right), automatically advancing
+    // bitmap_left by +1px so `floor(posX) + bearingX` lands at the EXACT nearest subpixel position
+    // instead of jumping backwards by 1 full pixel!
+    const float frac = fractionalX - std::floor(fractionalX);
+    const uint8_t phase = out.wantColor ? 0u : static_cast<uint8_t>(std::lround(frac * static_cast<float>(phases)));
+
+    // Fractional vertical subpixel positioning (used by Chrome/Skia at 125%/150% DPI & zoomed lines).
+    // FreeType Y points UP while DirectWrite Y points DOWN; phaseY in [0..phasesY] shifts down with +1px carry.
+    const uint32_t phasesY = (phases > 1u && cfg.hintingMode == kHintingNone) ? std::min(phases, 4u) : 1u;
+    const float fracY = fractionalY - std::floor(fractionalY);
+    const uint8_t phaseY = (out.wantColor || phasesY <= 1u) ? 0u : static_cast<uint8_t>(std::lround(fracY * static_cast<float>(phasesY)));
+
+    // Quantize ppem to 1/4 pixel for cache key stability
+    const uint32_t qPpemX = static_cast<uint32_t>(std::lround(ppemX * 4.0f)) * 16u; // 26.6 fixed point
+    const uint32_t qPpemY = static_cast<uint32_t>(std::lround(ppemY * 4.0f)) * 16u;
+
+    const int8_t skewQuant = out.wantColor
+        ? static_cast<int8_t>(0)
+        : static_cast<int8_t>(std::clamp(std::lround(skewX * 64.0f), -64L, 64L));
+
+    out.phases    = phases;
+    out.phasesY   = phasesY;
+    out.phase     = phase;
+    out.phaseY    = phaseY;
+    out.qPpemX    = qPpemX;
+    out.qPpemY    = qPpemY;
+    out.skewQuant = skewQuant;
+
+    out.key.faceKey        = faceKey;
+    out.key.glyphIndex     = glyphIndex;
+    out.key.ppemX26_6      = qPpemX;
+    out.key.ppemY26_6      = qPpemY;
+    out.key.subpixelPhase  = phase;
+    out.key.subpixelPhaseY = phaseY;
+    out.key.synthFlags     = static_cast<uint8_t>(synthFlags & 0xFFu);
+    out.key.renderMode     = static_cast<uint8_t>(cfg.renderMode & 0xFFu);
+    out.key.allowColor     = out.wantColor ? 1u : 0u;
+    out.key.hintingMode    = static_cast<uint8_t>(cfg.hintingMode & 0xFFu);
+    out.key.lcdFilterMode  = static_cast<uint8_t>(cfg.lcdFilterMode & 0xFFu);
+    out.key.ignoreEbdt     = out.ignoreEbdt ? 1u : 0u;
+    out.key.skewQuant      = skewQuant;
+    return true;
+}
+
 } // namespace
 
 int NormalizeOutlineWindingForEmbolden(FT_Outline_* outline) {
@@ -363,10 +472,19 @@ uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt) {
     return hash;
 }
 
+size_t ComputeRecommendedGlyphCacheCapacity(int monitorCount) noexcept {
+    const int clampedMonitors = std::clamp(monitorCount, 1, 16);
+    const size_t recommended = 4096u + static_cast<size_t>(clampedMonitors) * 4096u;
+    return std::clamp<size_t>(recommended, 8192u, 32768u);
+}
+
 MacOSFreeTypeEngine::MacOSFreeTypeEngine() {
     m_config = MakePresetConfig(kDefaultPreset);
     m_blender = std::make_shared<MacOSGammaBlender>();
     m_blender->Configure(m_config.gamma, m_config.darkTextContrast, m_config.lightTextContrast);
+    m_cacheConfig = m_config;
+    m_cacheBlender = m_blender;
+    m_maxCachedGlyphs = ComputeRecommendedGlyphCacheCapacity(GetSystemMetrics(SM_CMONITORS));
 }
 
 MacOSFreeTypeEngine::~MacOSFreeTypeEngine() {
@@ -417,13 +535,23 @@ FontFaceEntry::~FontFaceEntry() {
 
 void MacOSFreeTypeEngine::Shutdown() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_glyphMap.clear();
-    m_glyphLru.clear();
+    {
+        ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+        m_glyphMap.clear();
+        m_faceCacheMeta.clear();
+        m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
+        m_trackedGlyphCacheBytes.store(0, std::memory_order_relaxed);
+    }
 
     // Must destroy FT_Face objects BEFORE FT_Done_FreeType!
     m_faces.clear();
+    m_trackedFaceHeapBytes.store(0, std::memory_order_relaxed);
+    PerfTelemetrySetLiveCacheBytes(0);
     m_systemEmojiFaceKey = 0;
     m_systemEmojiProbed = false;
+    m_systemEmojiFamilyName.clear();
+    m_segoeUiEmojiFaceKey = 0;
+    m_segoeUiEmojiProbed = false;
     m_systemCjkFaceKey = 0;
     m_systemCjkProbed = false;
     for (int i = 0; i < kFbCount; ++i) {
@@ -476,15 +604,22 @@ void MacOSFreeTypeEngine::UpdateConfig(const SaeotConfig& config, uint32_t gener
         FT_Library_SetLcdFilter(m_ftLib, ftFilter);
     }
 
-    if (needCacheFlush) {
-        m_glyphMap.clear();
-        m_glyphLru.clear();
+    {
+        ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+        m_cacheConfig = config;
+        m_cacheBlender = m_blender;
+        if (needCacheFlush) {
+            m_glyphMap.clear();
+            m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
+            m_trackedGlyphCacheBytes.store(0, std::memory_order_relaxed);
+            PerfTelemetrySetLiveCacheBytes(m_trackedFaceHeapBytes.load(std::memory_order_relaxed));
+        }
     }
 }
 
 SaeotConfig MacOSFreeTypeEngine::GetConfig() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_config;
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    return m_cacheConfig;
 }
 
 static std::string WideToLowerAscii(const wchar_t* s) {
@@ -613,27 +748,56 @@ bool MacOSFreeTypeEngine::IsProtectedSystemFaceLocked(uint64_t faceKey) const no
 void MacOSFreeTypeEngine::EvictFaceIfFullLocked() {
     if (m_faces.size() < kMaxCachedFaces) return;
     // Evict the TRUE Least-Recently-Used face (never evict system emoji/fallback or active faces!)
+    // Strict lock order: m_mutex (already held) -> exclusive m_glyphCacheLock.
+    ScopedSrwExclusive cacheLock(m_glyphCacheLock);
     auto victim = m_faces.end();
+    uint64_t oldestTick = UINT64_MAX;
     uint64_t oldestSerial = UINT64_MAX;
     for (auto it = m_faces.begin(); it != m_faces.end(); ++it) {
         if (IsProtectedSystemFaceLocked(it->first)) continue;
-        if (it->second && it->second->lastUseSerial < oldestSerial) {
-            oldestSerial = it->second->lastUseSerial;
+        if (!it->second) continue;
+        uint64_t metaTick = 0;
+        auto mit = m_faceCacheMeta.find(it->first);
+        if (mit != m_faceCacheMeta.end()) {
+            metaTick = mit->second.lastUseTick.load(std::memory_order_relaxed);
+        }
+        const uint64_t serial = it->second->lastUseSerial;
+        if (metaTick < oldestTick || (metaTick == oldestTick && serial < oldestSerial)) {
+            oldestTick = metaTick;
+            oldestSerial = serial;
             victim = it;
         }
     }
     if (victim != m_faces.end()) {
         uint64_t evictedKey = victim->first;
+        const int64_t evictedFaceBytes = (victim->second && !victim->second->fontBytes.empty())
+            ? static_cast<int64_t>(victim->second->fontBytes.size()) : 0;
         m_faces.erase(victim);
+        if (evictedFaceBytes > 0) {
+            int64_t curFace = m_trackedFaceHeapBytes.load(std::memory_order_relaxed) - evictedFaceBytes;
+            m_trackedFaceHeapBytes.store(curFace > 0 ? curFace : 0, std::memory_order_relaxed);
+        }
+        m_faceCacheMeta.erase(evictedKey);
         // Evict ONLY glyphs belonging to the evicted face (keep all other cached glyphs warm!)
-        for (auto it = m_glyphLru.begin(); it != m_glyphLru.end(); ) {
+        int64_t evictedGlyphBytes = 0;
+        for (auto it = m_glyphMap.begin(); it != m_glyphMap.end(); ) {
             if (it->first.faceKey == evictedKey) {
-                m_glyphMap.erase(it->first);
-                it = m_glyphLru.erase(it);
+                if (it->second.glyph) {
+                    evictedGlyphBytes += static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + it->second.glyph->pixels.capacity());
+                }
+                it = m_glyphMap.erase(it);
             } else {
                 ++it;
             }
         }
+        if (evictedGlyphBytes > 0) {
+            int64_t curGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) - evictedGlyphBytes;
+            m_trackedGlyphCacheBytes.store(curGl > 0 ? curGl : 0, std::memory_order_relaxed);
+        }
+        PerfTelemetrySetLiveCacheBytes(
+            m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) +
+            m_trackedFaceHeapBytes.load(std::memory_order_relaxed));
+        m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
     }
 }
 
@@ -660,6 +824,18 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
     bool hintItalic,
     const uint8_t* expectedHeadTable54)
 {
+    {
+        ScopedSrwShared cacheLock(m_glyphCacheLock);
+        auto mit = m_faceCacheMeta.find(faceKey);
+        if (mit != m_faceCacheMeta.end()) {
+            const uint64_t nowTick = GetTickCount64();
+            if (mit->second.lastUseTick.load(std::memory_order_relaxed) != nowTick) {
+                mit->second.lastUseTick.store(nowTick, std::memory_order_relaxed);
+            }
+            return true;
+        }
+    }
+
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_ftLib && FT_Init_FreeType(&m_ftLib) != 0) {
         return false;
@@ -707,7 +883,17 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
     entry->isVariableFont     = (FT_HAS_MULTIPLE_MASTERS(entry->ftFace) != 0);
 
+    const bool isColor = entry->isColorFont;
+    const bool hasEbdt = entry->hasEmbeddedBitmaps;
+    const int64_t heapFaceSz = static_cast<int64_t>(entry->fontBytes.size());
     m_faces.emplace(faceKey, std::move(entry));
+    const int64_t nextFaceBytes = m_trackedFaceHeapBytes.fetch_add(heapFaceSz, std::memory_order_relaxed) + heapFaceSz;
+    PerfTelemetryRecordFontIoBytes(heapFaceSz);
+    PerfTelemetrySetLiveCacheBytes(m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) + nextFaceBytes);
+    {
+        ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+        m_faceCacheMeta.insert_or_assign(faceKey, FaceCacheMeta(isColor, hasEbdt, GetTickCount64()));
+    }
     return true;
 }
 
@@ -721,10 +907,13 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
     const uint8_t* expectedHeadTable54)
 {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        auto existing = m_faces.find(faceKey);
-        if (existing != m_faces.end()) {
-            if (existing->second) existing->second->lastUseSerial = ++m_faceUseCounter;
+        ScopedSrwShared cacheLock(m_glyphCacheLock);
+        auto mit = m_faceCacheMeta.find(faceKey);
+        if (mit != m_faceCacheMeta.end()) {
+            const uint64_t nowTick = GetTickCount64();
+            if (mit->second.lastUseTick.load(std::memory_order_relaxed) != nowTick) {
+                mit->second.lastUseTick.store(nowTick, std::memory_order_relaxed);
+            }
             return true;
         }
     }
@@ -814,7 +1003,14 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
     entry->isVariableFont     = (FT_HAS_MULTIPLE_MASTERS(entry->ftFace) != 0);
 
+    const bool isColor = entry->isColorFont;
+    const bool hasEbdt = entry->hasEmbeddedBitmaps;
     m_faces.emplace(faceKey, std::move(entry));
+    PerfTelemetryRecordFontIoBytes(static_cast<int64_t>(sz));
+    {
+        ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+        m_faceCacheMeta.insert_or_assign(faceKey, FaceCacheMeta(isColor, hasEbdt, GetTickCount64()));
+    }
     return true;
 }
 
@@ -1110,8 +1306,8 @@ bool MacOSFreeTypeEngine::ApplyVariableFontAxesForGdi(
 }
 
 bool MacOSFreeTypeEngine::HasFace(uint64_t faceKey) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_faces.find(faceKey) != m_faces.end();
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    return m_faceCacheMeta.find(faceKey) != m_faceCacheMeta.end();
 }
 
 uint32_t MacOSFreeTypeEngine::GetFaceGlyphCount(uint64_t faceKey) const {
@@ -1121,9 +1317,9 @@ uint32_t MacOSFreeTypeEngine::GetFaceGlyphCount(uint64_t faceKey) const {
 }
 
 bool MacOSFreeTypeEngine::IsColorFont(uint64_t faceKey) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_faces.find(faceKey);
-    return (it != m_faces.end() && it->second && it->second->isColorFont);
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    auto it = m_faceCacheMeta.find(faceKey);
+    return (it != m_faceCacheMeta.end() && it->second.isColorFont);
 }
 
 bool MacOSFreeTypeEngine::IsVariableFont(uint64_t faceKey) const {
@@ -1133,9 +1329,9 @@ bool MacOSFreeTypeEngine::IsVariableFont(uint64_t faceKey) const {
 }
 
 bool MacOSFreeTypeEngine::HasEmbeddedBitmaps(uint64_t faceKey) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_faces.find(faceKey);
-    return (it != m_faces.end() && it->second && it->second->hasEmbeddedBitmaps);
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    auto it = m_faceCacheMeta.find(faceKey);
+    return (it != m_faceCacheMeta.end() && it->second.hasEmbeddedBitmaps);
 }
 
 bool MacOSFreeTypeEngine::HasColorGlyph(uint64_t faceKey, uint32_t glyphIndex) const {
@@ -1957,6 +2153,68 @@ bool MacOSFreeTypeEngine::MeasureFaceNaturalAdvances(
     return anyOk;
 }
 
+void MacOSFreeTypeEngine::InsertGlyphCacheEntry(
+    const GlyphCacheKey& key,
+    const std::shared_ptr<const CachedGlyph>& glyph,
+    uint64_t expectedEpoch)
+{
+    if (!glyph) return;
+    ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+    if (m_cacheEpoch.load(std::memory_order_relaxed) != expectedEpoch) {
+        return;
+    }
+
+    if (m_glyphMap.find(key) == m_glyphMap.end() && m_glyphMap.size() >= m_maxCachedGlyphs) {
+        // Amortized ~12.5% batch eviction by oldest access timestamp so high-DPI multi-monitor
+        // workloads never thrash on per-glyph std::list mutex splices!
+        const size_t evictBatch = std::max<size_t>(1u, m_maxCachedGlyphs / 8u);
+        const size_t targetSize = (m_maxCachedGlyphs > evictBatch) ? (m_maxCachedGlyphs - evictBatch) : 0u;
+        const size_t evictCount = (m_glyphMap.size() > targetSize)
+            ? std::min<size_t>(m_glyphMap.size(), m_glyphMap.size() - targetSize)
+            : 1u;
+
+        std::vector<std::pair<uint64_t, GlyphCacheKey>> entries;
+        entries.reserve(m_glyphMap.size());
+        for (const auto& kv : m_glyphMap) {
+            entries.emplace_back(kv.second.lastAccessStamp.load(std::memory_order_relaxed), kv.first);
+        }
+        if (evictCount < entries.size()) {
+            std::nth_element(
+                entries.begin(),
+                entries.begin() + static_cast<ptrdiff_t>(evictCount),
+                entries.end(),
+                [](const auto& a, const auto& b) { return a.first < b.first; });
+        }
+        const size_t toErase = std::min(evictCount, entries.size());
+        int64_t evictedBytes = 0;
+        for (size_t i = 0; i < toErase; ++i) {
+            auto eit = m_glyphMap.find(entries[i].second);
+            if (eit != m_glyphMap.end()) {
+                if (eit->second.glyph) {
+                    evictedBytes += static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + eit->second.glyph->pixels.capacity());
+                }
+                m_glyphMap.erase(eit);
+            }
+        }
+        if (evictedBytes > 0) {
+            int64_t curGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) - evictedBytes;
+            m_trackedGlyphCacheBytes.store(curGl > 0 ? curGl : 0, std::memory_order_relaxed);
+        }
+    }
+
+    const int64_t newEntryBytes = static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + glyph->pixels.capacity());
+    auto prevIt = m_glyphMap.find(key);
+    int64_t prevEntryBytes = 0;
+    if (prevIt != m_glyphMap.end() && prevIt->second.glyph) {
+        prevEntryBytes = static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + prevIt->second.glyph->pixels.capacity());
+    }
+    const uint64_t stamp = (GetTickCount64() << 20) | ((++m_insertSeq) & 0xFFFFFu);
+    m_glyphMap.insert_or_assign(key, GlyphCacheSlot(glyph, stamp));
+    int64_t nextGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) + (newEntryBytes - prevEntryBytes);
+    if (nextGl < 0) nextGl = 0;
+    m_trackedGlyphCacheBytes.store(nextGl, std::memory_order_relaxed);
+}
+
 std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     uint64_t faceKey,
     uint32_t glyphIndex,
@@ -1969,325 +2227,311 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     float fractionalY,
     float skewX)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    auto faceIt = m_faces.find(faceKey);
-    if (faceIt == m_faces.end() || !faceIt->second || !faceIt->second->ftFace) {
-        return nullptr;
-    }
-    faceIt->second->lastUseSerial = ++m_faceUseCounter;
-
-    if (ppemX < static_cast<float>(m_config.minPpem) || ppemY < static_cast<float>(m_config.minPpem) ||
-        ppemX > static_cast<float>(m_config.maxPpem) || ppemY > static_cast<float>(m_config.maxPpem)) {
-        return nullptr;
-    }
-
-    const bool faceIsColor = faceIt->second->isColorFont;
-    const bool faceHasEbdt = faceIt->second->hasEmbeddedBitmaps;
-    const bool wantColor   = allowColor && faceIsColor && (m_config.enableColorEmoji != 0);
-    const bool ignoreEbdt  = (m_config.ignoreEmbeddedBitmaps != 0);
-
-    const float avgPpem = 0.5f * (ppemX + ppemY);
-    uint32_t cfgPhases = (m_config.subpixelPhases >= 1 && m_config.subpixelPhases <= 8) ? m_config.subpixelPhases : 4;
-    // Adaptive subpixel phase quantization: full precision at UI/body sizes (<=24px),
-    // lighter cache footprint at large display sizes where 1/4px shift is sub-visible.
-    // Aliased 1-bit mode snaps to integer pixels cleanly (1 phase).
-    uint32_t phases = (m_config.renderMode == kRenderModeAliasedMono) ? 1u : cfgPhases;
-    if (phases > 1u) {
-        if (avgPpem > 48.0f) phases = 1u;
-        else if (avgPpem > 24.0f) phases = std::min(phases, 2u);
-    }
-
-    // CRITICAL DPI/FRACTIONAL-X FIX:
-    // Never wrap roundedPhase modulo `phases`! When frac >= (1.0 - 0.5/phases) (common at 125%/150%/175% DPI),
-    // roundedPhase == phases translates the outline by +64 (1 full pixel right), automatically advancing
-    // bitmap_left by +1px so `floor(posX) + bearingX` lands at the EXACT nearest subpixel position
-    // instead of jumping backwards by 1 full pixel!
-    float frac = fractionalX - std::floor(fractionalX);
-    uint8_t phase = wantColor ? 0u : static_cast<uint8_t>(std::lround(frac * static_cast<float>(phases)));
-
-    // Fractional vertical subpixel positioning (used by Chrome/Skia at 125%/150% DPI & zoomed lines).
-    // FreeType Y points UP while DirectWrite Y points DOWN; phaseY in [0..phasesY] shifts down with +1px carry.
-    const uint32_t phasesY = (phases > 1u && m_config.hintingMode == kHintingNone) ? std::min(phases, 4u) : 1u;
-    float fracY = fractionalY - std::floor(fractionalY);
-    uint8_t phaseY = (wantColor || phasesY <= 1u) ? 0u : static_cast<uint8_t>(std::lround(fracY * static_cast<float>(phasesY)));
-
-    // Quantize ppem to 1/4 pixel for cache key stability
-    uint32_t qPpemX = static_cast<uint32_t>(std::lround(ppemX * 4.0f)) * 16u; // 26.6 fixed point
-    uint32_t qPpemY = static_cast<uint32_t>(std::lround(ppemY * 4.0f)) * 16u;
-
-    const int8_t skewQuant = wantColor
-        ? static_cast<int8_t>(0)
-        : static_cast<int8_t>(std::clamp(std::lround(skewX * 64.0f), -64L, 64L));
-
-    GlyphCacheKey key{};
-    key.faceKey        = faceKey;
-    key.glyphIndex     = glyphIndex;
-    key.ppemX26_6      = qPpemX;
-    key.ppemY26_6      = qPpemY;
-    key.subpixelPhase  = phase;
-    key.subpixelPhaseY = phaseY;
-    key.synthFlags     = static_cast<uint8_t>(synthFlags & 0xFFu);
-    key.renderMode     = static_cast<uint8_t>(m_config.renderMode & 0xFFu);
-    key.allowColor     = wantColor ? 1u : 0u;
-    key.hintingMode    = static_cast<uint8_t>(m_config.hintingMode & 0xFFu);
-    key.lcdFilterMode  = static_cast<uint8_t>(m_config.lcdFilterMode & 0xFFu);
-    key.ignoreEbdt     = ignoreEbdt ? 1u : 0u;
-    key.skewQuant      = skewQuant;
-
-    auto mapIt = m_glyphMap.find(key);
-    if (mapIt != m_glyphMap.end()) {
-        // Touch LRU
-        m_glyphLru.splice(m_glyphLru.begin(), m_glyphLru, mapIt->second);
-        return mapIt->second->second;
-    }
-
-    FT_Face face = faceIt->second->ftFace;
-    // Set scalable char size (bitmap-only sbix/CBDT fonts may fail FT_Set_Char_Size, which is fine!)
-    FT_Error sizeErr = FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(qPpemX), static_cast<FT_F26Dot6>(qPpemY), 72, 72);
-
-    // macOS-grade Color Emoji Path (COLRv1 gradients -> COLRv0 layers -> Apple sbix PNG -> CBDT)
-    if (wantColor) {
-        if (auto colorGlyph = RasterizeColorEmojiGlyph(m_ftLib, face, glyphIndex, ppemX, ppemY, fgR, fgG, fgB)) {
-            if (m_glyphLru.size() >= kMaxCachedGlyphs) {
-                const auto& oldest = m_glyphLru.back();
-                m_glyphMap.erase(oldest.first);
-                m_glyphLru.pop_back();
+    // Fast Path 1: 100% concurrent shared-read glyph cache lookup (ZERO m_mutex contention across all P/E cores!).
+    // On a hit, reads KUSER_SHARED_DATA (~1.5ns) and skips dirty writes unless the 15ms tick bucket changed,
+    // keeping cache lines in clean Shared MESI state across 20+ hardware threads.
+    {
+        ScopedSrwShared cacheLock(m_glyphCacheLock);
+        auto metaIt = m_faceCacheMeta.find(faceKey);
+        if (metaIt == m_faceCacheMeta.end()) {
+            return nullptr;
+        }
+        PreparedGlyphKey pk{};
+        if (!PrepareGlyphCacheKey(
+                m_cacheConfig, faceKey, glyphIndex, metaIt->second.isColorFont,
+                ppemX, ppemY, fractionalX, fractionalY, synthFlags, allowColor, skewX, pk)) {
+            return nullptr;
+        }
+        auto mapIt = m_glyphMap.find(pk.key);
+        if (mapIt != m_glyphMap.end()) {
+            const uint64_t nowTick = GetTickCount64();
+            const uint64_t nowBucket = nowTick << 20;
+            const uint64_t prevStamp = mapIt->second.lastAccessStamp.load(std::memory_order_relaxed);
+            if ((prevStamp & ~0xFFFFFULL) != nowBucket) {
+                mapIt->second.lastAccessStamp.store(nowBucket | (prevStamp & 0xFFFFFULL), std::memory_order_relaxed);
             }
-            m_glyphLru.emplace_front(key, colorGlyph);
-            m_glyphMap.emplace(key, m_glyphLru.begin());
-            return colorGlyph;
+            if (metaIt->second.lastUseTick.load(std::memory_order_relaxed) != nowTick) {
+                metaIt->second.lastUseTick.store(nowTick, std::memory_order_relaxed);
+            }
+            PerfTelemetryRecordGlyphHitBatched();
+            return mapIt->second.glyph;
         }
     }
 
-    // Optional EBDT / bdat Embedded Bitmap Strike Path:
-    // Only used when the user explicitly turns OFF IgnoreEmbeddedBitmaps (0).
-    // When IgnoreEmbeddedBitmaps == 1 (default), EBDT is completely bypassed via FT_LOAD_NO_BITMAP
-    // so CJK/legacy system fonts (Gulim/Dotum/Batang/MS Gothic/SimSun) render smooth macOS outlines!
-    if (!ignoreEbdt && !faceIsColor && faceHasEbdt && face->num_fixed_sizes > 0 &&
-        skewQuant == 0 && (synthFlags & kSynthOblique) == 0) {
-        int bestStrike = -1;
-        float bestDiff = 0.76f;
-        for (FT_Int s = 0; s < face->num_fixed_sizes; ++s) {
-            const FT_Bitmap_Size& bs = face->available_sizes[s];
-            const float sy = (bs.y_ppem > 0) ? (static_cast<float>(bs.y_ppem) / 64.0f) : static_cast<float>(bs.height);
-            const float sx = (bs.x_ppem > 0) ? (static_cast<float>(bs.x_ppem) / 64.0f) : sy;
-            const float dy = std::fabs(sy - ppemY);
-            const float dx = std::fabs(sx - ppemX);
-            const float d  = std::max(dx, dy);
-            if (d < bestDiff) {
-                bestDiff = d;
-                bestStrike = s;
+    // Slow Path 2: Cache miss -> serialize FreeType rasterization under m_mutex, then release m_mutex
+    // before acquiring exclusive m_glyphCacheLock for insertion.
+    LARGE_INTEGER qpcStart{};
+    QueryPerformanceCounter(&qpcStart);
+    PreparedGlyphKey pk{};
+    uint64_t epochBefore = 0;
+    std::shared_ptr<const CachedGlyph> result;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto faceIt = m_faces.find(faceKey);
+        if (faceIt == m_faces.end() || !faceIt->second || !faceIt->second->ftFace) {
+            return nullptr;
+        }
+
+        const bool faceIsColor = faceIt->second->isColorFont;
+        const bool faceHasEbdt = faceIt->second->hasEmbeddedBitmaps;
+        if (!PrepareGlyphCacheKey(
+                m_config, faceKey, glyphIndex, faceIsColor,
+                ppemX, ppemY, fractionalX, fractionalY, synthFlags, allowColor, skewX, pk)) {
+            return nullptr;
+        }
+
+        // Deduplicate concurrent misses for the exact same glyph (strict lock order: m_mutex -> shared m_glyphCacheLock).
+        {
+            ScopedSrwShared cacheLock(m_glyphCacheLock);
+            auto mapIt = m_glyphMap.find(pk.key);
+            if (mapIt != m_glyphMap.end()) {
+                return mapIt->second.glyph;
             }
         }
-        if (bestStrike >= 0 && FT_Select_Size(face, bestStrike) == 0) {
-            if (FT_Load_Glyph(face, glyphIndex, FT_LOAD_DEFAULT) == 0 &&
-                face->glyph && face->glyph->format == FT_GLYPH_FORMAT_BITMAP) {
-                FT_GlyphSlot bslot = face->glyph;
-                auto ebGlyph = std::make_shared<CachedGlyph>();
-                ebGlyph->bearingX         = bslot->bitmap_left;
-                ebGlyph->bearingY         = bslot->bitmap_top;
-                ebGlyph->advanceX26_6     = static_cast<int32_t>(bslot->advance.x);
-                ebGlyph->isLcd            = false;
-                ebGlyph->isColorBgra      = false;
-                ebGlyph->isEmbeddedBitmap = true;
-                ebGlyph->width            = static_cast<int32_t>(bslot->bitmap.width);
-                ebGlyph->height           = static_cast<int32_t>(bslot->bitmap.rows);
-                ebGlyph->pitch            = ebGlyph->width;
 
-                if (ebGlyph->width > 0 && ebGlyph->height > 0 && bslot->bitmap.buffer) {
-                    ebGlyph->pixels.resize(static_cast<size_t>(ebGlyph->pitch) * static_cast<size_t>(ebGlyph->height), 0);
-                    const int32_t srcPitch = bslot->bitmap.pitch;
-                    const unsigned char pmode = bslot->bitmap.pixel_mode;
-                    const uint32_t numGrays = (bslot->bitmap.num_grays > 1) ? static_cast<uint32_t>(bslot->bitmap.num_grays) : 256u;
+        epochBefore = m_cacheEpoch.load(std::memory_order_acquire);
+        faceIt->second->lastUseSerial = ++m_faceUseCounter;
 
-                    for (int32_t row = 0; row < ebGlyph->height; ++row) {
-                        const uint8_t* srcRow = (srcPitch >= 0)
-                            ? (bslot->bitmap.buffer + static_cast<size_t>(row) * static_cast<size_t>(srcPitch))
-                            : (bslot->bitmap.buffer + static_cast<size_t>(ebGlyph->height - 1 - row) * static_cast<size_t>(-srcPitch));
-                        uint8_t* dstRow = ebGlyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(ebGlyph->pitch);
+        const float avgPpem = 0.5f * (ppemX + ppemY);
+        FT_Face face = faceIt->second->ftFace;
+        // Set scalable char size (bitmap-only sbix/CBDT fonts may fail FT_Set_Char_Size, which is fine!)
+        FT_Error sizeErr = FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(pk.qPpemX), static_cast<FT_F26Dot6>(pk.qPpemY), 72, 72);
 
-                        if (pmode == FT_PIXEL_MODE_MONO) {
-                            for (int32_t col = 0; col < ebGlyph->width; ++col) {
-                                dstRow[col] = (srcRow[col >> 3] & (0x80u >> (col & 7))) ? 255u : 0u;
-                            }
-                        } else if (pmode == FT_PIXEL_MODE_GRAY2) {
-                            for (int32_t col = 0; col < ebGlyph->width; ++col) {
-                                uint8_t v = (srcRow[col >> 2] >> (6 - (col & 3) * 2)) & 0x03u;
-                                dstRow[col] = static_cast<uint8_t>(v * 85u);
-                            }
-                        } else if (pmode == FT_PIXEL_MODE_GRAY4) {
-                            for (int32_t col = 0; col < ebGlyph->width; ++col) {
-                                uint8_t v = (srcRow[col >> 1] >> ((col & 1) ? 0 : 4)) & 0x0Fu;
-                                dstRow[col] = static_cast<uint8_t>(v * 17u);
-                            }
-                        } else if (pmode == FT_PIXEL_MODE_GRAY) {
-                            if (numGrays == 256u) {
-                                std::memcpy(dstRow, srcRow, static_cast<size_t>(ebGlyph->width));
-                            } else {
+        // macOS-grade Color Emoji Path (COLRv1 gradients -> COLRv0 layers -> Apple sbix PNG -> CBDT)
+        if (pk.wantColor) {
+            if (auto colorGlyph = RasterizeColorEmojiGlyph(m_ftLib, face, glyphIndex, ppemX, ppemY, fgR, fgG, fgB)) {
+                result = std::move(colorGlyph);
+            }
+        }
+
+        // Optional EBDT / bdat Embedded Bitmap Strike Path:
+        // Only used when the user explicitly turns OFF IgnoreEmbeddedBitmaps (0).
+        // When IgnoreEmbeddedBitmaps == 1 (default), EBDT is completely bypassed via FT_LOAD_NO_BITMAP
+        // so CJK/legacy system fonts (Gulim/Dotum/Batang/MS Gothic/SimSun) render smooth macOS outlines!
+        if (!result && !pk.ignoreEbdt && !faceIsColor && faceHasEbdt && face->num_fixed_sizes > 0 &&
+            pk.skewQuant == 0 && (synthFlags & kSynthOblique) == 0) {
+            int bestStrike = -1;
+            float bestDiff = 0.76f;
+            for (FT_Int s = 0; s < face->num_fixed_sizes; ++s) {
+                const FT_Bitmap_Size& bs = face->available_sizes[s];
+                const float sy = (bs.y_ppem > 0) ? (static_cast<float>(bs.y_ppem) / 64.0f) : static_cast<float>(bs.height);
+                const float sx = (bs.x_ppem > 0) ? (static_cast<float>(bs.x_ppem) / 64.0f) : sy;
+                const float dy = std::fabs(sy - ppemY);
+                const float dx = std::fabs(sx - ppemX);
+                const float d  = std::max(dx, dy);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    bestStrike = s;
+                }
+            }
+            if (bestStrike >= 0 && FT_Select_Size(face, bestStrike) == 0) {
+                if (FT_Load_Glyph(face, glyphIndex, FT_LOAD_DEFAULT) == 0 &&
+                    face->glyph && face->glyph->format == FT_GLYPH_FORMAT_BITMAP) {
+                    FT_GlyphSlot bslot = face->glyph;
+                    auto ebGlyph = std::make_shared<CachedGlyph>();
+                    ebGlyph->bearingX         = bslot->bitmap_left;
+                    ebGlyph->bearingY         = bslot->bitmap_top;
+                    ebGlyph->advanceX26_6     = static_cast<int32_t>(bslot->advance.x);
+                    ebGlyph->isLcd            = false;
+                    ebGlyph->isColorBgra      = false;
+                    ebGlyph->isEmbeddedBitmap = true;
+                    ebGlyph->width            = static_cast<int32_t>(bslot->bitmap.width);
+                    ebGlyph->height           = static_cast<int32_t>(bslot->bitmap.rows);
+                    ebGlyph->pitch            = ebGlyph->width;
+
+                    if (ebGlyph->width > 0 && ebGlyph->height > 0 && bslot->bitmap.buffer) {
+                        ebGlyph->pixels.resize(static_cast<size_t>(ebGlyph->pitch) * static_cast<size_t>(ebGlyph->height), 0);
+                        const int32_t srcPitch = bslot->bitmap.pitch;
+                        const unsigned char pmode = bslot->bitmap.pixel_mode;
+                        const uint32_t numGrays = (bslot->bitmap.num_grays > 1) ? static_cast<uint32_t>(bslot->bitmap.num_grays) : 256u;
+
+                        for (int32_t row = 0; row < ebGlyph->height; ++row) {
+                            const uint8_t* srcRow = (srcPitch >= 0)
+                                ? (bslot->bitmap.buffer + static_cast<size_t>(row) * static_cast<size_t>(srcPitch))
+                                : (bslot->bitmap.buffer + static_cast<size_t>(ebGlyph->height - 1 - row) * static_cast<size_t>(-srcPitch));
+                            uint8_t* dstRow = ebGlyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(ebGlyph->pitch);
+
+                            if (pmode == FT_PIXEL_MODE_MONO) {
                                 for (int32_t col = 0; col < ebGlyph->width; ++col) {
-                                    uint32_t scaled = (static_cast<uint32_t>(srcRow[col]) * 255u + (numGrays - 1u) / 2u) / (numGrays - 1u);
-                                    dstRow[col] = static_cast<uint8_t>(std::min<uint32_t>(scaled, 255u));
+                                    dstRow[col] = (srcRow[col >> 3] & (0x80u >> (col & 7))) ? 255u : 0u;
+                                }
+                            } else if (pmode == FT_PIXEL_MODE_GRAY2) {
+                                for (int32_t col = 0; col < ebGlyph->width; ++col) {
+                                    uint8_t v = (srcRow[col >> 2] >> (6 - (col & 3) * 2)) & 0x03u;
+                                    dstRow[col] = static_cast<uint8_t>(v * 85u);
+                                }
+                            } else if (pmode == FT_PIXEL_MODE_GRAY4) {
+                                for (int32_t col = 0; col < ebGlyph->width; ++col) {
+                                    uint8_t v = (srcRow[col >> 1] >> ((col & 1) ? 0 : 4)) & 0x0Fu;
+                                    dstRow[col] = static_cast<uint8_t>(v * 17u);
+                                }
+                            } else if (pmode == FT_PIXEL_MODE_GRAY) {
+                                if (numGrays == 256u) {
+                                    std::memcpy(dstRow, srcRow, static_cast<size_t>(ebGlyph->width));
+                                } else {
+                                    for (int32_t col = 0; col < ebGlyph->width; ++col) {
+                                        uint32_t scaled = (static_cast<uint32_t>(srcRow[col]) * 255u + (numGrays - 1u) / 2u) / (numGrays - 1u);
+                                        dstRow[col] = static_cast<uint8_t>(std::min<uint32_t>(scaled, 255u));
+                                    }
                                 }
                             }
                         }
                     }
+                    result = std::move(ebGlyph);
+                } else {
+                    // Glyph not present in EBDT strike -> restore scalable char size and render vector outline
+                    sizeErr = FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(pk.qPpemX), static_cast<FT_F26Dot6>(pk.qPpemY), 72, 72);
                 }
-
-                if (m_glyphLru.size() >= kMaxCachedGlyphs) {
-                    const auto& oldest = m_glyphLru.back();
-                    m_glyphMap.erase(oldest.first);
-                    m_glyphLru.pop_back();
-                }
-                m_glyphLru.emplace_front(key, ebGlyph);
-                m_glyphMap.emplace(key, m_glyphLru.begin());
-                return ebGlyph;
             }
-            // Glyph not present in EBDT strike -> restore scalable char size and render vector outline
-            sizeErr = FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(qPpemX), static_cast<FT_F26Dot6>(qPpemY), 72, 72);
-        }
-    }
-
-    if (sizeErr != 0) {
-        return nullptr;
-    }
-
-    // 1. Outline Load Flags (macOS Unhinted by default, or optional Light / Normal Hinting)
-    // Always pass FT_LOAD_NO_BITMAP so EBDT strikes never sneak into the vector outline pipeline!
-    FT_Int32 loadFlags = FT_LOAD_NO_BITMAP;
-    if (m_config.renderMode == kRenderModeAliasedMono) {
-        loadFlags |= (m_config.hintingMode == kHintingNone)
-            ? (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT)
-            : FT_LOAD_TARGET_MONO;
-    } else if (m_config.hintingMode == kHintingLight) {
-        loadFlags |= FT_LOAD_TARGET_LIGHT;
-    } else if (m_config.hintingMode == kHintingNormal) {
-        loadFlags |= IsLcdRenderMode(m_config.renderMode) ? FT_LOAD_TARGET_LCD : FT_LOAD_TARGET_NORMAL;
-    } else {
-        loadFlags |= (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT);
-    }
-
-    if (FT_Load_Glyph(face, glyphIndex, loadFlags) != 0) {
-        return nullptr;
-    }
-
-    FT_GlyphSlot slot = face->glyph;
-    int32_t unhintedAdvance26_6 = static_cast<int32_t>(slot->advance.x);
-
-    if (slot->format == FT_GLYPH_FORMAT_OUTLINE) {
-        // 2. Synthetic Oblique (macOS 12-degree shear = 0.212556) + DirectWrite/Skia matrix horizontal shear
-        float totalSkew = ((synthFlags & kSynthOblique) ? 0.212556f : 0.0f) + (static_cast<float>(skewQuant) / 64.0f);
-        if (std::fabs(totalSkew) > 0.001f) {
-            FT_Matrix shear{};
-            shear.xx = 0x10000L;
-            shear.xy = static_cast<FT_Fixed>(std::lround(totalSkew * 65536.0f));
-            shear.yx = 0;
-            shear.yy = 0x10000L;
-            FT_Outline_Transform(&slot->outline, &shear);
         }
 
-        // Normalize per-contour winding before FT_Outline_EmboldenXY so legacy/CJK fonts with
-        // mixed component orientations (e.g. stock Windows Dotum/Gulim/Batang/SimSun) expand every
-        // stroke outward uniformly instead of eroding reversed contours inward.
-        const bool doSynthBold = (synthFlags & kSynthBold) && !faceIsColor;
-        FT_Pos stemDx = 0, stemDy = 0;
-        if (!faceIsColor && m_config.renderMode != kRenderModeAliasedMono && m_config.stemDarkeningStrength > 0.001f) {
-            const float sizeScale = std::clamp(16.0f / std::max(avgPpem, 8.0f), 0.20f, 1.15f);
-            stemDx = static_cast<FT_Pos>(std::lround(64.0f * 0.34f * m_config.stemDarkeningStrength * sizeScale));
-            stemDy = static_cast<FT_Pos>(std::lround(64.0f * 0.20f * m_config.stemDarkeningStrength * sizeScale));
-        }
-        const bool doStemDarken = (stemDx > 0 || stemDy > 0);
-        if (doSynthBold || doStemDarken) {
-            NormalizeOutlineWindingForEmbolden(&slot->outline);
-        }
+        if (!result) {
+            if (sizeErr != 0) {
+                return nullptr;
+            }
 
-        // 3. Synthetic Bold (when requested for fonts lacking bold weight)
-        if (doSynthBold) {
-            FT_Pos boldStrength = static_cast<FT_Pos>(std::lround(std::max(1.0f, ppemX / 24.0f) * 64.0f));
-            FT_Outline_EmboldenXY(&slot->outline, boldStrength, boldStrength / 2);
-            unhintedAdvance26_6 += static_cast<int32_t>(boldStrength / 2);
-        }
-
-        // 4. macOS Optical Stem Darkening (Font Smoothing / Dilation)
-        // NEVER apply stem darkening to color emoji font layers or 1-bit aliased mode!
-        if (doStemDarken) {
-            FT_Outline_EmboldenXY(&slot->outline, stemDx, stemDy);
-            // Re-center expanded outline so glyph alignment doesn't drift right/up
-            FT_Outline_Translate(&slot->outline, -stemDx / 2, -stemDy / 2);
-        }
-
-        // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry on both X and Y!)
-        if (phase > 0 || phaseY > 0) {
-            FT_Pos shiftX = (phase > 0) ? static_cast<FT_Pos>((static_cast<int32_t>(phase) * 64) / static_cast<int32_t>(phases)) : 0;
-            FT_Pos shiftY = (phaseY > 0) ? -static_cast<FT_Pos>((static_cast<int32_t>(phaseY) * 64) / static_cast<int32_t>(phasesY)) : 0;
-            FT_Outline_Translate(&slot->outline, shiftX, shiftY);
-        }
-    }
-
-    // 6. Rasterize via FreeType (Grayscale / LCD RGB / LCD BGR / Aliased 1-bit Mono)
-    const bool useLcdRgb = (m_config.renderMode == kRenderModeMacOSClassicLCD);
-    const bool useLcdBgr = (m_config.renderMode == kRenderModeMacOSClassicLCDBGR);
-    const bool useLcd    = useLcdRgb || useLcdBgr;
-    const bool useMono   = (m_config.renderMode == kRenderModeAliasedMono);
-    FT_Render_Mode renderMode = useLcd ? FT_RENDER_MODE_LCD
-                              : (useMono ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL);
-    if (FT_Render_Glyph(slot, renderMode) != 0) {
-        return nullptr;
-    }
-
-    auto glyph = std::make_shared<CachedGlyph>();
-    glyph->bearingX     = slot->bitmap_left;
-    glyph->bearingY     = slot->bitmap_top;
-    glyph->advanceX26_6 = unhintedAdvance26_6;
-    glyph->isLcd        = useLcd && (slot->bitmap.pixel_mode == FT_PIXEL_MODE_LCD);
-    glyph->height       = static_cast<int32_t>(slot->bitmap.rows);
-
-    if (glyph->isLcd) {
-        glyph->width = static_cast<int32_t>(slot->bitmap.width / 3);
-        glyph->pitch = glyph->width * 3;
-    } else {
-        glyph->width = static_cast<int32_t>(slot->bitmap.width);
-        glyph->pitch = glyph->width;
-    }
-
-    if (glyph->width > 0 && glyph->height > 0 && slot->bitmap.buffer) {
-        glyph->pixels.resize(static_cast<size_t>(glyph->pitch) * static_cast<size_t>(glyph->height));
-        const int32_t srcPitch = slot->bitmap.pitch;
-        for (int32_t row = 0; row < glyph->height; ++row) {
-            const uint8_t* srcRow = (srcPitch >= 0)
-                ? (slot->bitmap.buffer + static_cast<size_t>(row) * static_cast<size_t>(srcPitch))
-                : (slot->bitmap.buffer + static_cast<size_t>(glyph->height - 1 - row) * static_cast<size_t>(-srcPitch));
-            uint8_t* dstRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
-
-            if (slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
-                // Unpack 1-bit MSB-first monochrome bitmap into crisp 0 / 255 coverage values
-                for (int32_t col = 0; col < glyph->width; ++col) {
-                    const uint8_t byteVal = srcRow[col >> 3];
-                    const bool lit = (byteVal & (0x80u >> (col & 7))) != 0;
-                    dstRow[col] = lit ? 255u : 0u;
-                }
-            } else if (glyph->isLcd && useLcdBgr) {
-                // BGR stripe panel: physical left subpixel is Blue, right is Red -> swap R<->B coverage!
-                for (int32_t col = 0; col < glyph->width; ++col) {
-                    dstRow[col * 3 + 0] = srcRow[col * 3 + 2]; // Red coverage (right subpixel)
-                    dstRow[col * 3 + 1] = srcRow[col * 3 + 1]; // Green coverage (center subpixel)
-                    dstRow[col * 3 + 2] = srcRow[col * 3 + 0]; // Blue coverage (left subpixel)
-                }
+            // 1. Outline Load Flags (macOS Unhinted by default, or optional Light / Normal Hinting)
+            // Always pass FT_LOAD_NO_BITMAP so EBDT strikes never sneak into the vector outline pipeline!
+            FT_Int32 loadFlags = FT_LOAD_NO_BITMAP;
+            if (m_config.renderMode == kRenderModeAliasedMono) {
+                loadFlags |= (m_config.hintingMode == kHintingNone)
+                    ? (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT)
+                    : FT_LOAD_TARGET_MONO;
+            } else if (m_config.hintingMode == kHintingLight) {
+                loadFlags |= FT_LOAD_TARGET_LIGHT;
+            } else if (m_config.hintingMode == kHintingNormal) {
+                loadFlags |= IsLcdRenderMode(m_config.renderMode) ? FT_LOAD_TARGET_LCD : FT_LOAD_TARGET_NORMAL;
             } else {
-                std::memcpy(dstRow, srcRow, static_cast<size_t>(glyph->pitch));
+                loadFlags |= (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT);
             }
+
+            if (FT_Load_Glyph(face, glyphIndex, loadFlags) != 0) {
+                return nullptr;
+            }
+
+            FT_GlyphSlot slot = face->glyph;
+            int32_t unhintedAdvance26_6 = static_cast<int32_t>(slot->advance.x);
+
+            if (slot->format == FT_GLYPH_FORMAT_OUTLINE) {
+                // 2. Synthetic Oblique (macOS 12-degree shear = 0.212556) + DirectWrite/Skia matrix horizontal shear
+                float totalSkew = ((synthFlags & kSynthOblique) ? 0.212556f : 0.0f) + (static_cast<float>(pk.skewQuant) / 64.0f);
+                if (std::fabs(totalSkew) > 0.001f) {
+                    FT_Matrix shear{};
+                    shear.xx = 0x10000L;
+                    shear.xy = static_cast<FT_Fixed>(std::lround(totalSkew * 65536.0f));
+                    shear.yx = 0;
+                    shear.yy = 0x10000L;
+                    FT_Outline_Transform(&slot->outline, &shear);
+                }
+
+                // Normalize per-contour winding before FT_Outline_EmboldenXY so legacy/CJK fonts with
+                // mixed component orientations (e.g. stock Windows Dotum/Gulim/Batang/SimSun) expand every
+                // stroke outward uniformly instead of eroding reversed contours inward.
+                const bool doSynthBold = (synthFlags & kSynthBold) && !faceIsColor;
+                FT_Pos stemDx = 0, stemDy = 0;
+                if (!faceIsColor && m_config.renderMode != kRenderModeAliasedMono && m_config.stemDarkeningStrength > 0.001f) {
+                    const float sizeScale = std::clamp(16.0f / std::max(avgPpem, 8.0f), 0.20f, 1.15f);
+                    stemDx = static_cast<FT_Pos>(std::lround(64.0f * 0.34f * m_config.stemDarkeningStrength * sizeScale));
+                    stemDy = static_cast<FT_Pos>(std::lround(64.0f * 0.20f * m_config.stemDarkeningStrength * sizeScale));
+                }
+                const bool doStemDarken = (stemDx > 0 || stemDy > 0);
+                if (doSynthBold || doStemDarken) {
+                    NormalizeOutlineWindingForEmbolden(&slot->outline);
+                }
+
+                // 3. Synthetic Bold (when requested for fonts lacking bold weight)
+                if (doSynthBold) {
+                    FT_Pos boldStrength = static_cast<FT_Pos>(std::lround(std::max(1.0f, ppemX / 24.0f) * 64.0f));
+                    FT_Outline_EmboldenXY(&slot->outline, boldStrength, boldStrength / 2);
+                    unhintedAdvance26_6 += static_cast<int32_t>(boldStrength / 2);
+                }
+
+                // 4. macOS Optical Stem Darkening (Font Smoothing / Dilation)
+                // NEVER apply stem darkening to color emoji font layers or 1-bit aliased mode!
+                if (doStemDarken) {
+                    FT_Outline_EmboldenXY(&slot->outline, stemDx, stemDy);
+                    // Re-center expanded outline so glyph alignment doesn't drift right/up
+                    FT_Outline_Translate(&slot->outline, -stemDx / 2, -stemDy / 2);
+                }
+
+                // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry on both X and Y!)
+                if (pk.phase > 0 || pk.phaseY > 0) {
+                    FT_Pos shiftX = (pk.phase > 0) ? static_cast<FT_Pos>((static_cast<int32_t>(pk.phase) * 64) / static_cast<int32_t>(pk.phases)) : 0;
+                    FT_Pos shiftY = (pk.phaseY > 0) ? -static_cast<FT_Pos>((static_cast<int32_t>(pk.phaseY) * 64) / static_cast<int32_t>(pk.phasesY)) : 0;
+                    FT_Outline_Translate(&slot->outline, shiftX, shiftY);
+                }
+            }
+
+            // 6. Rasterize via FreeType (Grayscale / LCD RGB / LCD BGR / Aliased 1-bit Mono)
+            const bool useLcdRgb = (m_config.renderMode == kRenderModeMacOSClassicLCD);
+            const bool useLcdBgr = (m_config.renderMode == kRenderModeMacOSClassicLCDBGR);
+            const bool useLcd    = useLcdRgb || useLcdBgr;
+            const bool useMono   = (m_config.renderMode == kRenderModeAliasedMono);
+            FT_Render_Mode renderMode = useLcd ? FT_RENDER_MODE_LCD
+                                      : (useMono ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL);
+            if (FT_Render_Glyph(slot, renderMode) != 0) {
+                return nullptr;
+            }
+
+            auto glyph = std::make_shared<CachedGlyph>();
+            glyph->bearingX     = slot->bitmap_left;
+            glyph->bearingY     = slot->bitmap_top;
+            glyph->advanceX26_6 = unhintedAdvance26_6;
+            glyph->isLcd        = useLcd && (slot->bitmap.pixel_mode == FT_PIXEL_MODE_LCD);
+            glyph->height       = static_cast<int32_t>(slot->bitmap.rows);
+
+            if (glyph->isLcd) {
+                glyph->width = static_cast<int32_t>(slot->bitmap.width / 3);
+                glyph->pitch = glyph->width * 3;
+            } else {
+                glyph->width = static_cast<int32_t>(slot->bitmap.width);
+                glyph->pitch = glyph->width;
+            }
+
+            if (glyph->width > 0 && glyph->height > 0 && slot->bitmap.buffer) {
+                glyph->pixels.resize(static_cast<size_t>(glyph->pitch) * static_cast<size_t>(glyph->height));
+                const int32_t srcPitch = slot->bitmap.pitch;
+                for (int32_t row = 0; row < glyph->height; ++row) {
+                    const uint8_t* srcRow = (srcPitch >= 0)
+                        ? (slot->bitmap.buffer + static_cast<size_t>(row) * static_cast<size_t>(srcPitch))
+                        : (slot->bitmap.buffer + static_cast<size_t>(glyph->height - 1 - row) * static_cast<size_t>(-srcPitch));
+                    uint8_t* dstRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
+
+                    if (slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
+                        // Unpack 1-bit MSB-first monochrome bitmap into crisp 0 / 255 coverage values
+                        for (int32_t col = 0; col < glyph->width; ++col) {
+                            const uint8_t byteVal = srcRow[col >> 3];
+                            const bool lit = (byteVal & (0x80u >> (col & 7))) != 0;
+                            dstRow[col] = lit ? 255u : 0u;
+                        }
+                    } else if (glyph->isLcd && useLcdBgr) {
+                        // BGR stripe panel: physical left subpixel is Blue, right is Red -> swap R<->B coverage!
+                        for (int32_t col = 0; col < glyph->width; ++col) {
+                            dstRow[col * 3 + 0] = srcRow[col * 3 + 2]; // Red coverage (right subpixel)
+                            dstRow[col * 3 + 1] = srcRow[col * 3 + 1]; // Green coverage (center subpixel)
+                            dstRow[col * 3 + 2] = srcRow[col * 3 + 0]; // Blue coverage (left subpixel)
+                        }
+                    } else {
+                        std::memcpy(dstRow, srcRow, static_cast<size_t>(glyph->pitch));
+                    }
+                }
+            }
+            result = std::move(glyph);
         }
     }
 
-    // Insert into LRU cache with eviction
-    if (m_glyphLru.size() >= kMaxCachedGlyphs) {
-        const auto& oldest = m_glyphLru.back();
-        m_glyphMap.erase(oldest.first);
-        m_glyphLru.pop_back();
+    if (result) {
+        InsertGlyphCacheEntry(pk.key, result, epochBefore);
+        LARGE_INTEGER qpcEnd{};
+        QueryPerformanceCounter(&qpcEnd);
+        const int64_t liveBytes =
+            m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) +
+            m_trackedFaceHeapBytes.load(std::memory_order_relaxed);
+        PerfTelemetryRecordRasterMiss(
+            (qpcEnd.QuadPart > qpcStart.QuadPart) ? (qpcEnd.QuadPart - qpcStart.QuadPart) : 0,
+            liveBytes);
     }
-
-    m_glyphLru.emplace_front(key, glyph);
-    m_glyphMap.emplace(key, m_glyphLru.begin());
-    return glyph;
+    return result;
 }
 
 bool MacOSFreeTypeEngine::RenderStringToBGRA(
@@ -2684,13 +2928,18 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
 }
 
 std::shared_ptr<const MacOSGammaBlender> MacOSFreeTypeEngine::GetBlender() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_blender;
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    return m_cacheBlender;
 }
 
 size_t MacOSFreeTypeEngine::GetCachedGlyphCount() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_glyphLru.size();
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    return m_glyphMap.size();
+}
+
+size_t MacOSFreeTypeEngine::GetMaxCachedGlyphCount() const {
+    ScopedSrwShared cacheLock(m_glyphCacheLock);
+    return m_maxCachedGlyphs;
 }
 
 size_t MacOSFreeTypeEngine::GetCachedFaceCount() const {
@@ -2698,10 +2947,17 @@ size_t MacOSFreeTypeEngine::GetCachedFaceCount() const {
     return m_faces.size();
 }
 
+void MacOSFreeTypeEngine::RefreshDisplayTopologyCapacity() {
+    const int monitors = std::max(1, GetSystemMetrics(SM_CMONITORS));
+    const size_t recommended = ComputeRecommendedGlyphCacheCapacity(monitors);
+    ScopedSrwExclusive cacheLock(m_glyphCacheLock);
+    m_maxCachedGlyphs = recommended;
+}
+
 void MacOSFreeTypeEngine::ClearGlyphCache() {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    ScopedSrwExclusive cacheLock(m_glyphCacheLock);
     m_glyphMap.clear();
-    m_glyphLru.clear();
+    m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
 }
 
 static MacOSFreeTypeEngine g_globalEngine;

@@ -826,8 +826,9 @@ struct InstalledFontCatalog {
     std::unordered_map<std::wstring, std::wstring> lowerToCanonical; // lower(any localized/EN name) -> canonical name
     std::unordered_map<std::wstring, uint8_t>      lowerToPitchFam;  // lower -> GDI lfPitchAndFamily
     std::unordered_map<std::wstring, bool>         lowerToIsMonospace; // lower -> DirectWrite IDWriteFont1::IsMonospacedFont()
-    std::unordered_map<std::wstring, FontUnicodeRegionMask> lowerToRegions; // lower -> cmap-verified Unicode region mask
+    std::unordered_map<std::wstring, FontUnicodeRegionMask> lowerToRegions; // lower -> cmap-verified Unicode region mask (lazy/on-demand!)
     bool loaded = false;
+    bool allRegionsLoaded = false;
 };
 
 std::mutex g_catalogMutex;
@@ -944,7 +945,7 @@ int CALLBACK EnumFontCatalogProc(
     return 1;
 }
 
-void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
+void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat, bool computeRegions) {
     using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
     // Prefer pinning an ALREADY-loaded dwrite.dll via GetModuleHandleExW so we NEVER forcibly
     // LoadLibraryW/FreeLibrary("dwrite.dll") inside a hooked host process (e.g. Office Click-to-Run)
@@ -1024,8 +1025,9 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                         }
                                     }
 
-                                    // Compute live cmap-verified Unicode region coverage & ground-truth monospace flag
-                                    // from the family's regular face (matches Windows Terminal's IDWriteFont1::IsMonospacedFont!)
+                                    // Always grab O(1) ground-truth monospace flag (IDWriteFont1::IsMonospacedFont),
+                                    // and ONLY run the 15-region cmap HasCharacter probe when explicitly requested
+                                    // (Settings UI region-picker / full scan) — never on hooked app startup!
                                     FontUnicodeRegionMask famMask = 0u;
                                     bool famHasMonoInfo = false;
                                     bool famIsMono = false;
@@ -1037,7 +1039,9 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                         }
                                     }
                                     if (repFont) {
-                                        famMask = ComputeDWriteFontRegionMask(repFont);
+                                        if (computeRegions) {
+                                            famMask = ComputeDWriteFontRegionMask(repFont);
+                                        }
                                         IDWriteFont1* repFont1 = nullptr;
                                         if (SUCCEEDED(repFont->QueryInterface(__uuidof(IDWriteFont1), reinterpret_cast<void**>(&repFont1))) && repFont1) {
                                             famIsMono = (repFont1->IsMonospacedFont() != FALSE);
@@ -1072,7 +1076,9 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                             cat.lowerToCanonical.emplace(low, nm);
                                             cat.displayNames.push_back(nm);
                                         }
-                                        recordRegionMask(low, famMask);
+                                        if (computeRegions) {
+                                            recordRegionMask(low, famMask);
+                                        }
                                         recordMonoInfo(low, famIsMono);
                                     }
                                     // Also ensure bilingual aliases resolve cleanly and inherit famMask & monospace flag
@@ -1082,11 +1088,13 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                         if (cat.lowerToCanonical.find(al) == cat.lowerToCanonical.end()) {
                                             cat.lowerToCanonical.emplace(al, canonical);
                                         }
-                                        recordRegionMask(al, famMask);
+                                        if (computeRegions) {
+                                            recordRegionMask(al, famMask);
+                                        }
                                         recordMonoInfo(al, famIsMono);
                                     }
 
-                                    // Propagate coverage & monospace flag to Win32 GDI sub-family face names
+                                    // Propagate monospace flag (and optional coverage) to Win32 GDI sub-family face names
                                     // (e.g. "Jetendard Medium", "Noto Sans KR Medium", "Malgun Gothic Semilight")!
                                     const UINT32 fontCount = fam->GetFontCount();
                                     for (UINT32 fi = 0; fi < fontCount; ++fi) {
@@ -1118,7 +1126,7 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                                             if (!IsInternalOrHiddenFontName(wn)) {
                                                                 std::wstring wlow = ToLowerW(wn);
                                                                 recordMonoInfo(wlow, subIsMono);
-                                                                if (cat.lowerToRegions.find(wlow) == cat.lowerToRegions.end()) {
+                                                                if (computeRegions && cat.lowerToRegions.find(wlow) == cat.lowerToRegions.end()) {
                                                                     if (!computedSub) {
                                                                         FontUnicodeRegionMask m = ComputeDWriteFontRegionMask(f);
                                                                         if (m != 0u) subMask = m;
@@ -1151,9 +1159,189 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
     FreeLibrary(hDw);
 }
 
+// On-demand single-font 15-region cmap probe (strictly OUTSIDE g_catalogMutex).
+// Used by hooked apps & CompileSettings so only the ~3-10 fonts actually referenced in font_sub.ini
+// are probed instead of scanning 300+ system fonts on every process's UI thread!
+FontUnicodeRegionMask ComputeSingleInstalledFontRegionMask(
+    const std::wstring& canonical,
+    const std::wstring& rawName)
+{
+    if (GetCatalogBuildDepth() > 0 || canonical.empty()) return 0u;
+    ScopedCatalogBuildDepth buildGuard;
+
+    FontUnicodeRegionMask mask = 0u;
+
+    // Fast path 1: DirectWrite O(log N) FindFamilyName lookup (pins already-loaded dwrite.dll in hooked hosts)
+    using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+    HMODULE hDw = nullptr;
+    if (!GetModuleHandleExW(0, L"dwrite.dll", &hDw) || !hDw) {
+        const bool insideHookedHost =
+            GetModuleHandleW(L"saeot_hook64.dll") != nullptr ||
+            GetModuleHandleW(L"saeot_hook32.dll") != nullptr;
+        if (!insideHookedHost) {
+            hDw = LoadLibraryW(L"dwrite.dll");
+        }
+    }
+    if (hDw) {
+        auto pCreate = reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(hDw, "DWriteCreateFactory"));
+        if (pCreate) {
+            IUnknown* unk = nullptr;
+            if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &unk)) && unk) {
+                IDWriteFactory* fac = nullptr;
+                if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac))) && fac) {
+                    IDWriteFontCollection* sysCol = nullptr;
+                    if (SUCCEEDED(fac->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+                        auto familyMatchesAnyTarget = [&](IDWriteFontFamily* fam) -> bool {
+                            if (!fam) return false;
+                            IDWriteLocalizedStrings* names = nullptr;
+                            if (FAILED(fam->GetFamilyNames(&names)) || !names) return false;
+                            bool match = false;
+                            const UINT32 nc = names->GetCount();
+                            for (UINT32 ni = 0; ni < nc; ++ni) {
+                                UINT32 nlen = 0;
+                                if (SUCCEEDED(names->GetStringLength(ni, &nlen)) && nlen > 0 && nlen < 128u) {
+                                    std::wstring nm(nlen + 1u, L'\0');
+                                    if (SUCCEEDED(names->GetString(ni, nm.data(), nlen + 1u))) {
+                                        nm.resize(nlen);
+                                        nm = TrimFontName(nm);
+                                        if (AreSameFontFamilyByAlias(nm, canonical) ||
+                                            (!rawName.empty() && AreSameFontFamilyByAlias(nm, rawName))) {
+                                            match = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            names->Release();
+                            return match;
+                        };
+
+                        auto measureFamily = [](IDWriteFontFamily* fam) -> FontUnicodeRegionMask {
+                            if (!fam) return 0u;
+                            IDWriteFont* repFont = nullptr;
+                            if (FAILED(fam->GetFirstMatchingFont(
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &repFont)) || !repFont) {
+                                if (fam->GetFontCount() > 0) fam->GetFont(0, &repFont);
+                            }
+                            FontUnicodeRegionMask m = 0u;
+                            if (repFont) {
+                                m = ComputeDWriteFontRegionMask(repFont);
+                                repFont->Release();
+                            }
+                            return m;
+                        };
+
+                        auto tryFastFind = [&](const std::wstring& nm) -> FontUnicodeRegionMask {
+                            if (nm.empty()) return 0u;
+                            UINT32 idx = 0;
+                            BOOL exists = FALSE;
+                            if (SUCCEEDED(sysCol->FindFamilyName(nm.c_str(), &idx, &exists)) && exists) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(idx, &fam)) && fam) {
+                                    FontUnicodeRegionMask m = 0u;
+                                    // Guard against active FindFamilyName font-substitution hooks redirecting
+                                    // the lookup to a substituted target family (e.g. Malgun Gothic -> Verdana)!
+                                    if (familyMatchesAnyTarget(fam)) {
+                                        m = measureFamily(fam);
+                                    }
+                                    fam->Release();
+                                    return m;
+                                }
+                            }
+                            return 0u;
+                        };
+
+                        mask = tryFastFind(canonical);
+                        if (mask == 0u && !rawName.empty() && _wcsicmp(rawName.c_str(), canonical.c_str()) != 0) {
+                            mask = tryFastFind(rawName);
+                        }
+
+                        // Hook-immune fallback: scan family names via GetFontFamily(i) without calling
+                        // FindFamilyName, probing HasCharacter() ONLY on the single matching family!
+                        if (mask == 0u) {
+                            const UINT32 totalFams = sysCol->GetFontFamilyCount();
+                            for (UINT32 fi = 0; fi < totalFams; ++fi) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(fi, &fam)) && fam) {
+                                    if (familyMatchesAnyTarget(fam)) {
+                                        mask = measureFamily(fam);
+                                        fam->Release();
+                                        break;
+                                    }
+                                    fam->Release();
+                                }
+                            }
+                        }
+
+                        // Win32 sub-family name fallback (e.g. "Noto Sans KR Medium", "Malgun Gothic Semilight")
+                        if (mask == 0u) {
+                            const UINT32 totalFams = sysCol->GetFontFamilyCount();
+                            for (UINT32 fi = 0; fi < totalFams && mask == 0u; ++fi) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(fi, &fam)) && fam) {
+                                    const UINT32 fCnt = fam->GetFontCount();
+                                    for (UINT32 j = 0; j < fCnt && mask == 0u; ++j) {
+                                        IDWriteFont* f = nullptr;
+                                        if (SUCCEEDED(fam->GetFont(j, &f)) && f) {
+                                            IDWriteLocalizedStrings* win32Names = nullptr;
+                                            BOOL hasWin32 = FALSE;
+                                            if (SUCCEEDED(f->GetInformationalStrings(
+                                                    DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, &win32Names, &hasWin32)) &&
+                                                hasWin32 && win32Names) {
+                                                const UINT32 wc = win32Names->GetCount();
+                                                for (UINT32 wi = 0; wi < wc; ++wi) {
+                                                    UINT32 wlen = 0;
+                                                    if (SUCCEEDED(win32Names->GetStringLength(wi, &wlen)) && wlen > 0 && wlen < 128u) {
+                                                        std::wstring wn(wlen + 1u, L'\0');
+                                                        if (SUCCEEDED(win32Names->GetString(wi, wn.data(), wlen + 1u))) {
+                                                            wn.resize(wlen);
+                                                            wn = TrimFontName(wn);
+                                                            if (AreSameFontFamilyByAlias(wn, canonical) ||
+                                                                (!rawName.empty() && AreSameFontFamilyByAlias(wn, rawName))) {
+                                                                mask = ComputeDWriteFontRegionMask(f);
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                win32Names->Release();
+                                            }
+                                            f->Release();
+                                        }
+                                    }
+                                    fam->Release();
+                                }
+                            }
+                        }
+                        sysCol->Release();
+                    }
+                    fac->Release();
+                }
+                unk->Release();
+            }
+        }
+        FreeLibrary(hDw);
+    }
+
+    // Fast path 2: GDI GetGlyphIndicesW fallback (handles Win32 sub-family names like
+    // "Noto Sans KR Medium", "Malgun Gothic Semilight", or hooked hosts without dwrite.dll loaded yet).
+    if (mask == 0u) {
+        HDC gdiProbeDc = CreateCompatibleDC(nullptr);
+        if (gdiProbeDc) {
+            mask = ComputeGdiFontRegionMask(gdiProbeDc, canonical);
+            if (mask == 0u && !rawName.empty() && _wcsicmp(rawName.c_str(), canonical.c_str()) != 0) {
+                mask = ComputeGdiFontRegionMask(gdiProbeDc, rawName);
+            }
+            DeleteDC(gdiProbeDc);
+        }
+    }
+    return mask;
+}
+
 // Builds the installed font catalog strictly OUTSIDE g_catalogMutex with a thread-local
 // reentrancy guard so GDI/DirectWrite hooks triggered by EnumFontFamiliesExW or DWriteCreateFactory
 // can NEVER re-enter or self-deadlock g_catalogMutex!
+// Keeps startup sub-10ms in every hooked process by deferring 15-region cmap probing until actually queried.
 void EnsureCatalogLoaded(bool forceRefresh) {
     if (GetCatalogBuildDepth() > 0) return;
 
@@ -1172,22 +1360,15 @@ void EnsureCatalogLoaded(bool forceRefresh) {
         DeleteDC(hdc);
     }
 
-    AugmentCatalogWithDirectWriteLocalizedNames(fresh);
+    AugmentCatalogWithDirectWriteLocalizedNames(fresh, /*computeRegions=*/false);
 
     // Ensure every bilingual alias of any installed GDI font also maps in lowerToCanonical,
-    // lowerToRegions, lowerToIsMonospace & lowerToPitchFam
+    // lowerToIsMonospace & lowerToPitchFam
     std::vector<std::pair<std::wstring, std::wstring>> aliasAdds;
     for (const auto& kv : fresh.lowerToCanonical) {
         std::vector<std::wstring> als;
         CollectAliasesForLower(kv.first, als);
         const std::wstring canonLow = ToLowerW(kv.second);
-        FontUnicodeRegionMask knownMask = 0u;
-        auto rit = fresh.lowerToRegions.find(kv.first);
-        if (rit != fresh.lowerToRegions.end()) knownMask = rit->second;
-        if (knownMask == 0u) {
-            auto cit = fresh.lowerToRegions.find(canonLow);
-            if (cit != fresh.lowerToRegions.end()) knownMask = cit->second;
-        }
         bool hasKnownMono = false;
         bool knownMono = false;
         auto mit = fresh.lowerToIsMonospace.find(kv.first);
@@ -1201,9 +1382,6 @@ void EnsureCatalogLoaded(bool forceRefresh) {
             if (fresh.lowerToCanonical.find(a) == fresh.lowerToCanonical.end()) {
                 aliasAdds.emplace_back(a, kv.second);
             }
-            if (knownMask != 0u && fresh.lowerToRegions.find(a) == fresh.lowerToRegions.end()) {
-                fresh.lowerToRegions.emplace(a, knownMask);
-            }
             if (hasKnownMono && fresh.lowerToIsMonospace.find(a) == fresh.lowerToIsMonospace.end()) {
                 fresh.lowerToIsMonospace.emplace(a, knownMono);
             }
@@ -1214,29 +1392,6 @@ void EnsureCatalogLoaded(bool forceRefresh) {
     }
     for (auto& p : aliasAdds) {
         fresh.lowerToCanonical.emplace(std::move(p.first), std::move(p.second));
-    }
-
-    // Fill any remaining GDI-only faces (e.g. non-DWrite or variant Win32 names) via verified GDI GetGlyphIndicesW
-    HDC gdiProbeDc = nullptr;
-    for (const auto& kv : fresh.lowerToCanonical) {
-        if (fresh.lowerToRegions.find(kv.first) != fresh.lowerToRegions.end()) continue;
-        std::wstring canonLow = ToLowerW(kv.second);
-        auto cit = fresh.lowerToRegions.find(canonLow);
-        if (cit != fresh.lowerToRegions.end()) {
-            fresh.lowerToRegions.emplace(kv.first, cit->second);
-            continue;
-        }
-        if (!gdiProbeDc) gdiProbeDc = CreateCompatibleDC(nullptr);
-        if (gdiProbeDc) {
-            FontUnicodeRegionMask m = ComputeGdiFontRegionMask(gdiProbeDc, kv.second);
-            if (m != 0u) {
-                fresh.lowerToRegions.emplace(kv.first, m);
-                fresh.lowerToRegions.emplace(canonLow, m);
-            }
-        }
-    }
-    if (gdiProbeDc) {
-        DeleteDC(gdiProbeDc);
     }
 
     // Deduplicate & sort displayNames case-insensitively
@@ -1253,10 +1408,85 @@ void EnsureCatalogLoaded(bool forceRefresh) {
         fresh.displayNames.end());
 
     fresh.loaded = true;
+    fresh.allRegionsLoaded = false;
     {
         std::lock_guard<std::mutex> lock(g_catalogMutex);
         if (forceRefresh || !g_catalog.loaded) {
             g_catalog = std::move(fresh);
+        }
+    }
+}
+
+// Populates 15-region cmap masks across ALL installed system fonts on demand.
+// Called ONLY by Settings UI / CLI region font enumerators — NEVER by hooked app hot paths!
+void EnsureAllCatalogRegionsLoaded(bool forceRefresh) {
+    EnsureCatalogLoaded(forceRefresh);
+    if (GetCatalogBuildDepth() > 0) return;
+
+    std::unordered_map<std::wstring, std::wstring> lowerToCanonicalCopy;
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (!forceRefresh && g_catalog.allRegionsLoaded) return;
+        lowerToCanonicalCopy = g_catalog.lowerToCanonical;
+    }
+
+    ScopedCatalogBuildDepth buildGuard;
+    InstalledFontCatalog tmp;
+    tmp.lowerToCanonical = lowerToCanonicalCopy;
+
+    AugmentCatalogWithDirectWriteLocalizedNames(tmp, /*computeRegions=*/true);
+
+    // Propagate regions across bilingual aliases
+    for (const auto& kv : tmp.lowerToCanonical) {
+        std::vector<std::wstring> als;
+        CollectAliasesForLower(kv.first, als);
+        const std::wstring canonLow = ToLowerW(kv.second);
+        FontUnicodeRegionMask knownMask = 0u;
+        auto rit = tmp.lowerToRegions.find(kv.first);
+        if (rit != tmp.lowerToRegions.end()) knownMask = rit->second;
+        if (knownMask == 0u) {
+            auto cit = tmp.lowerToRegions.find(canonLow);
+            if (cit != tmp.lowerToRegions.end()) knownMask = cit->second;
+        }
+        if (knownMask != 0u) {
+            for (const auto& a : als) {
+                if (tmp.lowerToRegions.find(a) == tmp.lowerToRegions.end()) {
+                    tmp.lowerToRegions.emplace(a, knownMask);
+                }
+            }
+        }
+    }
+
+    // Fill any remaining GDI-only faces via verified GDI GetGlyphIndicesW
+    HDC gdiProbeDc = nullptr;
+    for (const auto& kv : tmp.lowerToCanonical) {
+        if (tmp.lowerToRegions.find(kv.first) != tmp.lowerToRegions.end()) continue;
+        std::wstring canonLow = ToLowerW(kv.second);
+        auto cit = tmp.lowerToRegions.find(canonLow);
+        if (cit != tmp.lowerToRegions.end()) {
+            tmp.lowerToRegions.emplace(kv.first, cit->second);
+            continue;
+        }
+        if (!gdiProbeDc) gdiProbeDc = CreateCompatibleDC(nullptr);
+        if (gdiProbeDc) {
+            FontUnicodeRegionMask m = ComputeGdiFontRegionMask(gdiProbeDc, kv.second);
+            if (m != 0u) {
+                tmp.lowerToRegions.emplace(kv.first, m);
+                tmp.lowerToRegions.emplace(canonLow, m);
+            }
+        }
+    }
+    if (gdiProbeDc) {
+        DeleteDC(gdiProbeDc);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (g_catalog.loaded) {
+            for (auto& kv : tmp.lowerToRegions) {
+                g_catalog.lowerToRegions[kv.first] = kv.second;
+            }
+            g_catalog.allRegionsLoaded = true;
         }
     }
 }
@@ -3745,6 +3975,7 @@ bool IsFontInstalledOnSystem(const std::wstring& fontName) {
 void InvalidateInstalledFontCatalog() {
     std::lock_guard<std::mutex> lock(g_catalogMutex);
     g_catalog.loaded = false;
+    g_catalog.allRegionsLoaded = false;
 }
 
 bool IsFontExcludedFromSubstitution(const std::wstring& fontName) noexcept {
@@ -4657,15 +4888,36 @@ FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontNam
     if (trimmed.empty() || IsInternalOrHiddenFontName(trimmed)) return 0u;
     EnsureCatalogLoaded(false);
     std::wstring low = ToLowerW(trimmed);
-    std::lock_guard<std::mutex> lock(g_catalogMutex);
-    auto it = g_catalog.lowerToRegions.find(low);
-    if (it != g_catalog.lowerToRegions.end()) return it->second;
-    auto cit = g_catalog.lowerToCanonical.find(low);
-    if (cit != g_catalog.lowerToCanonical.end()) {
-        auto rit = g_catalog.lowerToRegions.find(ToLowerW(cit->second));
+    std::wstring canonical;
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        auto it = g_catalog.lowerToRegions.find(low);
+        if (it != g_catalog.lowerToRegions.end()) return it->second;
+        auto cit = g_catalog.lowerToCanonical.find(low);
+        if (cit == g_catalog.lowerToCanonical.end()) return 0u;
+        canonical = cit->second;
+        std::wstring canonLow = ToLowerW(canonical);
+        auto rit = g_catalog.lowerToRegions.find(canonLow);
         if (rit != g_catalog.lowerToRegions.end()) return rit->second;
+        if (g_catalog.allRegionsLoaded) return 0u;
     }
-    return 0u;
+
+    // Lazy single-font 15-region cmap probe (strictly OUTSIDE g_catalogMutex).
+    const FontUnicodeRegionMask mask = ComputeSingleInstalledFontRegionMask(canonical, trimmed);
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (g_catalog.loaded) {
+            std::wstring canonLow = ToLowerW(canonical);
+            g_catalog.lowerToRegions[low] = mask;
+            g_catalog.lowerToRegions[canonLow] = mask;
+            std::vector<std::wstring> als;
+            CollectAliasesForLower(canonLow, als);
+            for (const auto& a : als) {
+                g_catalog.lowerToRegions[a] = mask;
+            }
+        }
+    }
+    return mask;
 }
 
 FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName) {
@@ -4711,7 +4963,7 @@ bool DoesInstalledFontCoverRegion(const std::wstring& fontName, FontUnicodeRegio
 }
 
 std::vector<std::wstring> EnumerateInstalledSystemFontsForRegion(FontUnicodeRegion region, bool forceRefresh) {
-    EnsureCatalogLoaded(forceRefresh);
+    EnsureAllCatalogRegionsLoaded(forceRefresh);
     const FontUnicodeRegionMask bit = FontRegionBit(region);
     if (bit == 0u) return {};
 

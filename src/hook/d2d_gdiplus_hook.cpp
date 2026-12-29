@@ -3,6 +3,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
+#include "../common/saeot_titlebar_layout.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <d2d1.h>
@@ -106,9 +107,17 @@ static void Dispatch_D2DDrawText(
     const D2D1_RECT_F* layoutRect, ID2D1Brush* defaultFillBrush,
     D2D1_DRAW_TEXT_OPTIONS options, DWRITE_MEASURING_MODE measuringMode)
 {
+    const bool active = GetHookState().IsD2DActive();
+    LARGE_INTEGER t0{};
+    if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
     if (g_origDrawText[slot]) {
         g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
+    }
+    if (active) {
+        LARGE_INTEGER t1{};
+        QueryPerformanceCounter(&t1);
+        GetHookState().RecordD2dGpuCall((t1.QuadPart > t0.QuadPart) ? (t1.QuadPart - t0.QuadPart) : 0);
     }
 }
 
@@ -117,9 +126,17 @@ static void Dispatch_D2DDrawTextLayout(
     D2D1_POINT_2F origin, IDWriteTextLayout* textLayout,
     ID2D1Brush* defaultFillBrush, D2D1_DRAW_TEXT_OPTIONS options)
 {
+    const bool active = GetHookState().IsD2DActive();
+    LARGE_INTEGER t0{};
+    if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
     if (g_origDrawTextLayout[slot]) {
         g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
+    }
+    if (active) {
+        LARGE_INTEGER t1{};
+        QueryPerformanceCounter(&t1);
+        GetHookState().RecordD2dGpuCall((t1.QuadPart > t0.QuadPart) ? (t1.QuadPart - t0.QuadPart) : 0);
     }
 }
 
@@ -187,12 +204,15 @@ static void ConfigureAndHookRenderTarget(ID2D1RenderTarget* rt) {
     //   slot 27 = DrawText, slot 28 = DrawTextLayout, slot 34 = SetTextAntialiasMode
     void** vtbl = *reinterpret_cast<void***>(rt);
     if (vtbl) {
-        std::lock_guard<std::mutex> lock(g_setTextAAMutex);
         bool queuedAny = false;
-        queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
-        queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
-        queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
+        {
+            std::lock_guard<std::mutex> lock(g_setTextAAMutex);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
+        }
         if (queuedAny) {
+            WaitForOsLoaderLockDrain();
             MH_ApplyQueued();
         }
     }
@@ -231,7 +251,10 @@ static void HookD2DDeviceOnce(ID2D1Device* dev) {
         g_targetDevCreateDevCtx = vtbl[4];
         if (MH_CreateHook(g_targetDevCreateDevCtx, reinterpret_cast<void*>(&Hook_DevCreateDeviceContext),
                           reinterpret_cast<void**>(&g_origDevCreateDevCtx)) == MH_OK) {
-            MH_EnableHook(g_targetDevCreateDevCtx);
+            if (MH_QueueEnableHook(g_targetDevCreateDevCtx) == MH_OK) {
+                WaitForOsLoaderLockDrain();
+                MH_ApplyQueued();
+            }
         } else {
             g_targetDevCreateDevCtx = nullptr;
         }
@@ -326,6 +349,7 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
     }
 
     if (queuedAny) {
+        WaitForOsLoaderLockDrain();
         MH_ApplyQueued();
     }
 }
@@ -976,8 +1000,18 @@ static bool TryDrawGdiPlusTextViaMacOS(
     if (gpDpiX > 1.0f && gpDpiY > 1.0f) {
         const int dcDpiX = GetDeviceCaps(hdc, LOGPIXELSX);
         const int dcDpiY = GetDeviceCaps(hdc, LOGPIXELSY);
-        if ((dcDpiX > 0 && std::fabs(gpDpiX - static_cast<float>(dcDpiX)) > 1.5f) ||
-            (dcDpiY > 0 && std::fabs(gpDpiY - static_cast<float>(dcDpiY)) > 1.5f)) {
+        UINT winDpi = 0u;
+        if (dcObjType == OBJ_DC) {
+            if (HWND hwndDc = WindowFromDC(hdc)) {
+                using PFN_GetDpiForWindow = UINT(WINAPI*)(HWND);
+                if (HMODULE hUser = GetModuleHandleW(L"user32.dll")) {
+                    if (auto pGetWinDpi = reinterpret_cast<PFN_GetDpiForWindow>(GetProcAddress(hUser, "GetDpiForWindow"))) {
+                        winDpi = pGetWinDpi(hwndDc);
+                    }
+                }
+            }
+        }
+        if (!IsGdiPlusDpiCompatibleWithDc(gpDpiX, gpDpiY, dcDpiX, dcDpiY, winDpi)) {
             g_pGdipReleaseDC(graphics, hdc);
             return false;
         }

@@ -1,5 +1,6 @@
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_perf_ipc.h"
 #include <cstdio>
 #include <malloc.h>
 
@@ -130,6 +131,33 @@ bool HasSufficientStackHeadroom(size_t requiredBytes) noexcept {
     return avail >= requiredBytes;
 }
 
+void WaitForOsLoaderLockDrain() noexcept {
+    if (IsHookProcessTerminating()) return;
+    using FnLdrLockLoaderLock   = LONG(NTAPI*)(ULONG Flags, ULONG* Disposition, PVOID* Cookie);
+    using FnLdrUnlockLoaderLock = LONG(NTAPI*)(ULONG Flags, PVOID Cookie);
+    static std::atomic<void*> s_lockFn{ nullptr };
+    static std::atomic<void*> s_unlockFn{ nullptr };
+    static std::atomic<bool>  s_resolved{ false };
+    if (!s_resolved.load(std::memory_order_acquire)) {
+        if (HMODULE hNt = GetModuleHandleW(L"ntdll.dll")) {
+            s_lockFn.store(reinterpret_cast<void*>(GetProcAddress(hNt, "LdrLockLoaderLock")), std::memory_order_relaxed);
+            s_unlockFn.store(reinterpret_cast<void*>(GetProcAddress(hNt, "LdrUnlockLoaderLock")), std::memory_order_relaxed);
+        }
+        s_resolved.store(true, std::memory_order_release);
+    }
+    auto pLock   = reinterpret_cast<FnLdrLockLoaderLock>(s_lockFn.load(std::memory_order_relaxed));
+    auto pUnlock = reinterpret_cast<FnLdrUnlockLoaderLock>(s_unlockFn.load(std::memory_order_relaxed));
+    if (!pLock || !pUnlock) return;
+
+    LastErrorGuard leGuard;
+    ULONG disposition = 0;
+    PVOID cookie = nullptr;
+    constexpr ULONG kDispositionAcquired = 1u;
+    if (pLock(0, &disposition, &cookie) == 0 && disposition == kDispositionAcquired) {
+        pUnlock(0, cookie);
+    }
+}
+
 int GetTitlebarReentrancyDepth() noexcept {
     return static_cast<int>((ReadHookTlsBits() >> 8) & 0xFFu);
 }
@@ -242,7 +270,9 @@ void HookRuntimeState::SyncEngineConfig() noexcept {
         uint32_t dispEpoch = static_cast<uint32_t>(ctrl->displayEpoch);
         if (dispEpoch != lastDisplayEpoch.load(std::memory_order_acquire)) {
             lastDisplayEpoch.store(dispEpoch, std::memory_order_release);
-            GetGlobalEngine().ClearGlyphCache();
+            // Multi-monitor scaling: adapt glyph cache capacity for newly connected/disconnected
+            // displays (dual/triple/quad+) WITHOUT wiping warm glyphs already keyed by (ppemX, ppemY)!
+            GetGlobalEngine().RefreshDisplayTopologyCapacity();
         }
         // Live user rendering-exclusion check on generation change (skips standalone test mode & self-tray):
         // allows adding/toggling a user exclusion in the Compatibility tab to pause/resume rendering
@@ -312,6 +342,7 @@ bool HookRuntimeState::IsPsReadLineCompatActive() noexcept {
 }
 
 void HookRuntimeState::FlushTelemetryNow() noexcept {
+    PerfTelemetryFlushLocalBatches();
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t gdi = pendingGdiCalls.exchange(0, std::memory_order_relaxed);
     uint32_t dw  = pendingDWriteCalls.exchange(0, std::memory_order_relaxed);
@@ -322,6 +353,7 @@ void HookRuntimeState::FlushTelemetryNow() noexcept {
 }
 
 void HookRuntimeState::RecordGdiCall(uint32_t glyphCount) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiGdi, 0, 0);
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t gdi = pendingGdiCalls.fetch_add(1, std::memory_order_relaxed) + 1;
     if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
@@ -331,7 +363,8 @@ void HookRuntimeState::RecordGdiCall(uint32_t glyphCount) noexcept {
     }
 }
 
-void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
+void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount, int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiDirectWrite, 0, gpuQpcTicks);
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t dw = pendingDWriteCalls.fetch_add(1, std::memory_order_relaxed) + 1;
     if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
@@ -340,8 +373,22 @@ void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
     }
 }
 
+void HookRuntimeState::RecordD2dGpuCall(int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiDirect2DGpu, 0, gpuQpcTicks);
+}
+
+void HookRuntimeState::RecordTitlebarCall(int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiTitlebar, 0, gpuQpcTicks);
+}
+
 void HookRuntimeState::RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept {
-    RecordGdiCall(glyphCount);
+    PerfTelemetryRecordHookActivity(kPerfApiExtFreeType, 0, 0);
+    if (!shared.IsValid() || shared.IsReadOnly()) return;
+    uint32_t gdi = pendingGdiCalls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
+    if (gdi == 1 || (gdi & 31u) == 0) {
+        FlushTelemetryNow();
+    }
 }
 
 void HookRuntimeState::RecordEbdtMirrorRedirect() noexcept {

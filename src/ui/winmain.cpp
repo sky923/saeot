@@ -92,6 +92,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     }
 
     if (g_launchCfg.isSetupWizard) {
+        // Default non-zero so an abnormal exit/crash never tricks saeot_setup.exe into treating it as success.
+        g_launchCfg.exitCode = 1;
         g_launchCfg.setupOpts = setup::ParseSetupCommandLine(argc, argv);
         if (argv) LocalFree(argv);
 

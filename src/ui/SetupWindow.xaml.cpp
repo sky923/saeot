@@ -84,6 +84,7 @@ SetupWindow::~SetupWindow() {
     m_closing.store(true);
     if (m_silentCloseTimer) m_silentCloseTimer.Stop();
     if (m_worker.joinable()) m_worker.join();
+    if (m_explorerWorker.joinable()) m_explorerWorker.join();
 }
 
 void SetupWindow::ConfigureChrome() {
@@ -111,6 +112,7 @@ void SetupWindow::ConfigureChrome() {
         if (auto xr = SetupRootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateBrandIconsForCurrentDpi();
+                UpdateMinWindowSizeForCurrentDpi();
             });
         }
     });
@@ -147,9 +149,8 @@ void SetupWindow::ConfigureChrome() {
     if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
         presenter.IsResizable(true);
         presenter.IsMaximizable(false);
-        presenter.PreferredMinimumWidth(MulDiv(520, static_cast<int>(dpi), 96));
-        presenter.PreferredMinimumHeight(MulDiv(440, static_cast<int>(dpi), 96));
     }
+    UpdateMinWindowSizeForCurrentDpi();
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
                           : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -158,6 +159,25 @@ void SetupWindow::ConfigureChrome() {
         int cx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - physW) / 2;
         int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
         appWin.Move({ cx, cy });
+    }
+}
+
+void SetupWindow::UpdateMinWindowSizeForCurrentDpi() {
+    auto appWin = AppWindow();
+    if (!appWin) return;
+    UINT dpi = 96u;
+    if (auto xr = SetupRootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) dpi = static_cast<UINT>(std::lround(rs * 96.0));
+    } else if (m_hwnd) {
+        dpi = GetDpiForWindow(m_hwnd);
+    } else {
+        dpi = GetDpiForSystem();
+    }
+    if (dpi < 96u || dpi > 576u) dpi = 96u;
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.PreferredMinimumWidth(MulDiv(520, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(440, static_cast<int>(dpi), 96));
     }
 }
 
@@ -516,12 +536,13 @@ void SetupWindow::StartSetupWorker() {
 
         std::wstring err;
         UninstallCleanupReport cleanupRpt{};
+        InstallOutcomeInfo installInfo{};
         bool ok = optsCopy.uninstall
             ? PerformSystemUninstall(optsCopy, korean, onProgress, err, &cleanupRpt)
-            : PerformSystemInstall(optsCopy, korean, onProgress, err);
+            : PerformSystemInstall(optsCopy, korean, onProgress, err, &installInfo);
 
         if (!m_closing.load() && disp) {
-            disp.TryEnqueue([this, ok, err = std::move(err), cleanupRpt]() {
+            disp.TryEnqueue([this, ok, err = std::move(err), cleanupRpt, installInfo = std::move(installInfo)]() {
                 if (m_closing.load()) return;
                 m_working   = false;
                 m_completed = true;
@@ -583,8 +604,157 @@ void SetupWindow::StartSetupWorker() {
                 }
                 SetupResultBar().IsOpen(true);
                 UpdateStepUi();
+
+                if (ok && !m_opts.uninstall && !m_opts.silent) {
+                    ShowPostInstallRestartDialog(installInfo);
+                }
             });
         }
+    });
+}
+
+void SetupWindow::ShowPostInstallRestartDialog(const InstallOutcomeInfo& info) {
+    if (m_restartDialogOpen || m_closing.load()) return;
+    auto xr = SetupRootGrid().XamlRoot();
+    if (!xr) {
+        if (m_dispatcher) {
+            m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this, info]() {
+                if (!m_closing.load() && SetupRootGrid().XamlRoot()) {
+                    ShowPostInstallRestartDialog(info);
+                }
+            });
+        }
+        return;
+    }
+    m_restartDialogOpen = true;
+
+    const bool dark = QuerySystemAppsDarkMode();
+    const std::wstring targetVer = info.toVersion.empty() ? std::wstring(kAppVersionW) : info.toVersion;
+    const auto aliveHooked = info.isUpgrade
+        ? FilterStillRunningHookedProcesses(info.preUpgradeHooked)
+        : std::vector<HookedProcessEntry>{};
+
+    StackPanel root;
+    root.Spacing(12);
+    root.HorizontalAlignment(HorizontalAlignment::Stretch);
+
+    Border banner;
+    banner.CornerRadius({ 8, 8, 8, 8 });
+    banner.Padding({ 14, 12, 14, 12 });
+    banner.BorderThickness({ 1, 1, 1, 1 });
+    banner.Background(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
+        dark ? Color{ 255, 23, 37, 56 } : Color{ 255, 239, 246, 255 }));
+    banner.BorderBrush(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
+        dark ? Color{ 255, 45, 92, 152 } : Color{ 255, 191, 219, 254 }));
+
+    StackPanel bannerSp;
+    bannerSp.Spacing(6);
+    TextBlock hdrTb;
+    hdrTb.FontSize(14);
+    hdrTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    hdrTb.TextWrapping(TextWrapping::Wrap);
+    hdrTb.Foreground(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
+        dark ? Color{ 255, 147, 197, 253 } : Color{ 255, 29, 78, 216 }));
+    hdrTb.Text(W2H(info.isUpgrade
+        ? i18n::TrFmt("gui.rst.setup_hdr_upgrade", targetVer.c_str())
+        : i18n::TrFmt("gui.rst.setup_hdr_install", targetVer.c_str())));
+
+    TextBlock bodyTb;
+    bodyTb.FontSize(12.5);
+    bodyTb.TextWrapping(TextWrapping::Wrap);
+    bodyTb.Text(W2H(i18n::Tr("gui.rst.recommend_msg")));
+    bannerSp.Children().Append(hdrTb);
+    bannerSp.Children().Append(bodyTb);
+    banner.Child(bannerSp);
+    root.Children().Append(banner);
+
+    if (!aliveHooked.empty()) {
+        TextBlock listHdr;
+        listHdr.FontSize(12);
+        listHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        listHdr.TextWrapping(TextWrapping::Wrap);
+        listHdr.Text(W2H(i18n::TrFmt("gui.rst.setup_hooked_hdr", aliveHooked.size())));
+        root.Children().Append(listHdr);
+
+        ListView lv;
+        lv.MaxHeight(150);
+        lv.SelectionMode(ListViewSelectionMode::None);
+        for (const auto& p : aliveHooked) {
+            std::wstring line = p.procName + L"  (PID " + std::to_wstring(p.pid) + L", " + p.arch + L")";
+            if (!p.windowTitle.empty()) line += L"  —  " + p.windowTitle;
+            TextBlock tb;
+            tb.Text(W2H(line));
+            tb.FontSize(11.5);
+            tb.TextTrimming(TextTrimming::CharacterEllipsis);
+            lv.Items().Append(tb);
+        }
+        root.Children().Append(lv);
+    }
+
+    TextBlock hintTb;
+    hintTb.FontSize(11.5);
+    hintTb.Opacity(0.8);
+    hintTb.TextWrapping(TextWrapping::Wrap);
+    hintTb.Text(W2H(i18n::Tr("gui.rst.explorer_hint")));
+    root.Children().Append(hintTb);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(xr);
+    dlg.RequestedTheme(dark ? ElementTheme::Dark : ElementTheme::Light);
+    dlg.Title(box_value(W2H(info.isUpgrade
+        ? i18n::Tr("gui.rst.setup_title_upgrade")
+        : i18n::Tr("gui.rst.setup_title_install"))));
+    dlg.Content(root);
+    dlg.PrimaryButtonText(W2H(i18n::Tr("gui.rst.btn_restart_sys")));
+    dlg.SecondaryButtonText(W2H(i18n::Tr("gui.rst.btn_restart_exp")));
+    dlg.CloseButtonText(W2H(i18n::Tr("gui.rst.btn_later")));
+    dlg.DefaultButton(ContentDialogButton::Close);
+
+    auto asyncOp = dlg.ShowAsync();
+    auto disp = m_dispatcher;
+    asyncOp.Completed([this, disp](winrt::Windows::Foundation::IAsyncOperation<ContentDialogResult> const& op,
+                                   winrt::Windows::Foundation::AsyncStatus status) {
+        ContentDialogResult res = ContentDialogResult::None;
+        if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
+            try { res = op.GetResults(); } catch (...) {}
+        }
+        if (!disp || m_closing.load()) return;
+        disp.TryEnqueue([this, res]() {
+            m_restartDialogOpen = false;
+            if (m_closing.load()) return;
+
+            if (res == ContentDialogResult::Primary) {
+                if (InitiateSystemRestart()) {
+                    FinishAndClose(0);
+                } else {
+                    SetupResultBar().Severity(InfoBarSeverity::Warning);
+                    SetupResultBar().Message(W2H(i18n::Tr("gui.rst.err_restart_sys")));
+                    SetupResultBar().IsOpen(true);
+                }
+            } else if (res == ContentDialogResult::Secondary) {
+                if (m_restartingExplorer) return;
+                m_restartingExplorer = true;
+                BtnNext().IsEnabled(false);
+                SetupResultBar().Severity(InfoBarSeverity::Informational);
+                SetupResultBar().Message(W2H(i18n::Tr("gui.rst.msg_restarting_exp")));
+                SetupResultBar().IsOpen(true);
+
+                if (m_explorerWorker.joinable()) m_explorerWorker.join();
+                auto d = m_dispatcher;
+                m_explorerWorker = std::thread([this, d]() {
+                    const bool okExp = RestartExplorerShellGracefully();
+                    if (!d || m_closing.load()) return;
+                    d.TryEnqueue([this, okExp]() {
+                        m_restartingExplorer = false;
+                        if (m_closing.load()) return;
+                        BtnNext().IsEnabled(true);
+                        SetupResultBar().Severity(okExp ? InfoBarSeverity::Success : InfoBarSeverity::Warning);
+                        SetupResultBar().Message(W2H(i18n::Tr(okExp ? "gui.rst.msg_restarted_exp" : "gui.rst.err_restart_exp")));
+                        SetupResultBar().IsOpen(true);
+                    });
+                });
+            }
+        });
     });
 }
 

@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "../common/saeot_updater.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -41,6 +42,19 @@ struct UninstallCleanupReport {
     bool deletedUserSettings = true;
     bool anyFileLocked       = false;
     bool rebootRecommended   = false;
+};
+
+enum class PostInstallRestartChoice : uint8_t {
+    Later           = 0, // Default choice (ContentDialogButton::Close)
+    RestartExplorer = 1, // ContentDialogButton::Secondary
+    RestartSystem   = 2, // ContentDialogButton::Primary
+};
+
+struct InstallOutcomeInfo {
+    bool                            isUpgrade = false;
+    std::wstring                    fromVersion;
+    std::wstring                    toVersion;
+    std::vector<HookedProcessEntry> preUpgradeHooked;
 };
 
 // Returns true when an uninstall invocation should bypass the interactive confirmation prompt
@@ -95,6 +109,14 @@ bool LoadEmbeddedPayloadFromExePath(const std::wstring& exePath, bool korean, st
 // Returns true for hook/helper/service binaries that must NEVER be dropped into %TEMP% for WinUI 3 wizard staging.
 bool IsSetupTempExcludedBinary(const std::wstring& relPath) noexcept;
 
+// Returns true for files in installDir that should be skipped when staging the WinUI 3 uninstall UI
+// (hook/helper/service binaries, saeot_setup.exe itself, and transient *.old.* / *.bak.* hot-swap files).
+bool IsSetupUninstallTempExcludedFile(const std::wstring& relPath) noexcept;
+
+// Returns true if a running process command line belongs to an active WinUI 3 Setup/Uninstall wizard
+// (`saeot_tray.exe --setup-wizard ...`), which MUST NEVER be terminated by daemon stop/uninstall routines!
+bool IsSetupWizardCommandLine(const std::wstring& cmdLine) noexcept;
+
 // Returns install priority tier: 0 = core paired UI/XBF/service/primary hook, 1 = runtime/lang/docs, 2 = optional WoW64 helper.
 int InstallFilePriority(const std::wstring& relPath) noexcept;
 
@@ -126,9 +148,16 @@ bool PerformSystemInstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr);
+    std::wstring& outErr,
+    InstallOutcomeInfo* outInfo = nullptr);
 
-// Full System Uninstall (runs saeot_cli uninstall, removes metadata/PATH/shortcuts, cleans data dirs & installDir).
+// Enables SE_SHUTDOWN_NAME and initiates a planned Windows system restart cleanly.
+bool InitiateSystemRestart();
+
+// Gracefully restarts explorer.exe at the user's non-elevated Medium-IL token while flushing Shell icon cache.
+bool RestartExplorerShellGracefully();
+
+// Full System Uninstall (in-process engine stop, task/registry/PATH/shortcut/cache/data & installDir cleanup).
 bool PerformSystemUninstall(
     const SetupOptions& opts,
     bool korean,

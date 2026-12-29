@@ -8,6 +8,7 @@
 #include "../common/saeot_ide_bridge.h"
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_system_icons.h"
+#include "../setup/setup_core.h"
 
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
@@ -450,6 +451,18 @@ MainWindow::MainWindow() {
         m_flashedRestoreKey.clear();
     });
 
+    // Setup real-time Saeot-scoped Performance Monitor timer (1000ms; active strictly while Perf tab is visible)
+    m_perfTimer = DispatcherTimer();
+    m_perfTimer.Interval(std::chrono::milliseconds(1000));
+    m_perfTimer.Tick([this](auto&&, auto&&) {
+        if (m_perfClosing.load() || m_perfPaused ||
+            m_currentPage != UiNavPage::Diagnostics || m_diagActiveTab != 1) {
+            StopPerfMonitorTimer();
+            return;
+        }
+        TriggerPerfSampleAsync(/*forceRefreshProcesses=*/false, /*forceRefreshSpecs=*/false);
+    });
+
     // Hide instead of closing when user clicks 'X', keeping tray resident!
     AppWindow().Closing([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowClosingEventArgs const& args) {
         if (m_allowRealClose || Backend().shuttingDownTray) {
@@ -460,6 +473,8 @@ MainWindow::MainWindow() {
             return;
         }
         args.Cancel(true);
+        // Stop background perf sampling timer while Settings window is hidden (0% idle CPU)
+        StopPerfMonitorTimer();
         // Always re-lock Optical Fine-Tuning when Settings closes so reopening requires clicking [Edit] again!
         SetOpticalTuningEditUnlocked(false);
         DismissAllOpenDropdowns();
@@ -537,9 +552,14 @@ MainWindow::MainWindow() {
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateTitleBarBrandIconForCurrentDpi();
+                UpdateMinWindowSizeForCurrentDpi();
                 UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
                 ScheduleTitleBarPassthroughUpdate();
                 ScheduleScrollDepthShadowUpdate();
+                RefreshLivePreviewBitmap(false);
+                if (m_currentPage == UiNavPage::Diagnostics && m_diagActiveTab == 1) {
+                    RedrawPerfCharts();
+                }
             });
         }
     });
@@ -554,12 +574,15 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     m_updClosing.store(true);
+    m_perfClosing.store(true);
     if (m_hasUiColorToken) {
         try { m_uiSettings.ColorValuesChanged(m_uiColorValuesChangedToken); } catch (...) {}
         m_hasUiColorToken = false;
     }
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
+    if (m_perfTimer) m_perfTimer.Stop();
+    if (m_perfWorker.joinable()) m_perfWorker.join();
     if (m_updWorker.joinable()) m_updWorker.join();
     ReleaseUpgradeOpSlot();
 }
@@ -597,10 +620,7 @@ void MainWindow::ConfigureWindowChrome() {
     int physW = MulDiv(targetW, static_cast<int>(dpi), 96);
     int physH = MulDiv(targetH, static_cast<int>(dpi), 96);
 
-    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
-        presenter.PreferredMinimumWidth(MulDiv(460, static_cast<int>(dpi), 96));
-        presenter.PreferredMinimumHeight(MulDiv(420, static_cast<int>(dpi), 96));
-    }
+    UpdateMinWindowSizeForCurrentDpi();
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
                           : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -623,6 +643,25 @@ void MainWindow::ConfigureWindowChrome() {
         auto tb = appWin.TitleBar();
         tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+    }
+}
+
+void MainWindow::UpdateMinWindowSizeForCurrentDpi() {
+    auto appWin = AppWindow();
+    if (!appWin) return;
+    UINT dpi = 96u;
+    if (auto xr = RootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) dpi = static_cast<UINT>(std::lround(rs * 96.0));
+    } else if (m_hwnd) {
+        dpi = GetDpiForWindow(m_hwnd);
+    } else {
+        dpi = GetDpiForSystem();
+    }
+    if (dpi < 96u || dpi > 576u) dpi = 96u;
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.PreferredMinimumWidth(MulDiv(460, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(420, static_cast<int>(dpi), 96));
     }
 }
 
@@ -1146,6 +1185,14 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 12, 14, 12, 14 });
         if (GridRenderingChromeTabs()) GridRenderingChromeTabs().Margin({ 4, 6, 4, 0 });
         if (RenderingConnectedPageFrame()) RenderingConnectedPageFrame().Padding({ 12, 14, 12, 14 });
+        if (GridDiagChromeTabs()) GridDiagChromeTabs().Margin({ 4, 6, 4, 0 });
+        if (DiagConnectedPageFrame()) DiagConnectedPageFrame().Padding({ 10, 12, 10, 12 });
+        if (ColPerfBannerRight() && PanelPerfBannerControls()) {
+            ColPerfBannerRight().Width(zeroLen);
+            GridPerfBanner().ColumnSpacing(0);
+            Grid::SetRow(PanelPerfBannerControls(), 1);
+            Grid::SetColumn(PanelPerfBannerControls(), 0);
+        }
         if (ColCompatAddRight() && PanelCompatAddBtns()) {
             ColCompatAddRight().Width(zeroLen);
             GridCompatAddRow().ColumnSpacing(0);
@@ -1276,6 +1323,14 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 18, 16, 18, 18 });
         if (GridRenderingChromeTabs()) GridRenderingChromeTabs().Margin({ 8, 8, 8, 0 });
         if (RenderingConnectedPageFrame()) RenderingConnectedPageFrame().Padding({ 18, 16, 18, 18 });
+        if (GridDiagChromeTabs()) GridDiagChromeTabs().Margin({ 8, 8, 8, 0 });
+        if (DiagConnectedPageFrame()) DiagConnectedPageFrame().Padding({ 16, 14, 16, 14 });
+        if (ColPerfBannerRight() && PanelPerfBannerControls()) {
+            ColPerfBannerRight().Width(autoLen);
+            GridPerfBanner().ColumnSpacing(12);
+            Grid::SetRow(PanelPerfBannerControls(), 0);
+            Grid::SetColumn(PanelPerfBannerControls(), 1);
+        }
         if (ColCompatAddRight() && PanelCompatAddBtns()) {
             ColCompatAddRight().Width(autoLen);
             GridCompatAddRow().ColumnSpacing(8);
@@ -1362,6 +1417,44 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             GridSysOverlayCards().ColumnSpacing(0);
             Grid::SetRow(CardSysShortcut(), 0); Grid::SetColumn(CardSysShortcut(), 0);
             Grid::SetRow(CardSysShield(),   1); Grid::SetColumn(CardSysShield(),   0);
+        }
+    }
+
+    // Diagnostics -> Performance tab responsive specs (1-col < 680dp, 2-col >= 680dp) & charts (2-col >= 1040dp)
+    if (ColPerfSpecRight() && GridPerfSpecs()) {
+        if (tier >= 2) {
+            ColPerfSpecRight().Width(starLen);
+            GridPerfSpecs().ColumnSpacing(10);
+            Grid::SetRow(TilePerfSpecCpu(),   0); Grid::SetColumn(TilePerfSpecCpu(),   0);
+            Grid::SetRow(TilePerfSpecGpu(),   0); Grid::SetColumn(TilePerfSpecGpu(),   1);
+            Grid::SetRow(TilePerfSpecRam(),   1); Grid::SetColumn(TilePerfSpecRam(),   0);
+            Grid::SetRow(TilePerfSpecOs(),    1); Grid::SetColumn(TilePerfSpecOs(),    1);
+            Grid::SetRow(TilePerfSpecDisp(),  2); Grid::SetColumn(TilePerfSpecDisp(),  0);
+            Grid::SetRow(TilePerfSpecSaeot(), 2); Grid::SetColumn(TilePerfSpecSaeot(), 1);
+        } else {
+            ColPerfSpecRight().Width(zeroLen);
+            GridPerfSpecs().ColumnSpacing(0);
+            Grid::SetRow(TilePerfSpecCpu(),   0); Grid::SetColumn(TilePerfSpecCpu(),   0);
+            Grid::SetRow(TilePerfSpecGpu(),   1); Grid::SetColumn(TilePerfSpecGpu(),   0);
+            Grid::SetRow(TilePerfSpecRam(),   2); Grid::SetColumn(TilePerfSpecRam(),   0);
+            Grid::SetRow(TilePerfSpecOs(),    3); Grid::SetColumn(TilePerfSpecOs(),    0);
+            Grid::SetRow(TilePerfSpecDisp(),  4); Grid::SetColumn(TilePerfSpecDisp(),  0);
+            Grid::SetRow(TilePerfSpecSaeot(), 5); Grid::SetColumn(TilePerfSpecSaeot(), 0);
+        }
+    }
+    if (ColPerfChartRight() && GridPerfCharts()) {
+        if (tier >= 3) {
+            ColPerfChartRight().Width(starLen);
+            GridPerfCharts().ColumnSpacing(12);
+            Grid::SetRow(CardPerfMemChart(),    0); Grid::SetColumn(CardPerfMemChart(),    0); Grid::SetColumnSpan(CardPerfMemChart(),    1);
+            Grid::SetRow(CardPerfIoChart(),     0); Grid::SetColumn(CardPerfIoChart(),     1); Grid::SetColumnSpan(CardPerfIoChart(),     1);
+            Grid::SetRow(CardPerfCpuGpuChart(), 1); Grid::SetColumn(CardPerfCpuGpuChart(), 0); Grid::SetColumnSpan(CardPerfCpuGpuChart(), 2);
+        } else {
+            ColPerfChartRight().Width(zeroLen);
+            GridPerfCharts().ColumnSpacing(0);
+            Grid::SetRow(CardPerfMemChart(),    0); Grid::SetColumn(CardPerfMemChart(),    0); Grid::SetColumnSpan(CardPerfMemChart(),    1);
+            Grid::SetRow(CardPerfIoChart(),     1); Grid::SetColumn(CardPerfIoChart(),     0); Grid::SetColumnSpan(CardPerfIoChart(),     1);
+            Grid::SetRow(CardPerfCpuGpuChart(), 2); Grid::SetColumn(CardPerfCpuGpuChart(), 0); Grid::SetColumnSpan(CardPerfCpuGpuChart(), 1);
         }
     }
     if (ColSysShortcutRight() && ColSysShieldRight()) {
@@ -1672,6 +1765,10 @@ void MainWindow::SelectPage(UiNavPage page) {
         RevertUncommittedPersistentFontBoxes();
     }
 
+    if (page != UiNavPage::Diagnostics) {
+        StopPerfMonitorTimer();
+    }
+
     PageRendering().Visibility(page == UiNavPage::Rendering        ? Visibility::Visible : Visibility::Collapsed);
     PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
     PageMacInput().Visibility (page == UiNavPage::MacInput         ? Visibility::Visible : Visibility::Collapsed);
@@ -1782,8 +1879,16 @@ void MainWindow::SelectPage(UiNavPage page) {
     } else if (page == UiNavPage::Diagnostics) {
         AcknowledgeDiagAlert();
         RefreshDiagFailureStatus(false);
+        UpdateDiagTabChrome();
+        if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+        if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
         PopulateDiagList();
-        ApplyDiagSplitLayout();
+        if (m_diagActiveTab == 0) {
+            StopPerfMonitorTimer();
+            ApplyDiagSplitLayout();
+        } else {
+            StartPerfMonitorIfVisible();
+        }
     } else if (page == UiNavPage::Updates) {
         SyncCachedUpdateFromBackend();
         SyncUpdatePageUi();
@@ -1890,7 +1995,13 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     UpdateOpticalTuningLockUi();
     UpdateRenderingTabChrome();
+    UpdateDiagTabChrome();
     UpdateDiagSplitterVisual();
+    if (m_currentPage == UiNavPage::Diagnostics && m_diagActiveTab == 1) {
+        UpdatePerfControlUi();
+        RedrawPerfCharts();
+        RebuildPerfProcessListUi();
+    }
     if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 1) {
         RebuildCompatUserList();
         EnsureCompatBuiltInListBuilt(true);
@@ -1923,8 +2034,14 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
+        UpdateDiagTabChrome();
         PopulateDiagList();
-        ApplyDiagSplitLayout();
+        if (m_diagActiveTab == 0) {
+            ApplyDiagSplitLayout();
+        } else {
+            if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
+            if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        }
     }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
@@ -2105,6 +2222,7 @@ void MainWindow::InstallScrollDepthShadowWatchers() {
     hookSv(ScrollFontSub());
     hookSv(ScrollMacInput());
     hookSv(ScrollSystem());
+    hookSv(ScrollDiagPerf());
     hookSv(PageUpdates());
     hookSv(PageGeneral());
 }
@@ -2128,6 +2246,12 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
         case UiNavPage::SystemSettings:
             activeSv     = ScrollSystem();
             activeBottom = SystemBottomScrollShadow();
+            break;
+        case UiNavPage::Diagnostics:
+            if (m_diagActiveTab == 1) {
+                activeSv = ScrollDiagPerf();
+            }
+            activeBottom = ViewportBottomScrollShadow();
             break;
         case UiNavPage::Updates:
             activeSv     = PageUpdates();
@@ -2691,7 +2815,49 @@ void MainWindow::RefreshLocalization() {
     ColEbdtVerify().Text    (W2H(i18n::Tr("gui.ebdt.col_verify")));
     LblEbdtDetailHdr().Text (W2H(i18n::Tr("gui.ebdt.detail_hdr")));
 
-    // Page 3 Diag labels
+    // Page 3 Diag labels (Connected Sub-Tabs: Logs | Performance)
+    if (LblDiagTabLogs()) LblDiagTabLogs().Text(W2H(i18n::Tr("gui.diag.tab.logs")));
+    if (LblDiagTabPerf()) LblDiagTabPerf().Text(W2H(i18n::Tr("gui.diag.tab.perf")));
+    if (LblPerfBannerTitle()) LblPerfBannerTitle().Text(W2H(i18n::Tr("gui.perf.banner.title")));
+    if (LblPerfBannerSub())   LblPerfBannerSub().Text  (W2H(i18n::Tr("gui.perf.banner.sub")));
+    if (BtnPerfRefreshNow())  SetButtonLabel(BtnPerfRefreshNow(), i18n::Tr("gui.perf.btn.refresh"));
+    if (LblPerfSpecsTitle())  LblPerfSpecsTitle().Text (W2H(i18n::Tr("gui.perf.specs.title")));
+    if (LblPerfSpecCpuKey())  LblPerfSpecCpuKey().Text (W2H(i18n::Tr("gui.perf.specs.cpu")));
+    if (LblPerfSpecGpuKey())  LblPerfSpecGpuKey().Text (W2H(i18n::Tr("gui.perf.specs.gpu")));
+    if (LblPerfSpecRamKey())  LblPerfSpecRamKey().Text (W2H(i18n::Tr("gui.perf.specs.ram")));
+    if (LblPerfSpecOsKey())   LblPerfSpecOsKey().Text  (W2H(i18n::Tr("gui.perf.specs.os")));
+    if (LblPerfSpecDispKey()) LblPerfSpecDispKey().Text(W2H(i18n::Tr("gui.perf.specs.disp")));
+    if (LblPerfSpecSaeotKey()) LblPerfSpecSaeotKey().Text(W2H(i18n::Tr("gui.perf.specs.saeot")));
+
+    if (LblPerfMemChartTitle())   LblPerfMemChartTitle().Text  (W2H(i18n::Tr("gui.perf.chart.mem_title")));
+    if (LblPerfMemLegPrimary())   LblPerfMemLegPrimary().Text  (W2H(i18n::Tr("gui.perf.chart.mem_leg_share")));
+    if (LblPerfMemLegSecondary()) LblPerfMemLegSecondary().Text(W2H(i18n::Tr("gui.perf.chart.mem_leg_delta")));
+    if (LblPerfMemWindow())       LblPerfMemWindow().Text      (W2H(i18n::Tr("gui.perf.chart.window_60s")));
+
+    if (LblPerfIoChartTitle())    LblPerfIoChartTitle().Text   (W2H(i18n::Tr("gui.perf.chart.io_title")));
+    if (LblPerfIoLegPrimary())    LblPerfIoLegPrimary().Text   (W2H(i18n::Tr("gui.perf.chart.io_leg_rate")));
+    if (LblPerfIoLegSecondary())  LblPerfIoLegSecondary().Text (W2H(i18n::Tr("gui.perf.chart.io_leg_delta")));
+    if (LblPerfIoWindow())        LblPerfIoWindow().Text       (W2H(i18n::Tr("gui.perf.chart.window_60s")));
+
+    if (LblPerfCpuGpuChartTitle()) LblPerfCpuGpuChartTitle().Text(W2H(i18n::Tr("gui.perf.chart.cpugpu_title")));
+    if (LblPerfCpuLegPrimary())    LblPerfCpuLegPrimary().Text   (W2H(i18n::Tr("gui.perf.chart.cpu_leg")));
+    if (LblPerfGpuLegSecondary())  LblPerfGpuLegSecondary().Text (W2H(i18n::Tr("gui.perf.chart.gpu_leg")));
+    if (LblPerfCpuGpuWindow())     LblPerfCpuGpuWindow().Text    (W2H(i18n::Tr("gui.perf.chart.window_60s")));
+
+    if (LblPerfProcsTitle())  LblPerfProcsTitle().Text (W2H(i18n::Tr("gui.perf.procs.title")));
+    if (LblPerfProcsSub())    LblPerfProcsSub().Text   (W2H(i18n::Tr("gui.perf.procs.sub")));
+    if (TxtPerfProcSearch())  TxtPerfProcSearch().PlaceholderText(W2H(i18n::Tr("gui.perf.procs.search_placeholder")));
+    if (ColPerfProcName())    ColPerfProcName().Text   (W2H(i18n::Tr("gui.perf.procs.col_proc")));
+    if (ColPerfProcPid())     ColPerfProcPid().Text    (W2H(i18n::Tr("gui.perf.procs.col_pid")));
+    if (ColPerfProcArch())    ColPerfProcArch().Text   (W2H(i18n::Tr("gui.perf.procs.col_arch")));
+    if (ColPerfProcMode())    ColPerfProcMode().Text   (W2H(i18n::Tr("gui.perf.procs.col_mode")));
+    if (ColPerfProcCpu())     ColPerfProcCpu().Text    (W2H(i18n::Tr("gui.perf.procs.col_cpu")));
+    if (ColPerfProcGpu())     ColPerfProcGpu().Text    (W2H(i18n::Tr("gui.perf.procs.col_gpu")));
+    if (ColPerfProcMem())     ColPerfProcMem().Text    (W2H(i18n::Tr("gui.perf.procs.col_mem")));
+    if (ColPerfProcIo())      ColPerfProcIo().Text     (W2H(i18n::Tr("gui.perf.procs.col_io")));
+    if (ColPerfProcTitle())   ColPerfProcTitle().Text  (W2H(i18n::Tr("gui.perf.procs.col_title")));
+    UpdatePerfControlUi();
+
     SetButtonLabel(BtnDiagOpenErr(), i18n::Tr("gui.diag.btn_open_err"));
     SetButtonLabel(BtnDiagOpenDir(), i18n::Tr("gui.diag.btn_open_dir"));
     SetButtonLabel(BtnDiagCopy(),    i18n::Tr("gui.diag.btn_copy"));
@@ -2773,8 +2939,14 @@ void MainWindow::RefreshLocalization() {
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
+        UpdateDiagTabChrome();
         PopulateDiagList();
-        ApplyDiagSplitLayout();
+        if (m_diagActiveTab == 0) {
+            ApplyDiagSplitLayout();
+        } else {
+            if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
+            if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        }
     }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
@@ -2812,8 +2984,14 @@ void MainWindow::RefreshFromBackend() {
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
+        UpdateDiagTabChrome();
         PopulateDiagList();
-        ApplyDiagSplitLayout();
+        if (m_diagActiveTab == 0) {
+            ApplyDiagSplitLayout();
+        } else {
+            if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
+            if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        }
     }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
@@ -3508,6 +3686,14 @@ void MainWindow::PopulateDiagList() {
         TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.detail_empty")));
         BtnDiagCopy().IsEnabled(false);
     }
+    if (BadgeDiagLogCount() && LblDiagLogCount()) {
+        if (!m_diagRows.empty()) {
+            LblDiagLogCount().Text(W2H(std::to_wstring(m_diagRows.size())));
+            BadgeDiagLogCount().Visibility(Visibility::Visible);
+        } else {
+            BadgeDiagLogCount().Visibility(Visibility::Collapsed);
+        }
+    }
 }
 
 void MainWindow::OnDiagSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) {
@@ -3790,6 +3976,668 @@ void MainWindow::OnDiagDetailExpandClick(IInspectable const&, RoutedEventArgs co
     FinishDiagSplitterDrag(/*persist=*/false);
     m_diagDetailExpanded = !m_diagDetailExpanded;
     ApplyDiagSplitLayout();
+}
+
+// ============================================================================
+// PAGE 3B: Diagnostics Connected Sub-Tabs (Logs | Performance Monitor)
+// ============================================================================
+void MainWindow::SelectDiagSubTab(int tabIdx) {
+    m_diagActiveTab = (tabIdx == 1) ? 1 : 0;
+    if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    UpdateDiagTabChrome();
+    if (m_diagActiveTab == 0) {
+        StopPerfMonitorTimer();
+        ApplyDiagSplitLayout();
+    } else {
+        StartPerfMonitorIfVisible();
+    }
+    ScheduleScrollDepthShadowUpdate();
+}
+
+void MainWindow::UpdateDiagTabChrome() {
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
+    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
+    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
+    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
+    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
+    const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
+    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
+    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
+
+    if (DiagTabStripBg()) {
+        DiagTabStripBg().Background(stripBg);
+        DiagTabStripBg().BorderBrush(pageBorder);
+    }
+    if (DiagTabStripHairline()) {
+        DiagTabStripHairline().Background(pageBorder);
+    }
+    if (DiagConnectedPageFrame()) {
+        DiagConnectedPageFrame().Background(pageBg);
+        DiagConnectedPageFrame().BorderBrush(pageBorder);
+    }
+
+    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
+                        TextBlock const& lbl, int idx, const ToneBrushes& tone) {
+        if (!tab) return;
+        const bool active  = (m_diagActiveTab == idx);
+        const bool hovered = (!active && m_diagHoveredTab == idx);
+        if (active) {
+            tab.Background(pageBg);
+            tab.BorderBrush(pageBorder);
+            tab.CornerRadius({ 9, 9, 0, 0 });
+            tab.Margin({ 0, 0, 0, 0 });
+            Canvas::SetZIndex(tab, 3);
+            if (accent) {
+                accent.Background(tone.dot);
+                accent.Opacity(1.0);
+            }
+            if (icon) icon.Foreground(tone.title);
+            if (lbl) {
+                lbl.Foreground(activeFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            }
+        } else {
+            tab.Background(hovered ? hoverBg : transparentBr);
+            tab.BorderBrush(transparentBr);
+            tab.CornerRadius({ 8, 8, 0, 0 });
+            tab.Margin({ 2, 3, 2, 1 });
+            Canvas::SetZIndex(tab, 0);
+            if (accent) {
+                accent.Background(transparentBr);
+                accent.Opacity(0.0);
+            }
+            if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
+            if (lbl) {
+                lbl.Foreground(hovered ? hoverFg : mutedFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+            }
+        }
+    };
+
+    styleTab(TabDiagLogs(), AccentTabDiagLogs(), IconTabDiagLogs(), LblDiagTabLogs(), 0, blueTb);
+    styleTab(TabDiagPerf(), AccentTabDiagPerf(), IconTabDiagPerf(), LblDiagTabPerf(), 1, emeraldTb);
+
+    if (SepDiagTab01()) {
+        SepDiagTab01().Background(sepBrush);
+        SepDiagTab01().Opacity(0.0);
+    }
+    if (BadgeDiagLogCount() && LblDiagLogCount()) {
+        BadgeDiagLogCount().Background(redTb.bg);
+        BadgeDiagLogCount().BorderBrush(redTb.border);
+        LblDiagLogCount().Foreground(redTb.title);
+    }
+    if (BadgeDiagPerfCount() && LblDiagPerfCount()) {
+        BadgeDiagPerfCount().Background(emeraldTb.bg);
+        BadgeDiagPerfCount().BorderBrush(emeraldTb.border);
+        LblDiagPerfCount().Foreground(emeraldTb.title);
+    }
+}
+
+void MainWindow::OnDiagTabLogsClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 0) SelectDiagSubTab(0);
+}
+
+void MainWindow::OnDiagTabPerfClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 1) SelectDiagSubTab(1);
+}
+
+void MainWindow::OnDiagTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
+    if (e.Handled()) return;
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            SelectDiagSubTab(_wtoi(tag->c_str()));
+        }
+    }
+}
+
+void MainWindow::OnDiagTabPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (m_diagHoveredTab != idx) {
+                m_diagHoveredTab = idx;
+                UpdateDiagTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::OnDiagTabPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            if (m_diagHoveredTab == _wtoi(tag->c_str())) {
+                m_diagHoveredTab = -1;
+                UpdateDiagTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::UpdatePerfControlUi() {
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes tb = GetToneBrushes(m_perfPaused ? L"Amber" : L"Emerald", dark);
+    if (BadgePerfLive() && LblPerfLiveState() && DotPerfLive()) {
+        BadgePerfLive().Background(tb.bg);
+        BadgePerfLive().BorderBrush(tb.border);
+        DotPerfLive().Fill(tb.dot);
+        LblPerfLiveState().Foreground(tb.title);
+        LblPerfLiveState().Text(W2H(i18n::Tr(m_perfPaused ? "gui.perf.state.paused" : "gui.perf.state.live")));
+    }
+    if (BtnPerfPauseResume()) {
+        SetButtonLabel(BtnPerfPauseResume(), i18n::Tr(m_perfPaused ? "gui.perf.btn.resume" : "gui.perf.btn.pause"));
+    }
+    if (PerfBannerCard() && LblPerfBannerTitle()) {
+        ApplySemanticCardStyle(PerfBannerCard(), LblPerfBannerTitle(), L"Blue");
+    }
+}
+
+void MainWindow::StartPerfMonitorIfVisible() {
+    UpdatePerfControlUi();
+    if (m_perfClosing.load()) return;
+    if (m_currentPage != UiNavPage::Diagnostics || m_diagActiveTab != 1) return;
+    TriggerPerfSampleAsync(/*forceRefreshProcesses=*/true, /*forceRefreshSpecs=*/!m_perfSpecsLoaded);
+    if (m_perfTimer && !m_perfPaused && !m_perfTimer.IsEnabled()) {
+        m_perfTimer.Start();
+    }
+}
+
+void MainWindow::StopPerfMonitorTimer() {
+    if (m_perfTimer && m_perfTimer.IsEnabled()) {
+        m_perfTimer.Stop();
+    }
+}
+
+void MainWindow::TriggerPerfSampleAsync(bool forceRefreshProcesses, bool forceRefreshSpecs) {
+    if (m_perfClosing.load()) return;
+    if (m_perfSampleInFlight.exchange(true, std::memory_order_acq_rel)) return;
+
+    if (m_perfWorker.joinable()) {
+        m_perfWorker.join();
+    }
+    auto disp = m_dispatcher;
+    m_perfWorker = std::thread([this, disp, forceRefreshProcesses, forceRefreshSpecs]() {
+        SaeotSystemSpecs specs{};
+        bool gotSpecs = false;
+        SaeotPerfSnapshot snap{};
+        try {
+            if (forceRefreshSpecs) {
+                specs = QuerySaeotSystemSpecs();
+                gotSpecs = true;
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_perfMonitorMutex);
+                if (!m_perfMonitor) {
+                    m_perfMonitor = std::make_unique<SaeotPerfMonitor>();
+                }
+                snap = m_perfMonitor->SampleNow(forceRefreshProcesses);
+            }
+        } catch (...) {}
+
+        m_perfSampleInFlight.store(false, std::memory_order_release);
+        if (m_perfClosing.load() || !disp) return;
+
+        disp.TryEnqueue([this, gotSpecs, specs = std::move(specs), snap = std::move(snap)]() mutable {
+            if (m_perfClosing.load()) return;
+            if (gotSpecs) {
+                m_perfSpecs = std::move(specs);
+                m_perfSpecsLoaded = true;
+            }
+            m_perfSnapshot = std::move(snap);
+            m_perfHasSnapshot = true;
+
+            if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
+            if (m_currentPage == UiNavPage::Diagnostics && m_diagActiveTab == 1) {
+                ApplyPerfSnapshotToUi();
+            }
+        });
+    });
+}
+
+void MainWindow::OnPerfPauseResumeClick(IInspectable const&, RoutedEventArgs const&) {
+    m_perfPaused = !m_perfPaused;
+    UpdatePerfControlUi();
+    if (m_perfPaused) {
+        StopPerfMonitorTimer();
+    } else {
+        StartPerfMonitorIfVisible();
+    }
+}
+
+void MainWindow::OnPerfRefreshNowClick(IInspectable const&, RoutedEventArgs const&) {
+    TriggerPerfSampleAsync(/*forceRefreshProcesses=*/true, /*forceRefreshSpecs=*/true);
+}
+
+void MainWindow::OnPerfChartFrameSizeChanged(IInspectable const&, SizeChangedEventArgs const&) {
+    if (m_currentPage == UiNavPage::Diagnostics && m_diagActiveTab == 1) {
+        RedrawPerfCharts();
+    }
+}
+
+void MainWindow::OnPerfProcSearchChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_perfHasSnapshot) {
+        RebuildPerfProcessListUi();
+    }
+}
+
+void MainWindow::ApplyPerfSpecsToUi() {
+    if (!m_perfSpecsLoaded) return;
+    const auto& sp = m_perfSpecs;
+
+    // CPU
+    {
+        std::wstring cpuStr = sp.cpuName.empty() ? L"Unknown CPU" : sp.cpuName;
+        wchar_t coreBuf[128]{};
+        if (sp.cpuPCores > 0 && sp.cpuECores > 0) {
+            swprintf_s(coreBuf, L" · %dC / %dT (%dP + %dE)", sp.cpuPhysicalCores, sp.cpuLogicalCores, sp.cpuPCores, sp.cpuECores);
+        } else {
+            swprintf_s(coreBuf, L" · %dC / %dT", sp.cpuPhysicalCores, sp.cpuLogicalCores);
+        }
+        cpuStr += coreBuf;
+        if (sp.cpuBaseMhz > 0) {
+            wchar_t ghzBuf[48]{};
+            swprintf_s(ghzBuf, L" · %.2f GHz", static_cast<double>(sp.cpuBaseMhz) / 1000.0);
+            cpuStr += ghzBuf;
+        }
+        if (LblPerfSpecCpuVal()) LblPerfSpecCpuVal().Text(W2H(cpuStr));
+    }
+
+    // GPU
+    {
+        std::wstring gpuStr;
+        for (size_t i = 0; i < sp.gpus.size(); ++i) {
+            if (i > 0) gpuStr += L" / ";
+            gpuStr += sp.gpus[i].name;
+            if (sp.gpus[i].dedicatedVramMB >= 1024) {
+                wchar_t vb[48]{};
+                swprintf_s(vb, L" (%.1f GB VRAM)", static_cast<double>(sp.gpus[i].dedicatedVramMB) / 1024.0);
+                gpuStr += vb;
+            } else if (sp.gpus[i].dedicatedVramMB > 0) {
+                gpuStr += L" (" + std::to_wstring(sp.gpus[i].dedicatedVramMB) + L" MB VRAM)";
+            }
+        }
+        if (gpuStr.empty()) gpuStr = L"-";
+        if (LblPerfSpecGpuVal()) LblPerfSpecGpuVal().Text(W2H(gpuStr));
+    }
+
+    // RAM
+    {
+        wchar_t ramBuf[128]{};
+        const double totGB = static_cast<double>(sp.ramTotalMB) / 1024.0;
+        const double avlGB = static_cast<double>(sp.ramAvailableMB) / 1024.0;
+        swprintf_s(ramBuf, L"%.1f GB (%s %.1f GB)", totGB, i18n::Tr("gui.perf.specs.ram_avail").c_str(), avlGB);
+        if (LblPerfSpecRamVal()) LblPerfSpecRamVal().Text(W2H(ramBuf));
+    }
+
+    // OS
+    if (LblPerfSpecOsVal()) {
+        std::wstring osStr = sp.osDisplayName;
+        if (!sp.osArch.empty()) osStr += L" · " + sp.osArch;
+        LblPerfSpecOsVal().Text(W2H(osStr));
+    }
+
+    // Displays
+    {
+        std::wstring dispStr = i18n::TrFmt("gui.perf.specs.disp_count", sp.monitors.size());
+        for (size_t i = 0; i < sp.monitors.size(); ++i) {
+            const auto& m = sp.monitors[i];
+            wchar_t mb[96]{};
+            swprintf_s(mb, L" · #%zu %dx%d %dHz (%d%%%s)",
+                i + 1, m.widthPx, m.heightPx, m.refreshHz, m.scalePct,
+                m.isPrimary ? i18n::Tr("gui.perf.specs.disp_primary").c_str() : L"");
+            dispStr += mb;
+        }
+        if (LblPerfSpecDispVal()) LblPerfSpecDispVal().Text(W2H(dispStr));
+    }
+
+    // Saeot Engine Specs
+    if (LblPerfSpecSaeotVal()) {
+        std::wstring sStr = L"v" + sp.saeotVersion + L" (" + sp.saeotChannel + L") · " +
+            i18n::TrFmt("gui.perf.specs.cache_cap", sp.glyphCacheCapPerProc);
+        if (m_perfHasSnapshot) {
+            sStr += L" · " + i18n::TrFmt("gui.perf.procs.summary_short",
+                m_perfSnapshot.coreProcessCount, m_perfSnapshot.hookedProcessCount);
+        }
+        LblPerfSpecSaeotVal().Text(W2H(sStr));
+    }
+}
+
+void MainWindow::ApplyPerfSnapshotToUi() {
+    if (!m_perfHasSnapshot) return;
+    const auto& s = m_perfSnapshot;
+    const bool dark = Backend().uiDarkMode;
+
+    // Tab process count badge
+    const size_t totalProcs = s.processes.size();
+    if (BadgeDiagPerfCount() && LblDiagPerfCount()) {
+        if (totalProcs > 0) {
+            LblDiagPerfCount().Text(W2H(std::to_wstring(totalProcs)));
+            BadgeDiagPerfCount().Visibility(Visibility::Visible);
+        } else {
+            BadgeDiagPerfCount().Visibility(Visibility::Collapsed);
+        }
+    }
+
+    // Memory KPI
+    {
+        wchar_t buf[96]{};
+        swprintf_s(buf, L"%.2f%%  (%.1f MB)", s.memSharePct, s.totalMemMB);
+        if (LblPerfMemPrimary()) LblPerfMemPrimary().Text(W2H(buf));
+
+        wchar_t dbuf[64]{};
+        swprintf_s(dbuf, L"\u0394 %+.1f KB/s", s.memDeltaKBs);
+        if (LblPerfMemDelta()) LblPerfMemDelta().Text(W2H(dbuf));
+        if (BadgePerfMemDelta() && LblPerfMemDelta()) {
+            const wchar_t* tone = (std::fabs(s.memDeltaKBs) < 16.0) ? L"Slate" : (s.memDeltaKBs > 0 ? L"Amber" : L"Emerald");
+            const ToneBrushes tb = GetToneBrushes(tone, dark);
+            BadgePerfMemDelta().Background(tb.bg);
+            BadgePerfMemDelta().BorderBrush(tb.border);
+            LblPerfMemDelta().Foreground(tb.title);
+        }
+        if (LblPerfMemSub()) {
+            LblPerfMemSub().Text(W2H(i18n::TrFmt("gui.perf.mem_sub", s.coreMemMB, s.hookCacheMemMB)));
+        }
+    }
+
+    // I/O KPI
+    {
+        wchar_t buf[96]{};
+        if (s.totalIoKBs >= 1024.0) {
+            swprintf_s(buf, L"%.2f MB/s", s.totalIoKBs / 1024.0);
+        } else {
+            swprintf_s(buf, L"%.1f KB/s", s.totalIoKBs);
+        }
+        if (LblPerfIoPrimary()) LblPerfIoPrimary().Text(W2H(buf));
+
+        wchar_t dbuf[64]{};
+        swprintf_s(dbuf, L"\u0394 %+.1f KB/s", s.ioDeltaKBs);
+        if (LblPerfIoDelta()) LblPerfIoDelta().Text(W2H(dbuf));
+        if (BadgePerfIoDelta() && LblPerfIoDelta()) {
+            const wchar_t* tone = (std::fabs(s.ioDeltaKBs) < 8.0) ? L"Slate" : (s.ioDeltaKBs > 0 ? L"Amber" : L"Blue");
+            const ToneBrushes tb = GetToneBrushes(tone, dark);
+            BadgePerfIoDelta().Background(tb.bg);
+            BadgePerfIoDelta().BorderBrush(tb.border);
+            LblPerfIoDelta().Foreground(tb.title);
+        }
+        if (LblPerfIoSub()) {
+            LblPerfIoSub().Text(W2H(i18n::TrFmt("gui.perf.io_sub", s.coreIoKBs, s.hookIoKBs)));
+        }
+    }
+
+    // CPU & GPU KPI
+    {
+        wchar_t cbuf[64]{};
+        swprintf_s(cbuf, L"CPU %.2f%%", s.totalCpuPct);
+        if (LblPerfCpuPrimary()) LblPerfCpuPrimary().Text(W2H(cbuf));
+
+        wchar_t gbuf[64]{};
+        swprintf_s(gbuf, L"GPU %.2f%%", s.totalGpuPct);
+        if (LblPerfGpuPrimary()) LblPerfGpuPrimary().Text(W2H(gbuf));
+
+        if (LblPerfCpuGpuSub()) {
+            LblPerfCpuGpuSub().Text(W2H(i18n::TrFmt(
+                "gui.perf.cpugpu_sub",
+                s.coreCpuPct, s.hookCpuPct,
+                s.coreGpuPct, s.hookGpuPct,
+                s.coreVramMB,
+                s.glyphHitRatePct,
+                s.renderCallsPerSec)));
+        }
+    }
+
+    // Refresh Saeot Engine spec line with live process counts
+    if (m_perfSpecsLoaded && LblPerfSpecSaeotVal()) {
+        std::wstring sStr = L"v" + m_perfSpecs.saeotVersion + L" (" + m_perfSpecs.saeotChannel + L") · " +
+            i18n::TrFmt("gui.perf.specs.cache_cap", m_perfSpecs.glyphCacheCapPerProc) + L" · " +
+            i18n::TrFmt("gui.perf.procs.summary_short", s.coreProcessCount, s.hookedProcessCount);
+        LblPerfSpecSaeotVal().Text(W2H(sStr));
+    }
+
+    RedrawPerfCharts();
+    RebuildPerfProcessListUi();
+}
+
+void MainWindow::RedrawPerfCharts() {
+    if (!m_perfHasSnapshot) return;
+    const auto& s = m_perfSnapshot;
+    const bool dark = Backend().uiDarkMode;
+
+    double dpiScale = 1.0;
+    if (auto xr = RootGrid().XamlRoot()) {
+        if (xr.RasterizationScale() > 0.0) dpiScale = xr.RasterizationScale();
+    } else if (m_hwnd) {
+        UINT dpi = GetDpiForWindow(m_hwnd);
+        if (dpi > 0) dpiScale = static_cast<double>(dpi) / 96.0;
+    }
+
+    auto renderToImage = [&](Border const& frame, Image const& img,
+                             const PerfChartSeriesSpec& primary, const PerfChartSeriesSpec* secondary) {
+        if (!frame || !img) return;
+        const double fw = (frame.ActualWidth()  > 40.0) ? frame.ActualWidth()  : 420.0;
+        const double fh = (frame.ActualHeight() > 30.0) ? frame.ActualHeight() : 132.0;
+        const int pxW = std::clamp(static_cast<int>(std::lround(fw * dpiScale)), 64, 2400);
+        const int pxH = std::clamp(static_cast<int>(std::lround(fh * dpiScale)), 48, 800);
+
+        std::vector<uint8_t> bgra;
+        RenderPerfChartBGRA(pxW, pxH, dpiScale, dark, primary, secondary, bgra);
+
+        WriteableBitmap bmp(pxW, pxH);
+        auto pixelBuf = bmp.PixelBuffer();
+        if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+            uint8_t* dst = nullptr;
+            if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+                bgra.size() == static_cast<size_t>(pxW) * static_cast<size_t>(pxH) * 4u) {
+                std::memcpy(dst, bgra.data(), bgra.size());
+            }
+        }
+        bmp.Invalidate();
+        img.Source(bmp);
+    };
+
+    auto maxAbsOf = [](const std::vector<double>& v, double floorVal) {
+        double m = floorVal;
+        for (double x : v) m = std::max(m, std::fabs(x));
+        return m;
+    };
+    auto maxOf = [](const std::vector<double>& v, double floorVal) {
+        double m = floorVal;
+        for (double x : v) m = std::max(m, x);
+        return m;
+    };
+
+    // Chart 1: Memory Share % (Blue, primary) + Signed Memory Δ KB/s (Emerald, secondary)
+    {
+        const double maxShare = std::max(0.5, maxOf(s.histMemSharePct, 0.25) * 1.25);
+        const double maxDelta = maxAbsOf(s.histMemDeltaKBs, 64.0) * 1.20;
+        PerfChartSeriesSpec pSpec{ &s.histMemSharePct, 59, 130, 246, true, false, 0.0, maxShare };
+        PerfChartSeriesSpec sSpec{ &s.histMemDeltaKBs, 16, 185, 129, false, true, -maxDelta, maxDelta };
+        renderToImage(PerfMemChartFrame(), ImgPerfMemChart(), pSpec, &sSpec);
+        wchar_t t[64]{}, m[64]{}, b[64]{};
+        swprintf_s(t, L"%.2f%% | +%.0f KB/s", maxShare, maxDelta);
+        swprintf_s(m, L"%.2f%% | \u0394 0", maxShare * 0.5);
+        swprintf_s(b, L"0.00%% | -%.0f KB/s", maxDelta);
+        if (LblPerfMemAxisTop()) LblPerfMemAxisTop().Text(W2H(t));
+        if (LblPerfMemAxisMid()) LblPerfMemAxisMid().Text(W2H(m));
+        if (LblPerfMemAxisBot()) LblPerfMemAxisBot().Text(W2H(b));
+    }
+
+    // Chart 2: I/O Throughput KB/s (Amber, primary) + Signed I/O Change Rate Δ KB/s (Violet, secondary)
+    {
+        const double maxIo    = std::max(32.0, maxOf(s.histIoTotalKBs, 16.0) * 1.25);
+        const double maxDelta = maxAbsOf(s.histIoDeltaKBs, 32.0) * 1.20;
+        PerfChartSeriesSpec pSpec{ &s.histIoTotalKBs, 245, 158, 11, true, false, 0.0, maxIo };
+        PerfChartSeriesSpec sSpec{ &s.histIoDeltaKBs, 139, 92, 246, false, true, -maxDelta, maxDelta };
+        renderToImage(PerfIoChartFrame(), ImgPerfIoChart(), pSpec, &sSpec);
+        wchar_t t[64]{}, m[64]{}, b[64]{};
+        swprintf_s(t, L"%.0f KB/s | \u0394+%.0f", maxIo, maxDelta);
+        swprintf_s(m, L"%.0f KB/s | \u0394 0", maxIo * 0.5);
+        swprintf_s(b, L"0 KB/s | \u0394-%.0f", maxDelta);
+        if (LblPerfIoAxisTop()) LblPerfIoAxisTop().Text(W2H(t));
+        if (LblPerfIoAxisMid()) LblPerfIoAxisMid().Text(W2H(m));
+        if (LblPerfIoAxisBot()) LblPerfIoAxisBot().Text(W2H(b));
+    }
+
+    // Chart 3: Saeot CPU % (Sky Blue, primary) + Saeot GPU % (Rose, secondary) on unified % scale
+    {
+        const double peak = std::max(maxOf(s.histCpuTotalPct, 1.0), maxOf(s.histGpuTotalPct, 1.0));
+        const double maxPct = std::clamp(std::ceil(peak * 1.25), 5.0, 100.0);
+        PerfChartSeriesSpec pSpec{ &s.histCpuTotalPct, 14, 165, 233, true, false, 0.0, maxPct };
+        PerfChartSeriesSpec sSpec{ &s.histGpuTotalPct, 244, 63, 94, true, false, 0.0, maxPct };
+        renderToImage(PerfCpuGpuChartFrame(), ImgPerfCpuGpuChart(), pSpec, &sSpec);
+        wchar_t t[32]{}, m[32]{};
+        swprintf_s(t, L"%.0f%%", maxPct);
+        swprintf_s(m, L"%.1f%%", maxPct * 0.5);
+        if (LblPerfCpuGpuAxisTop()) LblPerfCpuGpuAxisTop().Text(W2H(t));
+        if (LblPerfCpuGpuAxisMid()) LblPerfCpuGpuAxisMid().Text(W2H(m));
+        if (LblPerfCpuGpuAxisBot()) LblPerfCpuGpuAxisBot().Text(L"0%");
+    }
+}
+
+void MainWindow::RebuildPerfProcessListUi() {
+    if (!ListPerfProcs() || !m_perfHasSnapshot) return;
+    const auto& s = m_perfSnapshot;
+    const bool dark = Backend().uiDarkMode;
+
+    std::wstring query;
+    if (TxtPerfProcSearch()) {
+        query = ToLowerFontKey(std::wstring(TxtPerfProcSearch().Text().c_str()));
+    }
+
+    if (LblPerfProcCountSummary()) {
+        LblPerfProcCountSummary().Text(W2H(i18n::TrFmt(
+            "gui.perf.procs.summary", s.processes.size(), s.coreProcessCount, s.hookedProcessCount)));
+    }
+
+    auto modeLabelAndTone = [](const SaeotAffectedProcessInfo& p, const wchar_t*& outTone) -> std::wstring {
+        if (p.isCoreProcess) {
+            outTone = L"Blue";
+            return i18n::Tr("gui.perf.mode.core");
+        }
+        switch (p.modeTag) {
+            case kPerfModeFull:             outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.full");
+            case kPerfModeShellXamlSafe:    outTone = L"Slate";   return i18n::Tr("gui.perf.mode.shell_xaml");
+            case kPerfModeSafeFontOnly:     outTone = L"Amber";   return i18n::Tr("gui.perf.mode.safe_font");
+            case kPerfModeOfficeC2R:        outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.office_c2r");
+            case kPerfModeConsoleOnly:      outTone = L"Slate";   return i18n::Tr("gui.perf.mode.console");
+            case kPerfModeExternalFreeType: outTone = L"Blue";    return i18n::Tr("gui.perf.mode.ext_ft");
+            case kPerfModeSelfTray:         outTone = L"Blue";    return i18n::Tr("gui.perf.mode.self_tray");
+            default:                        outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.hooked");
+        }
+    };
+
+    auto makeColDef = [](double w, bool star) {
+        ColumnDefinition cd;
+        cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
+        return cd;
+    };
+
+    ListPerfProcs().Items().Clear();
+    size_t shownCount = 0;
+
+    for (const auto& p : s.processes) {
+        const wchar_t* modeTone = L"Slate";
+        const std::wstring modeText = modeLabelAndTone(p, modeTone);
+
+        if (!query.empty()) {
+            const std::wstring hay = ToLowerFontKey(
+                p.procName + L" " + std::to_wstring(p.pid) + L" " + p.arch + L" " + modeText + L" " + p.windowTitle);
+            if (hay.find(query) == std::wstring::npos) continue;
+        }
+
+        Grid row;
+        row.ColumnSpacing(8);
+        row.Padding({ 4, 5, 4, 5 });
+        row.ColumnDefinitions().Append(makeColDef(150, false));
+        row.ColumnDefinitions().Append(makeColDef(62,  false));
+        row.ColumnDefinitions().Append(makeColDef(56,  false));
+        row.ColumnDefinitions().Append(makeColDef(134, false));
+        row.ColumnDefinitions().Append(makeColDef(72,  false));
+        row.ColumnDefinitions().Append(makeColDef(72,  false));
+        row.ColumnDefinitions().Append(makeColDef(86,  false));
+        row.ColumnDefinitions().Append(makeColDef(84,  false));
+        row.ColumnDefinitions().Append(makeColDef(0,   true));
+
+        auto addCell = [&](int col, const std::wstring& txt, bool rightAlign = false, bool bold = false, bool mono = false) {
+            TextBlock tb;
+            tb.Text(W2H(txt));
+            tb.FontSize(11.5);
+            tb.TextTrimming(TextTrimming::CharacterEllipsis);
+            tb.VerticalAlignment(VerticalAlignment::Center);
+            if (rightAlign) tb.HorizontalAlignment(HorizontalAlignment::Right);
+            if (bold)       tb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            if (mono)       tb.FontFamily(FontFamily(L"Consolas"));
+            Grid::SetColumn(tb, col);
+            row.Children().Append(tb);
+        };
+
+        addCell(0, p.procName, false, p.isCoreProcess, false);
+        addCell(1, std::to_wstring(p.pid), true, false, true);
+        addCell(2, p.arch, false, false, true);
+
+        // Mode pill badge
+        {
+            const ToneBrushes tb = GetToneBrushes(modeTone, dark);
+            Border pill;
+            pill.CornerRadius({ 6, 6, 6, 6 });
+            pill.Padding({ 7, 2, 7, 2 });
+            pill.BorderThickness({ 1, 1, 1, 1 });
+            pill.Background(tb.bg);
+            pill.BorderBrush(tb.border);
+            pill.HorizontalAlignment(HorizontalAlignment::Left);
+            pill.VerticalAlignment(VerticalAlignment::Center);
+            TextBlock ptb;
+            ptb.Text(W2H(modeText));
+            ptb.FontSize(10.5);
+            ptb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            ptb.Foreground(tb.title);
+            ptb.TextTrimming(TextTrimming::CharacterEllipsis);
+            pill.Child(ptb);
+            Grid::SetColumn(pill, 3);
+            row.Children().Append(pill);
+        }
+
+        wchar_t cBuf[32]{}, gBuf[32]{}, mBuf[32]{}, iBuf[32]{};
+        swprintf_s(cBuf, L"%.2f%%", p.saeotCpuPct);
+        swprintf_s(gBuf, L"%.2f%%", p.saeotGpuPct);
+        if (p.saeotMemKB >= 1024.0) swprintf_s(mBuf, L"%.1f MB", p.saeotMemKB / 1024.0);
+        else                        swprintf_s(mBuf, L"%.0f KB", p.saeotMemKB);
+        if (p.saeotIoKBs >= 1024.0) swprintf_s(iBuf, L"%.1f MB/s", p.saeotIoKBs / 1024.0);
+        else                        swprintf_s(iBuf, L"%.1f KB/s", p.saeotIoKBs);
+
+        addCell(4, cBuf, true, false, true);
+        addCell(5, gBuf, true, false, true);
+        addCell(6, mBuf, true, false, true);
+        addCell(7, iBuf, true, false, true);
+        addCell(8, p.windowTitle.empty() ? L"-" : p.windowTitle, false, false, false);
+
+        // Rich hover tooltip with executable path, host RAM context, and glyph cache hit rate
+        std::wstring tip = p.procName + L" (PID " + std::to_wstring(p.pid) + L", " + p.arch + L")";
+        if (!p.imagePath.empty()) tip += L"\n" + p.imagePath;
+        if (p.hostWorkingSetMB > 0.0) {
+            wchar_t hbuf[96]{};
+            swprintf_s(hbuf, L"\n%s: %.1f MB", i18n::Tr("gui.perf.procs.tip_host_ram").c_str(), p.hostWorkingSetMB);
+            tip += hbuf;
+        }
+        if (p.glyphHitRatePct >= 0.0) {
+            wchar_t kbuf[96]{};
+            swprintf_s(kbuf, L"\n%s: %.1f%%", i18n::Tr("gui.perf.procs.tip_hit_rate").c_str(), p.glyphHitRatePct);
+            tip += kbuf;
+        }
+        ToolTipService::SetToolTip(row, box_value(W2H(tip)));
+
+        ListPerfProcs().Items().Append(row);
+        ++shownCount;
+    }
+
+    if (LblPerfProcsEmpty()) {
+        LblPerfProcsEmpty().Text(W2H(i18n::Tr(query.empty() ? "gui.perf.procs.empty" : "gui.perf.procs.no_match")));
+        LblPerfProcsEmpty().Visibility(shownCount == 0 ? Visibility::Visible : Visibility::Collapsed);
+    }
 }
 
 // ============================================================================
@@ -4257,8 +5105,29 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
     banner.Child(bannerSp);
     root.Children().Append(banner);
 
+    Border recommendCard;
+    recommendCard.CornerRadius({ 8, 8, 8, 8 });
+    recommendCard.Padding({ 12, 10, 12, 10 });
+    recommendCard.BorderThickness({ 1, 1, 1, 1 });
+    StackPanel recSp;
+    recSp.Spacing(4);
+    TextBlock recTitle;
+    recTitle.FontSize(12.5);
+    recTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    recTitle.TextWrapping(TextWrapping::Wrap);
+    recTitle.Text(W2H(i18n::Tr("gui.rst.recommend_title")));
+    TextBlock recBody;
+    recBody.FontSize(12);
+    recBody.TextWrapping(TextWrapping::Wrap);
+    recBody.Text(W2H(i18n::Tr("gui.rst.recommend_msg") + L"\n" + i18n::Tr("gui.rst.explorer_hint")));
+    recSp.Children().Append(recTitle);
+    recSp.Children().Append(recBody);
+    recommendCard.Child(recSp);
+    ApplySemanticCardStyle(recommendCard, recTitle, L"Blue");
+    root.Children().Append(recommendCard);
+
     ListView lv;
-    lv.MaxHeight(260);
+    lv.MaxHeight(200);
     lv.SelectionMode(ListViewSelectionMode::None);
     root.Children().Append(lv);
 
@@ -4285,6 +5154,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
         subTb.Text(W2H(need ? i18n::Tr("gui.rst.sub_need") : i18n::Tr("gui.rst.sub_none")));
 
         lv.Items().Clear();
+        lv.Visibility(need ? Visibility::Visible : Visibility::Collapsed);
         for (const auto& p : *alivePtr) {
             std::wstring line = p.procName + L"  (PID " + std::to_wstring(p.pid) + L", " + p.arch + L")";
             if (!p.windowTitle.empty()) line += L"  —  " + p.windowTitle;
@@ -4317,10 +5187,31 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
     dlg.RequestedTheme(Backend().uiDarkMode ? ElementTheme::Dark : ElementTheme::Light);
     dlg.Title(box_value(W2H(i18n::Tr("gui.rst.dlg_title"))));
     dlg.Content(root);
-    dlg.CloseButtonText(W2H(i18n::Tr("gui.rst.btn_close")));
+    dlg.PrimaryButtonText(W2H(i18n::Tr("gui.rst.btn_restart_sys")));
+    dlg.SecondaryButtonText(W2H(i18n::Tr("gui.rst.btn_restart_exp")));
+    dlg.CloseButtonText(W2H(i18n::Tr("gui.rst.btn_later")));
     dlg.DefaultButton(ContentDialogButton::Close);
     dlg.Closed([this](auto&&, auto&&) { m_postUpgradeDialogOpen = false; });
-    dlg.ShowAsync();
+
+    auto asyncOp = dlg.ShowAsync();
+    auto disp = m_dispatcher;
+    asyncOp.Completed([this, disp](winrt::Windows::Foundation::IAsyncOperation<ContentDialogResult> const& op,
+                                   winrt::Windows::Foundation::AsyncStatus status) {
+        ContentDialogResult res = ContentDialogResult::None;
+        if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
+            try { res = op.GetResults(); } catch (...) {}
+        }
+        if (res == ContentDialogResult::Primary) {
+            saeot::setup::InitiateSystemRestart();
+        } else if (res == ContentDialogResult::Secondary) {
+            std::thread([]() {
+                saeot::setup::RestartExplorerShellGracefully();
+            }).detach();
+        }
+        if (disp) {
+            disp.TryEnqueue([this]() { m_postUpgradeDialogOpen = false; });
+        }
+    });
 }
 
 // ============================================================================

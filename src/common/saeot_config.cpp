@@ -1193,11 +1193,15 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"spoolsv.exe",
         L"werfault.exe",
         L"wermgr.exe",
-        // Headless Windows input/hardware/headset pairing brokers (zero visible text/font rendering)
+        // Headless Windows input/hardware/headset pairing & Settings/Display topology brokers (zero visible UI text)
         L"gameinputrawinputproxy.exe",
         L"gameinputredistservice.exe",
         L"gameinputsvc.exe",
         L"mixedrealitypairinghelper.exe",
+        L"systemsettingsbroker.exe",
+        L"systemsettingsadminflows.exe",
+        L"systemsettingsremovedevice.exe",
+        L"displayswitch.exe",
         // Microsoft Office Click-to-Run virtualization/streaming infrastructure daemons & brokers
         // (NOT user apps like excel.exe/winword.exe/powerpnt.exe — those stay 100% enabled for font rendering!)
         L"officeclicktorun.exe",
@@ -1336,7 +1340,9 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
             L"taskhostw.exe", L"taskmgr.exe", L"audiodg.exe", L"spoolsv.exe",
             L"werfault.exe", L"wermgr.exe", L"smartscreen.exe",
             L"gameinputrawinputproxy.exe", L"gameinputredistservice.exe",
-            L"gameinputsvc.exe", L"mixedrealitypairinghelper.exe"
+            L"gameinputsvc.exe", L"mixedrealitypairinghelper.exe",
+            L"systemsettingsbroker.exe", L"systemsettingsadminflows.exe",
+            L"systemsettingsremovedevice.exe", L"displayswitch.exe"
         });
 
         // 2. Security & Anti-Cheat (Windows Defender + BattlEye/EAC/Vanguard/FACEIT/EA/ACE/GameGuard/XIGNCODE)

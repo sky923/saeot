@@ -2,9 +2,12 @@
 #include "MainWindow.g.h"
 #include "FontSuggestionItem.h"
 #include "TrayBackend.h"
+#include "../common/saeot_perf_monitor.h"
 
 #include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -219,7 +222,25 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnEbdtSelectionChanged(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
 
-    // Diagnostics Page events
+    // Diagnostics Page events (Connected Sub-Tabs: Logs | Performance)
+    void OnDiagTabLogsClick(winrt::Windows::Foundation::IInspectable const&,
+                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabPerfClick(winrt::Windows::Foundation::IInspectable const&,
+                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnDiagTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnPerfPauseResumeClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnPerfRefreshNowClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnPerfChartFrameSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnPerfProcSearchChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnDiagOpenErrClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagOpenDirClick(winrt::Windows::Foundation::IInspectable const&,
@@ -315,6 +336,16 @@ private:
     void RefreshLivePreviewBitmap(bool forceRedraw);
     void PopulateEbdtList();
     void PopulateDiagList();
+    void SelectDiagSubTab(int tabIdx);
+    void UpdateDiagTabChrome();
+    void StartPerfMonitorIfVisible();
+    void StopPerfMonitorTimer();
+    void TriggerPerfSampleAsync(bool forceRefreshProcesses, bool forceRefreshSpecs = false);
+    void ApplyPerfSpecsToUi();
+    void ApplyPerfSnapshotToUi();
+    void RedrawPerfCharts();
+    void RebuildPerfProcessListUi();
+    void UpdatePerfControlUi();
     void ApplyDiagSplitLayout();
     void UpdateDiagSplitterVisual();
     void UpdateDiagPaneButtonsUi(bool canSideBySide);
@@ -501,6 +532,7 @@ private:
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
     void SyncCachedUpdateFromBackend();
     void UpdateTitleBarBrandIconForCurrentDpi();
+    void UpdateMinWindowSizeForCurrentDpi();
     void SyncUpdatePageUi();
     void StartUpdateCheck(bool isInitial);
     void StartUpgradeFlow();
@@ -543,6 +575,21 @@ private:
     std::vector<saeot::DiagFailureRecord> m_diagRows;
     std::wstring m_currentDiagDetail;
     bool m_ebdtRebuilding = false;
+
+    // Diagnostics sub-tab & real-time Saeot-scoped Performance Monitor state
+    int      m_diagActiveTab  = 0;  // 0 = Logs, 1 = Performance
+    int      m_diagHoveredTab = -1;
+    bool     m_perfPaused     = false;
+    bool     m_perfSpecsLoaded = false;
+    bool     m_perfHasSnapshot = false;
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_perfTimer{ nullptr };
+    std::atomic<bool> m_perfSampleInFlight{ false };
+    std::atomic<bool> m_perfClosing{ false };
+    std::mutex m_perfMonitorMutex;
+    std::unique_ptr<saeot::SaeotPerfMonitor> m_perfMonitor;
+    saeot::SaeotSystemSpecs  m_perfSpecs{};
+    saeot::SaeotPerfSnapshot m_perfSnapshot{};
+    std::thread m_perfWorker;
 
     // Diagnostics split-pane resize state
     double   m_diagDetailRatio         = 0.44;

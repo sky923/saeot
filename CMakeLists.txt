@@ -118,6 +118,8 @@ add_library(saeot_common STATIC
     src/common/saeot_version.h
     src/common/saeot_shared.h
     src/common/saeot_shared.cpp
+    src/common/saeot_perf_ipc.h
+    src/common/saeot_perf_ipc.cpp
     src/common/saeot_config.h
     src/common/saeot_config.cpp
     src/common/saeot_safety.h
@@ -167,6 +169,8 @@ target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
 add_library(saeot_updater STATIC
     src/common/saeot_updater.h
     src/common/saeot_updater.cpp
+    src/common/saeot_perf_monitor.h
+    src/common/saeot_perf_monitor.cpp
     src/common/saeot_task_broker.h
     src/common/saeot_task_broker.cpp
 )
