@@ -152,6 +152,14 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept;
 // GDI + DirectWrite + GDI+ macOS font rendering remain 100% ACTIVE while conflicting D2D/DXGI,
 // CreateProcess APC, and Titlebar overlay hooks are skipped cleanly.
 bool IsCurrentProcessSafeFontOnlyUi() noexcept;
+// Returns true for Windows 11 modern XAML/UWP system shell & Settings hosts (SystemSettings.exe,
+// ApplicationFrameHost.exe, ShellHost.exe, ShellExperienceHost.exe, StartMenuExperienceHost.exe,
+// SearchHost.exe, TextInputHost.exe, Widgets.exe) or AppContainer processes hosting Windows.UI.Xaml /
+// Microsoft.UI.Xaml. Keeps GDI + DirectWrite + GDI+ macOS FreeType font rendering 100% ACTIVE while
+// skipping Direct2D DXGI runtime hooks, LoadLibraryExW inline hook (using LdrRegisterDllNotification),
+// CreateProcess APC, and Win32 Titlebar overlays to prevent multi-monitor Display Settings / XAML hangs.
+bool IsWindowsShellXamlSystemAppName(const std::wstring& procNameLower) noexcept;
+bool IsCurrentProcessWindowsShellXamlHost() noexcept;
 // Returns true when the current process is a Microsoft Office Click-to-Run / App-V / Microsoft
 // Detours-instrumented desktop application (loading AppVIsvSubsystems*.dll / C2R*.dll / mso*.dll,
 // carrying .c2r/.detourc PE sections, or matching Office desktop apps like excel.exe/winword.exe).

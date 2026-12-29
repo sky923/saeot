@@ -38,6 +38,7 @@ std::unordered_map<std::wstring, PeExecInfo> g_peInfoCache;
 std::atomic<int> g_skiaRuntimeState{ -1 };     // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
 std::atomic<int> g_wpfRuntimeState{ -1 };      // -1 = unknown, 0 = not detected yet, 1 = confirmed WPF runtime
 std::atomic<int> g_safeFontOnlyState{ -1 };    // -1 = unknown, 0 = normal, 1 = Safe Font-Only Mode (GPU overlay / CEF)
+std::atomic<int> g_winShellXamlState{ -1 };    // -1 = unknown, 0 = normal, 1 = Windows 11 XAML/UWP Settings & Shell host
 std::atomic<int> g_officeC2rState{ -1 };       // -1 = unknown, 0 = normal, 1 = Office Click-to-Run / App-V / Detours
 
 bool SectionNameEqualsI(const BYTE name[IMAGE_SIZEOF_SHORT_NAME], const char* target) noexcept {
@@ -877,6 +878,8 @@ void InvalidateRuntimeEngineCache() noexcept {
     g_wpfRuntimeState.compare_exchange_strong(expectedWpf, -1, std::memory_order_release);
     int expectedSafeFont = 0;
     g_safeFontOnlyState.compare_exchange_strong(expectedSafeFont, -1, std::memory_order_release);
+    int expectedShellXaml = 0;
+    g_winShellXamlState.compare_exchange_strong(expectedShellXaml, -1, std::memory_order_release);
     int expectedOfficeC2r = 0;
     g_officeC2rState.compare_exchange_strong(expectedOfficeC2r, -1, std::memory_order_release);
 }
@@ -1097,6 +1100,44 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept {
     }
     g_safeFontOnlyState.store(safeOnly ? 1 : 0, std::memory_order_release);
     return safeOnly;
+}
+
+bool IsWindowsShellXamlSystemAppName(const std::wstring& procNameLower) noexcept {
+    if (procNameLower.empty()) return false;
+    static const wchar_t* kShellXamlApps[] = {
+        L"systemsettings.exe",
+        L"applicationframehost.exe",
+        L"shellhost.exe",
+        L"shellexperiencehost.exe",
+        L"startmenuexperiencehost.exe",
+        L"searchhost.exe",
+        L"textinputhost.exe",
+        L"widgets.exe",
+        L"widgetservice.exe"
+    };
+    for (const wchar_t* name : kShellXamlApps) {
+        if (_wcsicmp(procNameLower.c_str(), name) == 0) return true;
+    }
+    return false;
+}
+
+bool IsCurrentProcessWindowsShellXamlHost() noexcept {
+    int st = g_winShellXamlState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    const std::wstring procLower = GetCurrentProcessNameLower();
+    bool isHost = IsWindowsShellXamlSystemAppName(procLower);
+    if (!isHost && procLower != L"saeot_tray.exe" && procLower != L"saeot_tests.exe" &&
+        IsCurrentProcessSandboxed()) {
+        if (GetModuleHandleW(L"Windows.UI.Xaml.dll") != nullptr ||
+            GetModuleHandleW(L"Microsoft.UI.Xaml.dll") != nullptr) {
+            isHost = true;
+        }
+    }
+    g_winShellXamlState.store(isHost ? 1 : 0, std::memory_order_release);
+    return isHost;
 }
 
 bool IsCurrentProcessOfficeClickToRun() noexcept {

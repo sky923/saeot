@@ -123,6 +123,11 @@ struct GlyphCacheKeyHash {
 // Computes a fast deterministic 64-bit FNV-1a hash for font keys.
 uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt = 0);
 
+// Computes a multi-monitor-aware glyph cache capacity (1 -> 8192, 2 -> 12288,
+// 3 -> 16384, 4 -> 20480, ..., clamped to [8192, 32768]) so dual/triple/quad/N-monitor
+// mixed-DPI setups never thrash glyphs across displays.
+size_t ComputeRecommendedGlyphCacheCapacity(int monitorCount) noexcept;
+
 // Normalizes mixed per-contour winding in-place before FT_Outline_EmboldenXY so fonts with
 // reversed sub-component contours (e.g. stock Windows Gulim/Dotum/Batang/Gungsuh/SimSun/Noto)
 // expand every stroke outward consistently instead of eroding reversed strokes inward.
@@ -332,12 +337,66 @@ public:
 
     std::shared_ptr<const MacOSGammaBlender> GetBlender() const;
     size_t GetCachedGlyphCount() const;
+    size_t GetMaxCachedGlyphCount() const;
     size_t GetCachedFaceCount() const;
+    void RefreshDisplayTopologyCapacity();
     void ClearGlyphCache();
 
 private:
-    static constexpr size_t kMaxCachedGlyphs = 2048;
+    static constexpr size_t kMinCachedGlyphs = 8192;
+    static constexpr size_t kMaxCachedGlyphsCap = 32768;
     static constexpr size_t kMaxCachedFaces  = 256;
+
+    struct GlyphCacheSlot {
+        std::shared_ptr<const CachedGlyph> glyph;
+        mutable std::atomic<uint64_t> lastAccessStamp{0};
+
+        GlyphCacheSlot() = default;
+        GlyphCacheSlot(std::shared_ptr<const CachedGlyph> g, uint64_t stamp) noexcept
+            : glyph(std::move(g)), lastAccessStamp(stamp) {}
+        GlyphCacheSlot(const GlyphCacheSlot& o) noexcept
+            : glyph(o.glyph), lastAccessStamp(o.lastAccessStamp.load(std::memory_order_relaxed)) {}
+        GlyphCacheSlot& operator=(const GlyphCacheSlot& o) noexcept {
+            glyph = o.glyph;
+            lastAccessStamp.store(o.lastAccessStamp.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+        GlyphCacheSlot(GlyphCacheSlot&& o) noexcept
+            : glyph(std::move(o.glyph)), lastAccessStamp(o.lastAccessStamp.load(std::memory_order_relaxed)) {}
+        GlyphCacheSlot& operator=(GlyphCacheSlot&& o) noexcept {
+            glyph = std::move(o.glyph);
+            lastAccessStamp.store(o.lastAccessStamp.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+    };
+
+    struct FaceCacheMeta {
+        bool isColorFont = false;
+        bool hasEmbeddedBitmaps = false;
+        mutable std::atomic<uint64_t> lastUseTick{0};
+
+        FaceCacheMeta() = default;
+        FaceCacheMeta(bool color, bool ebdt, uint64_t tick) noexcept
+            : isColorFont(color), hasEmbeddedBitmaps(ebdt), lastUseTick(tick) {}
+        FaceCacheMeta(const FaceCacheMeta& o) noexcept
+            : isColorFont(o.isColorFont), hasEmbeddedBitmaps(o.hasEmbeddedBitmaps),
+              lastUseTick(o.lastUseTick.load(std::memory_order_relaxed)) {}
+        FaceCacheMeta& operator=(const FaceCacheMeta& o) noexcept {
+            isColorFont = o.isColorFont;
+            hasEmbeddedBitmaps = o.hasEmbeddedBitmaps;
+            lastUseTick.store(o.lastUseTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+        FaceCacheMeta(FaceCacheMeta&& o) noexcept
+            : isColorFont(o.isColorFont), hasEmbeddedBitmaps(o.hasEmbeddedBitmaps),
+              lastUseTick(o.lastUseTick.load(std::memory_order_relaxed)) {}
+        FaceCacheMeta& operator=(FaceCacheMeta&& o) noexcept {
+            isColorFont = o.isColorFont;
+            hasEmbeddedBitmaps = o.hasEmbeddedBitmaps;
+            lastUseTick.store(o.lastUseTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return *this;
+        }
+    };
 
     enum FallbackSlot : int {
         kFbSaeotSymbols = 0,
@@ -360,7 +419,10 @@ private:
         const uint8_t* data, size_t size, const wchar_t* hintFamily,
         bool hintBold, bool hintItalic, const uint8_t* expectedHeadTable54);
     void EvictFaceIfFullLocked();
+    void InsertGlyphCacheEntry(const GlyphCacheKey& key, const std::shared_ptr<const CachedGlyph>& glyph, uint64_t expectedEpoch);
 
+    // Strict lock ordering: ALWAYS acquire m_mutex BEFORE exclusive/shared m_glyphCacheLock.
+    // NEVER acquire m_mutex while holding m_glyphCacheLock.
     mutable std::mutex m_mutex;
     FT_LibraryRec_* m_ftLib = nullptr;
     SaeotConfig m_config{};
@@ -381,10 +443,16 @@ private:
     bool     m_fallbackProbed[kFbCount]{};
     std::unordered_map<std::wstring, uint64_t> m_namedFallbackFaces;
 
-    // LRU glyph cache
-    using LruList = std::list<std::pair<GlyphCacheKey, std::shared_ptr<const CachedGlyph>>>;
-    LruList m_glyphLru;
-    std::unordered_map<GlyphCacheKey, LruList::iterator, GlyphCacheKeyHash> m_glyphMap;
+    // Concurrent shared-read glyph cache & hot read-only snapshots (protected by m_glyphCacheLock).
+    // Allows 100% concurrent lock-free-of-FreeType glyph hits across all P/E cores!
+    mutable SRWLOCK m_glyphCacheLock = SRWLOCK_INIT;
+    SaeotConfig m_cacheConfig{};
+    std::shared_ptr<const MacOSGammaBlender> m_cacheBlender;
+    size_t m_maxCachedGlyphs = kMinCachedGlyphs;
+    uint64_t m_insertSeq = 0;
+    std::atomic<uint64_t> m_cacheEpoch{1};
+    std::unordered_map<uint64_t, FaceCacheMeta> m_faceCacheMeta;
+    std::unordered_map<GlyphCacheKey, GlyphCacheSlot, GlyphCacheKeyHash> m_glyphMap;
 };
 
 // Process-wide singleton engine instance used by hook layers.

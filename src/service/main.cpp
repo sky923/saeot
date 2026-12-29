@@ -50,7 +50,7 @@ WinEventContext g_eventCtx;
 BOOL CALLBACK InjectUwpChildProc(HWND hwnd, LPARAM) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    if (pid > 4) {
+    if (pid > 4 && pid != GetCurrentProcessId() && !svc::IsPidSettledOrBackingOff(pid)) {
         svc::InjectGuiProcessByPid(pid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
     }
     return TRUE;
@@ -92,8 +92,15 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD pid = 0;
     GetWindowThreadProcessId(top, &pid);
     if (pid > 4 && pid != GetCurrentProcessId()) {
-        if (event == EVENT_OBJECT_CREATE && svc::IsPidSettledOrBackingOff(pid)) {
-            // Fast ~5ns exit for already-injected or backoff-throttled processes creating child/popup/tooltip windows!
+        const bool isAppFrame = hasCls && wcscmp(cls, L"ApplicationFrameWindow") == 0;
+        if ((event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW || event == EVENT_SYSTEM_FOREGROUND) &&
+            svc::IsPidSettledOrBackingOff(pid)) {
+            // Fast ~5ns exit for already-injected or backoff-throttled processes showing menus/popups/flyouts
+            // or switching focus (eliminates redundant TH32CS_SNAPPROCESS storms on every window transition!).
+            // For UWP ApplicationFrameWindow, still check if a newly hosted CoreWindow child PID is unsettled.
+            if (isAppFrame) {
+                EnumChildWindows(top, InjectUwpChildProc, 0);
+            }
             return;
         }
         bool visible = (IsWindowVisible(top) != FALSE);
@@ -127,7 +134,7 @@ void CALLBACK OnDesktopWindowEvent(
         InterlockedExchange(&g_eventCtx.shared->Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
 
         // If UWP ApplicationFrameWindow, also inject its hosted CoreWindow process immediately
-        if (hasCls && wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+        if (isAppFrame) {
             EnumChildWindows(top, InjectUwpChildProc, 0);
         }
     }
@@ -519,21 +526,22 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             publishMacInputStatus();
         }
 
-        // Fast 500ms new-GUI-process delta sweep (catches fast-starting GUI apps spawned from CLI tools
-        // like git/p4/pwsh as well as new browser/WebEngine/CEF children!) + 10s full reconciliation sweep
+        // ETW ProcessStartMonitor + WinEvents already catch newly launched GUI apps & windows in <10ms.
+        // Keep lightweight background fallback sweeps at 2.5s (delta) / 15s (full reconcile) and 5s
+        // anti-cheat safety checks to minimize kernel snapshot overhead on high-core hybrid CPUs!
         ULONGLONG now = GetTickCount64();
-        if (now - lastMacAcTick >= 2000ULL) {
+        if (now - lastMacAcTick >= 5000ULL) {
             lastMacAcTick = now;
             macInputEngine.PeriodicSafetyCheck(isSaeotServiceEnabled(), interactiveDesktopMode);
             publishMacInputStatus();
         }
-        if (isActive && (now - lastReconcileTick >= 10000ULL)) {
+        if (isActive && (now - lastReconcileTick >= 15000ULL)) {
             lastReconcileTick = now;
             lastDeltaTick     = now;
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
-        } else if (isActive && (now - lastDeltaTick >= 500ULL)) {
+        } else if (isActive && (now - lastDeltaTick >= 2500ULL)) {
             lastDeltaTick = now;
             svc::ScanAndInjectNewGuiProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);

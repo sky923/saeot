@@ -2595,43 +2595,6 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, const std::
     return handled;
 }
 
-// Native UIA FocusChanged handler so windowless WinUI 3 / XAML Islands / UWP / WPF controls
-// (which do NOT emit Win32 EVENT_OBJECT_FOCUS!) immediately refresh focusCache!
-class MacInputUiaFocusHandler final : public IUIAutomationFocusChangedEventHandler {
-public:
-    explicit MacInputUiaFocusHandler(DWORD workerTid) noexcept : m_workerTid(workerTid) {}
-
-    void Deactivate() noexcept { m_active.store(false, std::memory_order_release); }
-
-    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
-        if (!ppv) return E_INVALIDARG;
-        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(IUIAutomationFocusChangedEventHandler))) {
-            *ppv = static_cast<IUIAutomationFocusChangedEventHandler*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *ppv = nullptr;
-        return E_NOINTERFACE;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override  { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
-    STDMETHODIMP_(ULONG) Release() override {
-        const ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
-        if (r == 0) delete this;
-        return r;
-    }
-    STDMETHODIMP HandleFocusChangedEvent(IUIAutomationElement*) override {
-        if (m_active.load(std::memory_order_acquire) && m_workerTid != 0) {
-            PostThreadMessageW(m_workerTid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
-        }
-        return S_OK;
-    }
-
-private:
-    volatile LONG     m_ref = 1;
-    DWORD             m_workerTid = 0;
-    std::atomic<bool> m_active{ true };
-};
-
 } // namespace
 
 // ============================================================================
@@ -2806,11 +2769,15 @@ struct MacInputEngine::Impl {
             }
         }
 
+        bool subwordEnabled = false;
+        MacInputTriggerKey subwordTrig = MacInputTriggerKey::CapsLock;
         MacSubwordVsCodeMode curVsCodeMode = MacSubwordVsCodeMode::AutoHybrid;
         {
             std::lock_guard<std::mutex> lock(cfgMutex);
             next.fgExcludedChars   = ContainsProcName(rtCfg.charsExcluded, next.fgProcLower);
             next.fgExcludedSubword = ContainsProcName(rtCfg.subwordExcluded, next.fgProcLower);
+            subwordEnabled         = rtCfg.subwordNavEnabled;
+            subwordTrig            = rtCfg.effSubwordTrigger;
             curVsCodeMode          = rtCfg.subwordVsCodeMode;
         }
 
@@ -2824,8 +2791,21 @@ struct MacInputEngine::Impl {
             next.fgJetBrainsBridgeLinked = IsJetBrainsProcessBridgeRegistered(next.fgProcLower);
         }
 
-        // Probe editable / text-pattern capability for subword navigation
-        if (!next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && !next.fgIsJetBrainsIde && fg) {
+        // Probe editable / text-pattern capability for subword navigation.
+        // CRITICAL PERFORMANCE FIX:
+        // Never invoke cross-process UIA GetFocusedElement() passively on every focus change when:
+        //  1) Subword navigation is disabled, OR
+        //  2) The active trigger is CapsLock / RightCtrl (which NEVER conflict with browser Alt+Left/Right
+        //     and ALWAYS probe live focus on the actual subword keypress!), OR
+        //  3) The foreground app is a Windows 11 XAML Settings/Shell host (SystemSettings.exe,
+        //     ApplicationFrameHost.exe, ShellHost.exe, etc.), where passive UIA queries force
+        //     heavy accessibility tree construction during Settings/Display page transitions!
+        const bool needPassiveUiaNonEditProbe =
+            subwordEnabled &&
+            (subwordTrig == MacInputTriggerKey::LeftAlt || subwordTrig == MacInputTriggerKey::RightAlt) &&
+            !IsWindowsShellXamlSystemAppName(next.fgProcLower);
+
+        if (subwordEnabled && !next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && !next.fgIsJetBrainsIde && fg) {
             DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
             GUITHREADINFO gti{};
             gti.cbSize = sizeof(gti);
@@ -2834,7 +2814,7 @@ struct MacInputEngine::Impl {
                 next.focusIsPassword      = IsClassicWin32EditClass(gti.hwndFocus) && IsClassicEditPassword(gti.hwndFocus);
                 next.focusSupportsSubword = !next.focusIsPassword;
                 next.focusKnownNonEdit    = false;
-            } else if (uia) {
+            } else if (uia && needPassiveUiaNonEditProbe) {
                 IUIAutomationElement* elem = nullptr;
                 if (SUCCEEDED(uia->GetFocusedElement(&elem)) && elem) {
                     BOOL isPw = FALSE;
@@ -3270,18 +3250,20 @@ struct MacInputEngine::Impl {
 
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         IUIAutomation* uia = nullptr;
-        MacInputUiaFocusHandler* uiaFocusHandler = nullptr;
-        if (SUCCEEDED(hrCom) || hrCom == RPC_E_CHANGED_MODE) {
-            if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                           IID_PPV_ARGS(&uia))) && uia) {
-                uiaFocusHandler = new MacInputUiaFocusHandler(GetCurrentThreadId());
-                if (FAILED(uia->AddFocusChangedEventHandler(nullptr, uiaFocusHandler))) {
-                    uiaFocusHandler->Release();
-                    uiaFocusHandler = nullptr;
-                }
+        auto ensureUiaInitialized = [&]() -> IUIAutomation* {
+            if (!uia && (SUCCEEDED(hrCom) || hrCom == RPC_E_CHANGED_MODE)) {
+                CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia));
             }
-        }
+            return uia;
+        };
 
+        // CRITICAL WINDOWS 11 PERFORMANCE FIX:
+        // NEVER register global IUIAutomation::AddFocusChangedEventHandler()! A single out-of-process
+        // global UIA FocusChanged subscriber forces Windows 11 XAML (SystemSettings.exe, explorer.exe,
+        // ShellHost.exe) and Chromium/Electron across the ENTIRE desktop to permanently spin up their
+        // full accessibility trees on every click and page transition!
+        // Instead, rely on lightweight Win32 EVENT_SYSTEM_FOREGROUND + EVENT_OBJECT_FOCUS (zero UIA
+        // activation!) and initialize IUIAutomation strictly on demand when a shortcut is actually used.
         HWINEVENTHOOK hEvFg = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
             nullptr, OnFocusWinEvent, 0, 0,
@@ -3295,8 +3277,8 @@ struct MacInputEngine::Impl {
         HANDLE hTsfMap = CreateOrOpenTsfReadIpcMapping(/*createIfMissing=*/true, &tsfIpc);
         const UINT wmTsfQuery = RegisterWindowMessageW(kTsfReadQueryMessageName);
 
-        // Populate initial focus cache immediately
-        RefreshFocusCacheOnWorker(uia);
+        // Populate initial focus cache immediately (zero UIA unless Alt-trigger subword needs it)
+        RefreshFocusCacheOnWorker(nullptr);
 
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -3304,7 +3286,14 @@ struct MacInputEngine::Impl {
                 // Coalesce rapid focus bursts
                 MSG peek{};
                 while (PeekMessageW(&peek, nullptr, WM_MACINPUT_REFRESH_FOCUS, WM_MACINPUT_REFRESH_FOCUS, PM_REMOVE)) {}
-                RefreshFocusCacheOnWorker(uia);
+                bool wantPassiveUia = false;
+                {
+                    std::lock_guard<std::mutex> lock(cfgMutex);
+                    wantPassiveUia = rtCfg.subwordNavEnabled &&
+                                     (rtCfg.effSubwordTrigger == MacInputTriggerKey::LeftAlt ||
+                                      rtCfg.effSubwordTrigger == MacInputTriggerKey::RightAlt);
+                }
+                RefreshFocusCacheOnWorker(wantPassiveUia ? ensureUiaInitialized() : nullptr);
             } else if (msg.message == WM_MACINPUT_WORK) {
                 for (;;) {
                     InputWorkItem item{};
@@ -3325,7 +3314,7 @@ struct MacInputEngine::Impl {
                         SendIdeBridgeKeyWork(item);
                     } else if (item.kind == WorkKind::SendUnicodeChar) {
                         if (item.verifyLiveFocus) {
-                            RefreshFocusCacheOnWorker(uia);
+                            RefreshFocusCacheOnWorker(nullptr);
                         }
                         CachedFocusState liveFocus{};
                         {
@@ -3340,7 +3329,9 @@ struct MacInputEngine::Impl {
                                 AppendKeyInput(replay, item.origVk, true,  item.origIsExt);
                                 SendInput(static_cast<UINT>(replay.size()), replay.data(), sizeof(INPUT));
                             }
-                        } else if (!TryPasteTransparentPngInGoogleDocs(uia, item, liveFocus.fgProcLower, physLShiftDown, physRShiftDown)) {
+                        } else if (!TryPasteTransparentPngInGoogleDocs(
+                                       item.googleDocsPngPaste ? ensureUiaInitialized() : nullptr,
+                                       item, liveFocus.fgProcLower, physLShiftDown, physRShiftDown)) {
                             SendUnicodeCharWork(item);
                         }
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {
@@ -3348,7 +3339,7 @@ struct MacInputEngine::Impl {
                         lastSyntheticArrowTick = GetTickCount64();
                     } else if (item.kind == WorkKind::SubwordNavigate) {
                         if (item.verifyLiveFocus) {
-                            RefreshFocusCacheOnWorker(uia);
+                            RefreshFocusCacheOnWorker(nullptr);
                             CachedFocusState lf{};
                             {
                                 std::lock_guard<std::mutex> lock(focusMutex);
@@ -3429,7 +3420,7 @@ struct MacInputEngine::Impl {
                                         std::lock_guard<std::mutex> lock(focusMutex);
                                         liveFgProc = focusCache.fgProcLower;
                                     }
-                                    done = TrySubwordViaUia(uia, item, liveFgProc, wasPassword);
+                                    done = TrySubwordViaUia(ensureUiaInitialized(), item, liveFgProc, wasPassword);
                                 }
                                 if (done) {
                                     lastSyntheticArrowTick = GetTickCount64();
@@ -3457,12 +3448,6 @@ struct MacInputEngine::Impl {
 
         if (hEvFocus) UnhookWinEvent(hEvFocus);
         if (hEvFg)    UnhookWinEvent(hEvFg);
-        if (uiaFocusHandler) {
-            uiaFocusHandler->Deactivate();
-            if (uia) uia->RemoveFocusChangedEventHandler(uiaFocusHandler);
-            uiaFocusHandler->Release();
-            uiaFocusHandler = nullptr;
-        }
         if (uia)      uia->Release();
         if (SUCCEEDED(hrCom)) CoUninitialize();
         workerThreadId.store(0, std::memory_order_release);

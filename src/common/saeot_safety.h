@@ -171,6 +171,17 @@ public:
         SaeotChromiumBoostMode boostMode = kChromiumBoostOff);
     static bool ApplyMacOSFriendlyDesktopSmoothing();
 
+    // Lightweight hot-plug sync for multi-monitor (dual/triple/quad/N-monitor) WM_DISPLAYCHANGE:
+    // backs up and updates ONLY HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*> for currently
+    // attached monitors without firing SPIF_SENDCHANGE or HWND_BROADCAST storms.
+    static bool SyncAvalonDisplaysForTopologyChange(
+        const SaeotConfig& cfg,
+        SaeotChromiumBoostMode boostMode = kChromiumBoostOff);
+
+    // Pure exact comma-delimited token check for [Avalon] Displays CSV lists (prevents
+    // substring collisions such as "DISPLAY10" matching "DISPLAY1" on multi-monitor rigs).
+    static bool ContainsDisplayTokenInCsv(const std::wstring& csv, const std::wstring& token) noexcept;
+
     // Applies (or restores when disabled) OS-level Legacy Windows UI font substitution:
     //   1. HKCU\Control Panel\Desktop\WindowMetrics via SPI_SETNONCLIENTMETRICS / SPI_SETICONTITLELOGFONT
     //   2. HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI, etc.)

@@ -1032,13 +1032,34 @@ static constexpr const wchar_t* kAvalonValueNames[] = {
     L"TextContrastLevel"
 };
 
+static BOOL CALLBACK CollectMonitorDeviceNameProc(HMONITOR hMon, HDC, LPRECT, LPARAM lParam) {
+    auto* names = reinterpret_cast<std::set<std::wstring>*>(lParam);
+    if (!names || !hMon) return TRUE;
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(hMon, &mi) && mi.szDevice[0] != L'\0') {
+        std::wstring dev(mi.szDevice);
+        if (dev.rfind(L"\\\\.\\", 0) == 0) {
+            dev = dev.substr(4);
+        }
+        if (!dev.empty()) {
+            names->insert(std::move(dev));
+        }
+    }
+    return TRUE;
+}
+
 static std::vector<std::wstring> EnumerateTargetAvalonDisplays() {
     std::set<std::wstring> names;
 
-    // 1. Active Windows display devices (e.g. \\.\DISPLAY1 -> DISPLAY1)
+    // 1. Enumerate every live desktop HMONITOR (supports dual, triple, quad, 6+, DisplayLink, MST & virtual displays
+    //    even when adapter indices are non-contiguous such as DISPLAY1, DISPLAY4, DISPLAY7, DISPLAY8!).
+    EnumDisplayMonitors(nullptr, nullptr, CollectMonitorDeviceNameProc, reinterpret_cast<LPARAM>(&names));
+
+    // 2. Also scan Windows display devices up to 64 adapters (e.g. \\.\DISPLAY1 -> DISPLAY1)
     DISPLAY_DEVICEW dd{};
     dd.cb = sizeof(dd);
-    for (DWORD idx = 0; idx < 16 && EnumDisplayDevicesW(nullptr, idx, &dd, 0); ++idx) {
+    for (DWORD idx = 0; idx < 64 && EnumDisplayDevicesW(nullptr, idx, &dd, 0); ++idx) {
         if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || idx == 0) {
             std::wstring dev(dd.DeviceName);
             if (dev.rfind(L"\\\\.\\", 0) == 0) {
@@ -1052,11 +1073,11 @@ static std::vector<std::wstring> EnumerateTargetAvalonDisplays() {
         dd.cb = sizeof(dd);
     }
 
-    // 2. Any pre-existing Avalon.Graphics display subkeys (e.g. DISPLAY1, DISPLAY2)
+    // 3. Any pre-existing Avalon.Graphics display subkeys (up to 128 historical docked/multi-monitor entries)
     HKEY hAvalon = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kAvalonRootPath, 0, KEY_READ, &hAvalon) == ERROR_SUCCESS) {
         wchar_t subName[128]{};
-        for (DWORD idx = 0; idx < 32; ++idx) {
+        for (DWORD idx = 0; idx < 128; ++idx) {
             DWORD len = _countof(subName);
             if (RegEnumKeyExW(hAvalon, idx, subName, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
                 break;
@@ -1072,6 +1093,33 @@ static std::vector<std::wstring> EnumerateTargetAvalonDisplays() {
     // when primary monitor enumeration is virtualized or reconnected!
     names.insert(L"DISPLAY1");
     return std::vector<std::wstring>(names.begin(), names.end());
+}
+
+bool NativeRegistryGuard::ContainsDisplayTokenInCsv(const std::wstring& csv, const std::wstring& token) noexcept {
+    if (csv.empty() || token.empty()) return false;
+    size_t tBegin = 0;
+    size_t tEnd = token.size();
+    while (tBegin < tEnd && (token[tBegin] == L' ' || token[tBegin] == L'\t')) ++tBegin;
+    while (tEnd > tBegin && (token[tEnd - 1u] == L' ' || token[tEnd - 1u] == L'\t')) --tEnd;
+    const size_t tLen = tEnd - tBegin;
+    if (tLen == 0) return false;
+
+    size_t pos = 0;
+    while (pos < csv.size()) {
+        size_t comma = csv.find(L',', pos);
+        size_t segStart = pos;
+        size_t segEnd = (comma == std::wstring::npos) ? csv.size() : comma;
+        while (segStart < segEnd && (csv[segStart] == L' ' || csv[segStart] == L'\t')) ++segStart;
+        while (segEnd > segStart && (csv[segEnd - 1u] == L' ' || csv[segEnd - 1u] == L'\t')) --segEnd;
+        if (segEnd > segStart) {
+            const size_t len = segEnd - segStart;
+            if (len == tLen && _wcsnicmp(csv.c_str() + segStart, token.c_str() + tBegin, len) == 0) {
+                return true;
+            }
+        }
+        pos = (comma == std::wstring::npos) ? csv.size() : (comma + 1u);
+    }
+    return false;
 }
 
 static void BackupSingleAvalonDisplay(const std::wstring& display, const std::wstring& backupPath) {
@@ -1104,14 +1152,16 @@ static void BackupSingleAvalonDisplay(const std::wstring& display, const std::ws
         RegCloseKey(hDisp);
     }
 
-    // Track display list in [Avalon] Displays=...
-    wchar_t existingList[1024]{};
-    GetPrivateProfileStringW(L"Avalon", L"Displays", L"", existingList, _countof(existingList), backupPath.c_str());
-    std::wstring listStr(existingList);
-    if (listStr.find(display) == std::wstring::npos) {
-        if (!listStr.empty()) listStr += L",";
-        listStr += display;
-        WritePrivateProfileStringW(L"Avalon", L"Displays", listStr.c_str(), backupPath.c_str());
+    // Track display list in [Avalon] Displays=... with exact comma-token matching (prevents
+    // "DISPLAY10" from falsely matching "DISPLAY1" on multi-monitor / docked setups!).
+    std::wstring existingList(4096u, L'\0');
+    DWORD got = GetPrivateProfileStringW(L"Avalon", L"Displays", L"", existingList.data(),
+        static_cast<DWORD>(existingList.size()), backupPath.c_str());
+    existingList.resize(got);
+    if (!NativeRegistryGuard::ContainsDisplayTokenInCsv(existingList, display)) {
+        if (!existingList.empty()) existingList += L",";
+        existingList += display;
+        WritePrivateProfileStringW(L"Avalon", L"Displays", existingList.c_str(), backupPath.c_str());
     }
 }
 
@@ -1554,6 +1604,36 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing() {
     return ApplyMacOSFriendlyDesktopSmoothing(cfg, gen.chromiumBoostMode);
 }
 
+bool NativeRegistryGuard::SyncAvalonDisplaysForTopologyChange(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode)
+{
+    if (cfg.renderMode == kRenderModeWindowsNative || cfg.forceDisableClearType == 0) {
+        return false;
+    }
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 3000);
+    const AvalonDisplayParams p = ComputeAvalonParamsForConfig(cfg, boostMode);
+    const auto displays = EnumerateTargetAvalonDisplays();
+    const std::wstring backupPath = GetRegistryBackupPath();
+
+    for (const auto& disp : displays) {
+        BackupSingleAvalonDisplay(disp, backupPath);
+        std::wstring subPath = std::wstring(kAvalonRootPath) + L"\\" + disp;
+        HKEY hDisp = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subPath.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hDisp, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(hDisp, L"GammaLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.gammaLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"EnhancedContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.enhancedContrastLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"GrayscaleEnhancedContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.grayscaleEnhancedContrastLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"ClearTypeLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.clearTypeLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"PixelStructure", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.pixelStructure), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"TextContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.textContrastLevel), sizeof(DWORD));
+            RegCloseKey(hDisp);
+        }
+    }
+    MirrorBackupToSystemPathLocked(backupPath);
+    return true;
+}
+
 bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
     ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
     std::wstring backupPath = GetRegistryBackupPath();
@@ -1569,10 +1649,11 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
         smoothingGamma  = SanitizeFontSmoothingContrast(GetPrivateProfileIntW(L"Desktop", L"FontSmoothingGamma", kDefaultFontSmoothingContrast, backupPath.c_str()));
         smoothingOrient = SanitizeFontSmoothingOrientation(GetPrivateProfileIntW(L"Desktop", L"FontSmoothingOrientation", 1, backupPath.c_str()));
 
-        // Restore exact backed-up Avalon.Graphics display subkeys/values
-        wchar_t dispListBuf[1024]{};
-        GetPrivateProfileStringW(L"Avalon", L"Displays", L"", dispListBuf, _countof(dispListBuf), backupPath.c_str());
-        std::wstring dispList(dispListBuf);
+        // Restore exact backed-up Avalon.Graphics display subkeys/values (supports dual/triple/quad/N displays)
+        std::wstring dispList(4096u, L'\0');
+        DWORD dispGot = GetPrivateProfileStringW(L"Avalon", L"Displays", L"", dispList.data(),
+            static_cast<DWORD>(dispList.size()), backupPath.c_str());
+        dispList.resize(dispGot);
         size_t pos = 0;
         while (pos < dispList.size()) {
             size_t comma = dispList.find(L',', pos);

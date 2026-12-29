@@ -98,18 +98,7 @@ static void ResolveNtdllLoaderLockApisOnce() noexcept {
 }
 
 static void WaitForLoaderLockDrain() noexcept {
-    // Acquire and immediately release the OS loader lock WITHOUT holding g_lazyHookMutex.
-    // This guarantees any in-progress LdrLoadDll + DllMain routines (including our own
-    // remote LoadLibraryW("saeot_hook*.dll") thread and Office App-V delay-loads!) have
-    // completely exited ntdll!LdrpLoaderLock before we probe DWrite or call MH_ApplyQueued!
-    ResolveNtdllLoaderLockApisOnce();
-    if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) {
-        ULONG disposition = 0;
-        PVOID cookie = nullptr;
-        if (g_pLdrLockLoaderLock(0, &disposition, &cookie) == 0 && disposition == kLdrLockDispositionAcquired) {
-            g_pLdrUnlockLoaderLock(0, cookie);
-        }
-    }
+    WaitForOsLoaderLockDrain();
 }
 
 static uint64_t QueryCurrentProcessUptimeMs() noexcept {
@@ -130,7 +119,9 @@ static uint64_t QueryCurrentProcessUptimeMs() noexcept {
 static void QueueDeferredLazyHookWorker() noexcept;
 
 static bool AnyLazyFontModuleNeedsHook() noexcept {
-    const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun();
+    const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi() &&
+                          !IsCurrentProcessOfficeClickToRun() &&
+                          !IsCurrentProcessWindowsShellXamlHost();
     return
         (!IsDirectWriteHookInstalled()     && GetModuleHandleW(L"dwrite.dll")     != nullptr) ||
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
@@ -184,7 +175,9 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         InstallDirectWriteHooks();
         queuedAny = true;
     }
-    if (!IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() &&
+    if (!IsCurrentProcessSafeFontOnlyUi() &&
+        !IsCurrentProcessOfficeClickToRun() &&
+        !IsCurrentProcessWindowsShellXamlHost() &&
         !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
         RetainHookedModuleRef(L"d2d1.dll");
         InstallDirect2DHooks();
@@ -312,7 +305,10 @@ static VOID CALLBACK OnLdrDllNotification(
     } else if (eqI(L"dwritecore.dll")) {
         needLazyHook = !IsDirectWriteCoreHookInstalled();
     } else if (eqI(L"d2d1.dll")) {
-        needLazyHook = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() && !IsDirect2DHookInstalled();
+        needLazyHook = !IsCurrentProcessSafeFontOnlyUi() &&
+                       !IsCurrentProcessOfficeClickToRun() &&
+                       !IsCurrentProcessWindowsShellXamlHost() &&
+                       !IsDirect2DHookInstalled();
     } else if (eqI(L"gdiplus.dll")) {
         needLazyHook = !IsGdiPlusHookInstalled();
     } else if (eqI(L"freetype.dll") || eqI(L"freetype6.dll") ||
@@ -536,13 +532,13 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // the 3 non-font hook layers (Direct2D DXGI surface hooks, CreateProcessW APC, Titlebar overlay)
     // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
     const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
-    // Office Click-to-Run / App-V / Microsoft Detours compatibility profile (Excel, Word, PowerPoint,
-    // Outlook, OneNote, Access, Publisher, Visio, Project):
-    // AppVIsvSubsystems*.dll detours CreateProcessW/A, LoadLibraryExW, and CreateWindowExW/A via
-    // Microsoft Detours (.detourc) and Office draws its own CSD ribbon titlebar. Keeping GDI +
-    // DirectWrite + Direct2D + GDI+ font hooks 100% ACTIVE while skipping CreateProcess, LoadLibraryExW
-    // (relying cleanly on official ntdll!LdrRegisterDllNotification), CreateWindowEx/AutoGdiScaling,
-    // and Titlebar hooks eliminates crashes & Safe Mode prompts while delivering full macOS rendering!
+    // Windows 11 modern XAML/UWP system shell & Settings hosts (SystemSettings.exe, ApplicationFrameHost.exe,
+    // ShellHost.exe, ShellExperienceHost.exe, StartMenuExperienceHost.exe, SearchHost.exe, TextInputHost.exe):
+    // XAML text already flows through DirectWrite (CreateGlyphRunAnalysis + CreateRenderingParams + dlig guard).
+    // Skipping Direct2D DXGI runtime hooks, inline LoadLibraryExW (relying cleanly on LdrRegisterDllNotification),
+    // CreateProcess APC, and Win32 Titlebar overlays eliminates Display Settings / SettingsHandlers_Display.dll
+    // hangs across dual/triple/quad+ mixed-DPI monitors while keeping macOS DirectWrite/GDI/GDI+ rendering 100% active!
+    const bool winShellXamlHost = !standaloneMode && IsCurrentProcessWindowsShellXamlHost();
     const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
 
     // Ultra-lightweight Console-Only Mode for interactive Windows PowerShell 5.1 (`powershell.exe`):
@@ -653,24 +649,25 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     RetainHookedModuleRef(L"uxtheme.dll");
     RetainHookedModuleRef(L"dwrite.dll");
     RetainHookedModuleRef(L"DWriteCore.dll");
-    if (!safeFontOnly && !officeClickToRun) RetainHookedModuleRef(L"d2d1.dll");
+    if (!safeFontOnly && !officeClickToRun && !winShellXamlHost) RetainHookedModuleRef(L"d2d1.dll");
     RetainHookedModuleRef(L"gdiplus.dll");
     if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
         RetainHookedModuleRef(extFtMod);
     }
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
-    bool d2dOk = (safeFontOnly || officeClickToRun) ? false : InstallDirect2DHooks();
+    bool d2dOk = (safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
     bool ftOk  = InstallExternalFreeTypeHooks();
-    bool tbOk  = (safeFontOnly || officeClickToRun) ? false : InstallTitlebarHooks();
+    bool tbOk  = (safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
-    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun) ? false : InstallProcessHooks(userExclusions);
+    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallProcessHooks(userExclusions);
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus.
-    // Skip in Office Click-to-Run / App-V processes where AppVIsvSubsystems*.dll already detours
-    // LoadLibraryExW; ntdll!LdrRegisterDllNotification catches every delay-loaded DLL with zero conflict!
-    if (!officeClickToRun) {
+    // Skip in Office Click-to-Run / App-V and Windows 11 XAML Settings/Shell hosts (where SettingsHandlers_Display.dll
+    // and WinRT modules load heavily across 70+ threads); ntdll!LdrRegisterDllNotification catches every delay-loaded
+    // DLL outside LdrpLoaderLock with zero contention or deadlock risk!
+    if (!officeClickToRun && !winShellXamlHost) {
         HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
         if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
         if (hKernelBase) {
@@ -713,6 +710,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
                         L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0") +
+                        L", winShellXaml=" + (winShellXamlHost ? L"1" : L"0") +
                         L", officeC2r=" + (officeClickToRun ? L"1" : L"0");
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
     }
@@ -740,7 +738,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     state.SyncEngineConfig();
     if (!standaloneMode) {
-        if (!safeFontOnly && !officeClickToRun) {
+        if (!safeFontOnly && !officeClickToRun && !winShellXamlHost) {
             RefreshCurrentProcessTitlebars();
         }
         RefreshCurrentProcessFontCachesIfNeeded();

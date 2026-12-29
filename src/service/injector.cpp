@@ -25,6 +25,7 @@ struct PidState {
     int       attempts          = 0;
     int       deferredCount     = 0;
     ULONGLONG nextRetryTick     = 0;
+    ULONGLONG lastTreeScanTick  = 0;
     bool      settled           = false;
     bool      isCig             = false;
     bool      isAntiCheatSkip   = false;
@@ -1305,7 +1306,23 @@ void InjectGuiProcessByPid(
         return;
     }
 
-    TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
+    const bool alreadySettledBefore = IsPidSettledOrBackingOff(pid, /*verifyCreateTime=*/true);
+    if (!alreadySettledBefore) {
+        TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
+    }
+
+    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
+    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    {
+        const ULONGLONG nowTick = GetTickCount64();
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        PidState& st = g_pidStates[pid];
+        if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
+            nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
+            return;
+        }
+        st.lastTreeScanTick = nowTick;
+    }
 
     // Discover BOTH:
     //  1. Full process-tree descendants (children AND grandchildren — e.g. P4V -> P4Merge, P4V -> QtWebEngineProcess,
@@ -1503,7 +1520,23 @@ void InjectGuiProcessByPidEarly(
     if (!IsPidStillAlive(pid) || IsProcessSuspendedOrUninitialized(pid)) return;
     if (IsNonRenderingChromiumSubprocessPid(pid)) return;
 
-    TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
+    const bool alreadySettledBefore = IsPidSettledOrBackingOff(pid, /*verifyCreateTime=*/true);
+    if (!alreadySettledBefore) {
+        TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
+    }
+
+    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
+    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    {
+        const ULONGLONG nowTick = GetTickCount64();
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        PidState& st = g_pidStates[pid];
+        if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
+            nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
+            return;
+        }
+        st.lastTreeScanTick = nowTick;
+    }
 }
 
 void ScanAndInjectNewGuiProcesses(
@@ -1538,9 +1571,36 @@ void ScanAndInjectNewGuiProcesses(
     }
     CloseHandle(snap);
 
-    std::vector<DWORD> visConHostList;
-    CollectVisibleConsoleHostPids(visConHostList);
-    std::unordered_set<DWORD> visConHosts(visConHostList.begin(), visConHostList.end());
+    bool anyUnsettledConHost = false;
+    for (const auto& c : candidates) {
+        if (IsConsoleHostProcessName(c.second)) {
+            anyUnsettledConHost = true;
+            break;
+        }
+    }
+    std::unordered_set<DWORD> visConHosts;
+    if (anyUnsettledConHost) {
+        std::vector<DWORD> visConHostList;
+        CollectVisibleConsoleHostPids(visConHostList);
+        visConHosts.insert(visConHostList.begin(), visConHostList.end());
+    }
+
+    auto isDeferredInSweep = [&](DWORD targetPid) -> bool {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        auto it = g_pidStates.find(targetPid);
+        return it != g_pidStates.end() &&
+               it->second.attempts == 0 &&
+               it->second.deferredCount > 0 &&
+               GetTickCount64() < it->second.nextRetryTick;
+    };
+    auto deferSweepOnly = [&](DWORD targetPid, ULONGLONG delayMs) {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        PidState& st = g_pidStates[targetPid];
+        if (st.attempts == 0) {
+            if (st.deferredCount < 1000000) st.deferredCount++;
+            st.nextRetryTick = GetTickCount64() + delayMs;
+        }
+    };
 
     for (const auto& c : candidates) {
         DWORD procSession = 0;
@@ -1555,17 +1615,24 @@ void ScanAndInjectNewGuiProcesses(
         if (IsConsoleHostProcessName(c.second)) {
             if (visConHosts.count(c.first)) {
                 TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            } else {
+                deferSweepOnly(c.first, 5000ULL);
             }
             continue;
         }
 
         // Interactive COM Surrogate host (dllhost.exe — e.g. system Font Installation progress dialog,
         // elevated File Operation progress, Photo Viewer, shell property/security dialogs):
-        // inject ONLY when hosting a known interactive UI AppID or visible UI window, leaving all headless
-        // background COM surrogates untouched with zero backoff penalty!
+        // inject ONLY when hosting a known interactive UI AppID or visible UI window, deferring headless
+        // background COM surrogates for 5s (WinEvent still wakes them immediately if a dialog appears!).
         if (IsComSurrogateProcessName(c.second)) {
+            if (isDeferredInSweep(c.first)) {
+                continue;
+            }
             if (HasVisibleTopLevelWindowForPid(c.first) || IsInteractiveUiComSurrogatePid(c.first)) {
                 TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            } else {
+                deferSweepOnly(c.first, 5000ULL);
             }
             continue;
         }
@@ -1575,8 +1642,13 @@ void ScanAndInjectNewGuiProcesses(
         // inject ONLY in user sessions when hosting a visible UI window or interactive command line,
         // leaving Session-0 /V service, /qn silent installs, and headless custom-action workers untouched!
         if (IsMsiInstallerProcessName(c.second)) {
+            if (isDeferredInSweep(c.first)) {
+                continue;
+            }
             if (HasVisibleTopLevelWindowForPid(c.first) || IsInteractiveMsiInstallerPid(c.first)) {
                 TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            } else {
+                deferSweepOnly(c.first, 5000ULL);
             }
             continue;
         }

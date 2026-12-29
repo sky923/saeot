@@ -30,9 +30,12 @@ constexpr UINT WM_OPEN_PREVIEW_FROM_CLI = WM_APP + 117;
 constexpr UINT WM_TOGGLE_OP_DONE        = WM_APP + 118;
 
 constexpr UINT     kTrayIconId       = 1;
-constexpr UINT_PTR kSyncTimerId      = 10;
-constexpr UINT_PTR kTrayRetryTimerId = 11;
-constexpr UINT_PTR kBgUpdateTimerId  = 12;
+constexpr UINT_PTR kSyncTimerId          = 10;
+constexpr UINT_PTR kTrayRetryTimerId     = 11;
+constexpr UINT_PTR kBgUpdateTimerId      = 12;
+constexpr UINT_PTR kDisplayChangeTimerId = 13;
+constexpr UINT     kDisplayChangeDebounceMs = 1500u;
+std::atomic<bool>  g_avalonDisplaySyncInFlight{ false };
 constexpr int      kHotkeyEmergency  = 9001;
 constexpr wchar_t  kAppUserModelId[] = L"saeot.Desktop";
 
@@ -427,6 +430,28 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 EnsureTrayIconAdded();
                 return 0;
             }
+            if (wParam == kDisplayChangeTimerId) {
+                KillTimer(hwnd, kDisplayChangeTimerId);
+                RebuildTrayStatusIconsIfNeeded(false);
+                if (g_be.shared.IsValid() && g_be.shared.IsRenderingActive()) {
+                    // Signal active hooked processes to adapt their multi-monitor glyph cache capacity
+                    // for the live monitor count (dual/triple/quad/N-monitor) WITHOUT wiping warm glyphs
+                    // and WITHOUT triggering a 7x synchronous HWND_BROADCAST storm (Windows already
+                    // delivers WM_DISPLAYCHANGE & WM_DPICHANGED natively to every window!).
+                    g_be.shared.NotifyDisplayChanged();
+                    const SaeotConfig cfgCopy = g_be.shared.Get()->config;
+                    const SaeotChromiumBoostMode boostCopy = g_be.shared.GetChromiumBoostMode();
+                    if (cfgCopy.forceDisableClearType &&
+                        !g_avalonDisplaySyncInFlight.exchange(true, std::memory_order_acq_rel)) {
+                        std::thread([cfgCopy, boostCopy]() {
+                            NativeRegistryGuard::SyncAvalonDisplaysForTopologyChange(cfgCopy, boostCopy);
+                            g_avalonDisplaySyncInFlight.store(false, std::memory_order_release);
+                        }).detach();
+                    }
+                }
+                if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+                return 0;
+            }
             if (wParam == kBgUpdateTimerId) {
                 KillTimer(hwnd, kBgUpdateTimerId);
                 if (!g_be.bgUpdateChecked) {
@@ -641,18 +666,10 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         case WM_DISPLAYCHANGE: {
-            const ULONGLONG now = GetTickCount64();
-            if (g_be.lastDisplayChangeTick != 0 && now >= g_be.lastDisplayChangeTick &&
-                (now - g_be.lastDisplayChangeTick) < 400ULL) {
-                return 0;
-            }
-            g_be.lastDisplayChangeTick = now;
-            RebuildTrayStatusIconsIfNeeded(false);
-            if (g_be.shared.IsValid() && g_be.shared.IsRenderingActive()) {
-                g_be.shared.NotifyDisplayChanged();
-                BroadcastSystemFontRefresh();
-            }
-            if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+            // Coalesce multi-monitor (dual/triple/quad+) Display Settings / HDR / VRR / hot-plug
+            // WM_DISPLAYCHANGE bursts into a single trailing 1.5s non-blocking update!
+            g_be.lastDisplayChangeTick = GetTickCount64();
+            SetTimer(hwnd, kDisplayChangeTimerId, kDisplayChangeDebounceMs, nullptr);
             return 0;
         }
         case WM_HOTKEY:
@@ -707,6 +724,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             KillTimer(hwnd, kSyncTimerId);
             KillTimer(hwnd, kTrayRetryTimerId);
             KillTimer(hwnd, kBgUpdateTimerId);
+            KillTimer(hwnd, kDisplayChangeTimerId);
             if (g_be.trayIconAdded) {
                 Shell_NotifyIconW(NIM_DELETE, &g_be.nid);
                 g_be.trayIconAdded = false;

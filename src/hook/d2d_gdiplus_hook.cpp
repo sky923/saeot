@@ -187,12 +187,15 @@ static void ConfigureAndHookRenderTarget(ID2D1RenderTarget* rt) {
     //   slot 27 = DrawText, slot 28 = DrawTextLayout, slot 34 = SetTextAntialiasMode
     void** vtbl = *reinterpret_cast<void***>(rt);
     if (vtbl) {
-        std::lock_guard<std::mutex> lock(g_setTextAAMutex);
         bool queuedAny = false;
-        queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
-        queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
-        queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
+        {
+            std::lock_guard<std::mutex> lock(g_setTextAAMutex);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
+        }
         if (queuedAny) {
+            WaitForOsLoaderLockDrain();
             MH_ApplyQueued();
         }
     }
@@ -231,7 +234,10 @@ static void HookD2DDeviceOnce(ID2D1Device* dev) {
         g_targetDevCreateDevCtx = vtbl[4];
         if (MH_CreateHook(g_targetDevCreateDevCtx, reinterpret_cast<void*>(&Hook_DevCreateDeviceContext),
                           reinterpret_cast<void**>(&g_origDevCreateDevCtx)) == MH_OK) {
-            MH_EnableHook(g_targetDevCreateDevCtx);
+            if (MH_QueueEnableHook(g_targetDevCreateDevCtx) == MH_OK) {
+                WaitForOsLoaderLockDrain();
+                MH_ApplyQueued();
+            }
         } else {
             g_targetDevCreateDevCtx = nullptr;
         }
@@ -326,6 +332,7 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
     }
 
     if (queuedAny) {
+        WaitForOsLoaderLockDrain();
         MH_ApplyQueued();
     }
 }

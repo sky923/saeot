@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cstring>
 #include <cwctype>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace saeot {
 
@@ -1604,12 +1607,27 @@ bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
 
+    // Cache (pid -> { nameLower, isAcProtectedPath }) across periodic sweeps so we avoid
+    // calling OpenProcess + QueryFullProcessImageNameW on all 100+ long-lived OS/desktop
+    // processes on every single check — only newly spawned PIDs are probed!
+    struct CachedProcPathCheck {
+        std::wstring nameLower;
+        bool         isProtectedPath = false;
+    };
+    static std::mutex s_acPathCacheMutex;
+    static std::unordered_map<DWORD, CachedProcPathCheck> s_acPathCache;
+
+    std::unordered_set<DWORD> alivePids;
+    alivePids.reserve(256u);
+
     bool found = false;
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (pe.th32ProcessID <= 4) continue;
+            const DWORD pid = pe.th32ProcessID;
+            if (pid <= 4) continue;
+            alivePids.insert(pid);
             const std::wstring nameLower = ToLowerW(pe.szExeFile);
             // Skip idle persistent boot services & tray icons BEFORE path-marker checks so
             // paths like "\Riot Vanguard\vgc.exe" or "\AntiCheatExpert\ace-tray.exe" never
@@ -1629,21 +1647,61 @@ bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc) {
                 break;
             }
             // Check foreground-capable game processes inside protected game directories
-            // only if they are in an interactive user session to keep the scan ultra-fast.
-            DWORD sess = 0;
-            if (ProcessIdToSessionId(pe.th32ProcessID, &sess) && sess != 0) {
-                std::wstring fullPath;
-                if (GetProcessFullImagePath(pe.th32ProcessID, fullPath)) {
-                    if (IsAntiCheatProtectedImagePath(fullPath)) {
-                        if (outMatchedProc) *outMatchedProc = nameLower;
-                        found = true;
-                        break;
-                    }
+            // only if they are in an interactive user session, reusing cached results for known PIDs.
+            bool haveCached = false;
+            bool cachedHit  = false;
+            {
+                std::lock_guard<std::mutex> lock(s_acPathCacheMutex);
+                auto it = s_acPathCache.find(pid);
+                if (it != s_acPathCache.end() && it->second.nameLower == nameLower) {
+                    haveCached = true;
+                    cachedHit  = it->second.isProtectedPath;
                 }
+            }
+            if (haveCached) {
+                if (cachedHit) {
+                    if (outMatchedProc) *outMatchedProc = nameLower;
+                    found = true;
+                    break;
+                }
+                continue;
+            }
+
+            bool isProtected = false;
+            DWORD sess = 0;
+            if (ProcessIdToSessionId(pid, &sess) && sess != 0) {
+                std::wstring fullPath;
+                if (GetProcessFullImagePath(pid, fullPath)) {
+                    isProtected = IsAntiCheatProtectedImagePath(fullPath);
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(s_acPathCacheMutex);
+                if (s_acPathCache.size() > 1024u) {
+                    s_acPathCache.clear();
+                }
+                s_acPathCache[pid] = CachedProcPathCheck{ nameLower, isProtected };
+            }
+            if (isProtected) {
+                if (outMatchedProc) *outMatchedProc = nameLower;
+                found = true;
+                break;
             }
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
+
+    // Prune exited PIDs cleanly when the full snapshot ran to completion
+    if (!found && !alivePids.empty()) {
+        std::lock_guard<std::mutex> lock(s_acPathCacheMutex);
+        for (auto it = s_acPathCache.begin(); it != s_acPathCache.end(); ) {
+            if (alivePids.find(it->first) == alivePids.end()) {
+                it = s_acPathCache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     return found;
 }
 

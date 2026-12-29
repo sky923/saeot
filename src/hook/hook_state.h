@@ -112,6 +112,11 @@ inline constexpr size_t kMinFreeTypeStackHeadroomBytes = 64u * 1024u;
 // small-stack worker threads or deeply nested host call stacks).
 bool HasSufficientStackHeadroom(size_t requiredBytes = kMinFreeTypeStackHeadroomBytes) noexcept;
 
+// Acquires and immediately releases ntdll!LdrpLoaderLock so any concurrent LdrLoadDll/DllMain
+// (e.g. SystemSettings loading SettingsHandlers_Display.dll or GPU UMD DLLs) finishes before
+// MinHook calls SuspendThread inside MH_ApplyQueued(). Caller MUST NOT hold any internal hook mutex!
+void WaitForOsLoaderLockDrain() noexcept;
+
 // Zero-overhead RAII guard that preserves TEB->LastErrorValue across hook bookkeeping.
 // Prevents Windows APIs like TlsGetValue() (which always resets LastError to 0) or
 // internal GetModuleHandleW/GetFileAttributesW probes from breaking callers that check

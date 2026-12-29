@@ -15935,6 +15935,186 @@ static void TestConsoleScintillaSubwordAndMaximizedTitlebar() {
     }
 }
 
+// ============================================================================
+// Test 26: Multi-Monitor (Dual/Triple/Quad/N+) Scalability, Settings/Display Hardening,
+//          SRWLOCK Concurrent Glyph Cache & On-Demand Font Catalog
+// ============================================================================
+static void TestMultiMonitorAndSettingsHardening() {
+    printf("\n[Test 26] Multi-Monitor (Dual/Triple/Quad/N+), Settings Hardening, SRWLOCK Cache & Lazy Catalog\n");
+
+    // 26A. Multi-monitor glyph cache scaling (1 -> 8192, 2 -> 12288, 3 -> 16384, 4 -> 20480, 7+ -> 32768)
+    {
+        const bool scaleOk =
+            ComputeRecommendedGlyphCacheCapacity(0)  == 8192u  &&
+            ComputeRecommendedGlyphCacheCapacity(1)  == 8192u  &&
+            ComputeRecommendedGlyphCacheCapacity(2)  == 12288u &&
+            ComputeRecommendedGlyphCacheCapacity(3)  == 16384u &&
+            ComputeRecommendedGlyphCacheCapacity(4)  == 20480u &&
+            ComputeRecommendedGlyphCacheCapacity(6)  == 28672u &&
+            ComputeRecommendedGlyphCacheCapacity(7)  == 32768u &&
+            ComputeRecommendedGlyphCacheCapacity(12) == 32768u;
+        CHECK(scaleOk,
+              "ComputeRecommendedGlyphCacheCapacity scales cleanly across 1/2/3/4/6/N+ monitors & clamps to [8192, 32768]");
+    }
+
+    // 26B. Exact comma-delimited Avalon display token matching (prevents DISPLAY1 vs DISPLAY10 bug)
+    {
+        const bool csvOk =
+            !NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY10,DISPLAY11", L"DISPLAY1") &&
+             NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY10,DISPLAY11", L"DISPLAY10") &&
+             NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY10,DISPLAY11", L"display11") &&
+             NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY1, DISPLAY2, DISPLAY3, DISPLAY4", L"display3") &&
+            !NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY1, DISPLAY2, DISPLAY3, DISPLAY4", L"DISPLAY5") &&
+            !NativeRegistryGuard::ContainsDisplayTokenInCsv(L"", L"DISPLAY1") &&
+            !NativeRegistryGuard::ContainsDisplayTokenInCsv(L"DISPLAY1", L"");
+        CHECK(csvOk,
+              "NativeRegistryGuard::ContainsDisplayTokenInCsv matches exact multi-monitor tokens without DISPLAY1/DISPLAY10 substring collision");
+    }
+
+    // 26C. Headless Settings/Display brokers excluded & Windows Shell XAML host classifier
+    {
+        const wchar_t* brokers[] = {
+            L"systemsettingsbroker.exe",
+            L"systemsettingsadminflows.exe",
+            L"systemsettingsremovedevice.exe",
+            L"displayswitch.exe"
+        };
+        const auto& builtIns = GetBuiltInExclusionEntries();
+        bool brokersOk = true;
+        for (const wchar_t* b : brokers) {
+            if (!IsMandatoryExcludedProcess(b)) brokersOk = false;
+            bool inBuiltIn = false;
+            for (const auto& e : builtIns) {
+                if (_wcsicmp(e.processName.c_str(), b) == 0) {
+                    inBuiltIn = true;
+                    break;
+                }
+            }
+            if (!inBuiltIn) brokersOk = false;
+        }
+
+        const bool shellXamlOk =
+            IsWindowsShellXamlSystemAppName(L"systemsettings.exe") &&
+            IsWindowsShellXamlSystemAppName(L"SystemSettings.exe") &&
+            IsWindowsShellXamlSystemAppName(L"applicationframehost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"shellhost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"shellexperiencehost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"startmenuexperiencehost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"searchhost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"textinputhost.exe") &&
+            IsWindowsShellXamlSystemAppName(L"widgets.exe") &&
+            IsWindowsShellXamlSystemAppName(L"widgetservice.exe") &&
+            !IsWindowsShellXamlSystemAppName(L"explorer.exe") &&
+            !IsWindowsShellXamlSystemAppName(L"saeot_tray.exe") &&
+            !IsWindowsShellXamlSystemAppName(L"notepad.exe") &&
+            !IsWindowsShellXamlSystemAppName(L"chrome.exe") &&
+            !IsWindowsShellXamlSystemAppName(L"excel.exe");
+
+        CHECK(brokersOk && shellXamlOk,
+              "Headless Settings/Display brokers are mandatory-excluded & Windows Shell XAML host classifier protects SystemSettings/Display cleanly");
+    }
+
+    // 26D. Multi-threaded SRWLOCK concurrent glyph cache stress + topology refresh warm retention
+    {
+        const std::wstring fontPath = FindTestFont();
+        bool srwStressOk = false;
+        if (!fontPath.empty()) {
+            MacOSFreeTypeEngine eng;
+            if (eng.Initialize()) {
+                const uint64_t fKey = 0x26D00001ULL;
+                if (eng.RegisterOrGetFaceFromFile(fKey, fontPath, 0)) {
+                    std::vector<uint32_t> gids;
+                    for (uint32_t cp = L'A'; cp <= L'Z'; ++cp) {
+                        uint32_t g = eng.GetGlyphIndex(fKey, cp);
+                        if (g != 0) gids.push_back(g);
+                    }
+                    for (uint32_t cp = L'0'; cp <= L'9'; ++cp) {
+                        uint32_t g = eng.GetGlyphIndex(fKey, cp);
+                        if (g != 0) gids.push_back(g);
+                    }
+
+                    // Reference rasterizations across 4 simulated monitor DPI sizes (2K/4K/quad)
+                    const float ppems[4] = { 14.0f, 18.0f, 24.0f, 32.0f };
+                    std::vector<int32_t> refAdv(gids.size() * 4u, 0);
+                    for (size_t pi = 0; pi < 4u; ++pi) {
+                        for (size_t gi = 0; gi < gids.size(); ++gi) {
+                            auto g = eng.RasterizeGlyph(fKey, gids[gi], ppems[pi], ppems[pi], 0.25f, kSynthNone, false);
+                            if (g) refAdv[pi * gids.size() + gi] = g->advanceX26_6;
+                        }
+                    }
+
+                    const size_t warmedBefore = eng.GetCachedGlyphCount();
+                    eng.RefreshDisplayTopologyCapacity();
+                    const size_t warmedAfter = eng.GetCachedGlyphCount();
+                    const size_t expectedCap = ComputeRecommendedGlyphCacheCapacity(std::max(1, GetSystemMetrics(SM_CMONITORS)));
+                    const bool warmRetained =
+                        (warmedBefore >= gids.size() * 4u) &&
+                        (warmedAfter == warmedBefore) &&
+                        (eng.GetMaxCachedGlyphCount() == expectedCap);
+
+                    // 8 threads concurrently reading/rasterizing mixed DPIs & phases + hot metadata queries
+                    std::atomic<bool> anyError{ false };
+                    std::vector<std::thread> threads;
+                    threads.reserve(8);
+                    for (int t = 0; t < 8; ++t) {
+                        threads.emplace_back([&, t]() {
+                            for (int iter = 0; iter < 120; ++iter) {
+                                const size_t pi = static_cast<size_t>((t + iter) & 3);
+                                const size_t gi = static_cast<size_t>((t * 7 + iter) % gids.size());
+                                const float fracX = (iter % 4 == 0) ? 0.25f : (static_cast<float>(iter % 4) * 0.25f);
+                                auto g = eng.RasterizeGlyph(fKey, gids[gi], ppems[pi], ppems[pi], fracX, kSynthNone, false);
+                                if (!g || g->advanceX26_6 != refAdv[pi * gids.size() + gi]) {
+                                    anyError.store(true, std::memory_order_relaxed);
+                                    return;
+                                }
+                                if ((iter & 15) == 0) {
+                                    if (!eng.HasFace(fKey) || !eng.GetBlender()) {
+                                        anyError.store(true, std::memory_order_relaxed);
+                                        return;
+                                    }
+                                    if (t == 0) eng.RefreshDisplayTopologyCapacity();
+                                }
+                            }
+                        });
+                    }
+                    for (auto& th : threads) th.join();
+
+                    srwStressOk = warmRetained && !anyError.load(std::memory_order_acquire) &&
+                                  (eng.GetCachedGlyphCount() >= warmedBefore);
+                }
+                eng.Shutdown();
+            }
+        }
+        CHECK(srwStressOk,
+              "SRWLOCK concurrent glyph cache handles 8-thread mixed-DPI stress with deterministic metrics & warm topology refresh retention");
+    }
+
+    // 26E. On-demand lazy GetInstalledFontUnicodeRegions & bulk EnumerateInstalledSystemFontsForRegion parity
+    {
+        InvalidateInstalledFontCatalog();
+        const FontUnicodeRegionMask lazySegoe = GetInstalledFontUnicodeRegions(L"Segoe UI");
+        const FontUnicodeRegionMask missingMask = GetInstalledFontUnicodeRegions(L"__SaeotNonExistentFakeFont_26E__");
+        const auto latinFonts = EnumerateInstalledSystemFontsForRegion(FontUnicodeRegion::LatinBasic, false);
+        const FontUnicodeRegionMask bulkSegoe = GetInstalledFontUnicodeRegions(L"Segoe UI");
+
+        bool foundStandardLatin = false;
+        for (const auto& f : latinFonts) {
+            if (_wcsicmp(f.c_str(), L"Segoe UI") == 0 || _wcsicmp(f.c_str(), L"Arial") == 0) {
+                foundStandardLatin = true;
+                break;
+            }
+        }
+        const bool lazyParityOk =
+            ((lazySegoe & FontRegionBit(FontUnicodeRegion::LatinBasic)) != 0u) &&
+            (missingMask == 0u) &&
+            (lazySegoe == bulkSegoe) &&
+            !latinFonts.empty() &&
+            foundStandardLatin;
+        CHECK(lazyParityOk,
+              "Lazy single-font GetInstalledFontUnicodeRegions matches full EnumerateInstalledSystemFontsForRegion after catalog invalidation");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -16203,6 +16383,7 @@ int main(int argc, char** argv) {
     TestMonospaceSymbolFittingAndTerminalCaretParity();
     TestWinPowerShellPsReadLineCaretDriftCompat();
     TestConsoleScintillaSubwordAndMaximizedTitlebar();
+    TestMultiMonitorAndSettingsHardening();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
