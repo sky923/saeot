@@ -151,7 +151,8 @@ bool RenderSaeotTrayIconBGRA(
     int sizePx,
     bool darkTaskbar,
     TrayIconRenderMode mode,
-    std::vector<uint8_t>& outBgra) noexcept
+    std::vector<uint8_t>& outBgra,
+    bool errorBadge) noexcept
 {
     if (sizePx < 12 || sizePx > 256) {
         return false;
@@ -202,104 +203,181 @@ bool RenderSaeotTrayIconBGRA(
                     p[3] = a;
                 }
             }
-            return true;
-        }
+        } else {
+            // --- PAUSED / STOPPED: Authentic RGB LCD ClearType Subpixel Fringing (3-tap FIR) ---
+            constexpr int kSsX = 6;
+            constexpr int kSsY = 4;
+            const int mw = sizePx * kSsX;
+            const int mh = sizePx * kSsY;
+            std::vector<float> mask;
+            RasterizeOtMask(mw, mh, halfStroke, mask);
 
-        // --- PAUSED / STOPPED: Authentic RGB LCD ClearType Subpixel Fringing (3-tap FIR) ---
-        constexpr int kSsX = 6;
-        constexpr int kSsY = 4;
-        const int mw = sizePx * kSsX;
-        const int mh = sizePx * kSsY;
-        std::vector<float> mask;
-        RasterizeOtMask(mw, mh, halfStroke, mask);
+            // Balanced shift clearly recognizable even at 16px without detaching from the stroke
+            const float shiftPx   = 0.96f * (static_cast<float>(sizePx) / 16.0f);
+            const float shiftMask = shiftPx * static_cast<float>(kSsX);
+            const int   halfAp    = std::max(1, static_cast<int>(std::lround(static_cast<float>(kSsX) * 0.20f)));
 
-        // Balanced shift clearly recognizable even at 16px without detaching from the stroke
-        const float shiftPx   = 0.96f * (static_cast<float>(sizePx) / 16.0f);
-        const float shiftMask = shiftPx * static_cast<float>(kSsX);
-        const int   halfAp    = std::max(1, static_cast<int>(std::lround(static_cast<float>(kSsX) * 0.20f)));
-
-        auto sampleSub = [&](float cxMask, int py) noexcept -> float {
-            float sum = 0.0f;
-            int cnt = 0;
-            const int xStart = static_cast<int>(std::lround(cxMask)) - halfAp;
-            const int xEnd   = static_cast<int>(std::lround(cxMask)) + halfAp;
-            for (int sy = 0; sy < kSsY; ++sy) {
-                const float* row = mask.data() + static_cast<size_t>(py * kSsY + sy) * static_cast<size_t>(mw);
-                for (int mx = xStart; mx <= xEnd; ++mx) {
-                    if (mx >= 0 && mx < mw) {
-                        sum += row[mx];
+            auto sampleSub = [&](float cxMask, int py) noexcept -> float {
+                float sum = 0.0f;
+                int cnt = 0;
+                const int xStart = static_cast<int>(std::lround(cxMask)) - halfAp;
+                const int xEnd   = static_cast<int>(std::lround(cxMask)) + halfAp;
+                for (int sy = 0; sy < kSsY; ++sy) {
+                    const float* row = mask.data() + static_cast<size_t>(py * kSsY + sy) * static_cast<size_t>(mw);
+                    for (int mx = xStart; mx <= xEnd; ++mx) {
+                        if (mx >= 0 && mx < mw) {
+                            sum += row[mx];
+                        }
+                        ++cnt;
                     }
-                    ++cnt;
+                }
+                return (cnt > 0) ? (sum / static_cast<float>(cnt)) : 0.0f;
+            };
+
+            // Authentic RGB LCD polarity:
+            //   Dark taskbar (white ink): Left edge = Cyan (#00DAFF), Right edge = Coral-Orange (#FF441C)
+            //   Light taskbar (dark ink): Left edge = Vermilion-Orange (#FF3A0C), Right edge = Azure-Cyan (#0080FF)
+            const std::array<float, 3> coreRGB  = darkTaskbar ? std::array<float, 3>{ 244.0f, 247.0f, 252.0f }
+                                                              : std::array<float, 3>{  28.0f,  28.0f,  32.0f };
+            const std::array<float, 3> leftRGB  = darkTaskbar ? std::array<float, 3>{   0.0f, 218.0f, 255.0f }
+                                                              : std::array<float, 3>{ 255.0f,  58.0f,  12.0f };
+            const std::array<float, 3> rightRGB = darkTaskbar ? std::array<float, 3>{ 255.0f,  68.0f,  28.0f }
+                                                              : std::array<float, 3>{   0.0f, 128.0f, 255.0f };
+
+            constexpr float kKeep  = 0.80f;
+            constexpr float kBleed = 1.0f - kKeep;
+            const float dim = (mode == TrayIconRenderMode::Stopped) ? 0.86f : 0.94f;
+
+            for (int y = 0; y < sizePx; ++y) {
+                for (int x = 0; x < sizePx; ++x) {
+                    const float cxMask = (static_cast<float>(x) + 0.5f) * static_cast<float>(kSsX);
+
+                    // 2-tap continuous subpixel sampling so chromatic fringe swells cleanly from the edge
+                    const float rawR = std::max(
+                        sampleSub(cxMask - shiftMask, y),
+                        sampleSub(cxMask - shiftMask * 0.52f, y) * 0.92f);
+                    const float rawG = sampleSub(cxMask, y);
+                    const float rawB = std::max(
+                        sampleSub(cxMask + shiftMask, y),
+                        sampleSub(cxMask + shiftMask * 0.52f, y) * 0.92f);
+
+                    // Natural 3-tap ClearType LCD FIR color-balance filter
+                    const float cR = kKeep * rawR + kBleed * rawG;
+                    const float cG = (kBleed * 0.5f) * rawR + (1.0f - kBleed) * rawG + (kBleed * 0.5f) * rawB;
+                    const float cB = kBleed * rawG + kKeep * rawB;
+
+                    // Pure directional edge signals: strictly 0 on horizontal strokes and inside solid stems
+                    const float rawL     = std::max(0.0f, cB - cR);
+                    const float rawRight = std::max(0.0f, cR - cB);
+
+                    const float fL   = (rawL > 0.01f)     ? std::pow(rawL, 0.76f)     : 0.0f;
+                    const float fR   = (rawRight > 0.01f) ? std::pow(rawRight, 0.76f) : 0.0f;
+                    const float fMax = std::max(fL, fR);
+
+                    const float coreA   = std::min(1.0f, cG * 0.88f);
+                    const float fringeA = std::min(1.0f, fMax * 0.94f);
+                    const float unionA  = (1.0f - (1.0f - coreA) * (1.0f - fringeA)) * dim;
+                    if (unionA < 0.015f) continue;
+
+                    const float wCore = coreA * (1.0f - 0.50f * fMax);
+                    const float wL    = fL * 1.48f;
+                    const float wR    = fR * 1.48f;
+                    const float wSum  = wCore + wL + wR;
+                    if (wSum <= 1e-6f) continue;
+
+                    const float outR = (coreRGB[0] * wCore + leftRGB[0] * wL + rightRGB[0] * wR) / wSum;
+                    const float outG = (coreRGB[1] * wCore + leftRGB[1] * wL + rightRGB[1] * wR) / wSum;
+                    const float outB = (coreRGB[2] * wCore + leftRGB[2] * wL + rightRGB[2] * wR) / wSum;
+
+                    uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(sizePx) + static_cast<size_t>(x)) * 4u;
+                    p[0] = ToU8(outB);
+                    p[1] = ToU8(outG);
+                    p[2] = ToU8(outR);
+                    p[3] = ToU8(std::min(1.0f, unionA) * 255.0f);
                 }
             }
-            return (cnt > 0) ? (sum / static_cast<float>(cnt)) : 0.0f;
-        };
-
-        // Authentic RGB LCD polarity:
-        //   Dark taskbar (white ink): Left edge = Cyan (#00DAFF), Right edge = Coral-Orange (#FF441C)
-        //   Light taskbar (dark ink): Left edge = Vermilion-Orange (#FF3A0C), Right edge = Azure-Cyan (#0080FF)
-        const std::array<float, 3> coreRGB  = darkTaskbar ? std::array<float, 3>{ 244.0f, 247.0f, 252.0f }
-                                                          : std::array<float, 3>{  28.0f,  28.0f,  32.0f };
-        const std::array<float, 3> leftRGB  = darkTaskbar ? std::array<float, 3>{   0.0f, 218.0f, 255.0f }
-                                                          : std::array<float, 3>{ 255.0f,  58.0f,  12.0f };
-        const std::array<float, 3> rightRGB = darkTaskbar ? std::array<float, 3>{ 255.0f,  68.0f,  28.0f }
-                                                          : std::array<float, 3>{   0.0f, 128.0f, 255.0f };
-
-        constexpr float kKeep  = 0.80f;
-        constexpr float kBleed = 1.0f - kKeep;
-        const float dim = (mode == TrayIconRenderMode::Stopped) ? 0.86f : 0.94f;
-
-        for (int y = 0; y < sizePx; ++y) {
-            for (int x = 0; x < sizePx; ++x) {
-                const float cxMask = (static_cast<float>(x) + 0.5f) * static_cast<float>(kSsX);
-
-                // 2-tap continuous subpixel sampling so chromatic fringe swells cleanly from the edge
-                const float rawR = std::max(
-                    sampleSub(cxMask - shiftMask, y),
-                    sampleSub(cxMask - shiftMask * 0.52f, y) * 0.92f);
-                const float rawG = sampleSub(cxMask, y);
-                const float rawB = std::max(
-                    sampleSub(cxMask + shiftMask, y),
-                    sampleSub(cxMask + shiftMask * 0.52f, y) * 0.92f);
-
-                // Natural 3-tap ClearType LCD FIR color-balance filter
-                const float cR = kKeep * rawR + kBleed * rawG;
-                const float cG = (kBleed * 0.5f) * rawR + (1.0f - kBleed) * rawG + (kBleed * 0.5f) * rawB;
-                const float cB = kBleed * rawG + kKeep * rawB;
-
-                // Pure directional edge signals: strictly 0 on horizontal strokes and inside solid stems
-                const float rawL     = std::max(0.0f, cB - cR);
-                const float rawRight = std::max(0.0f, cR - cB);
-
-                const float fL   = (rawL > 0.01f)     ? std::pow(rawL, 0.76f)     : 0.0f;
-                const float fR   = (rawRight > 0.01f) ? std::pow(rawRight, 0.76f) : 0.0f;
-                const float fMax = std::max(fL, fR);
-
-                const float coreA   = std::min(1.0f, cG * 0.88f);
-                const float fringeA = std::min(1.0f, fMax * 0.94f);
-                const float unionA  = (1.0f - (1.0f - coreA) * (1.0f - fringeA)) * dim;
-                if (unionA < 0.015f) continue;
-
-                const float wCore = coreA * (1.0f - 0.50f * fMax);
-                const float wL    = fL * 1.48f;
-                const float wR    = fR * 1.48f;
-                const float wSum  = wCore + wL + wR;
-                if (wSum <= 1e-6f) continue;
-
-                const float outR = (coreRGB[0] * wCore + leftRGB[0] * wL + rightRGB[0] * wR) / wSum;
-                const float outG = (coreRGB[1] * wCore + leftRGB[1] * wL + rightRGB[1] * wR) / wSum;
-                const float outB = (coreRGB[2] * wCore + leftRGB[2] * wL + rightRGB[2] * wR) / wSum;
-
-                uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(sizePx) + static_cast<size_t>(x)) * 4u;
-                p[0] = ToU8(outB);
-                p[1] = ToU8(outG);
-                p[2] = ToU8(outR);
-                p[3] = ToU8(std::min(1.0f, unionA) * 255.0f);
-            }
         }
 
+        // --- HIGH-VISIBILITY SIGNAL RED (#EF233C) ERROR '!' OVERLAY BADGE ---
+        // Rendered over ANY base icon (preserving razor-sharp Active icon when running!)
+        if (errorBadge) {
+            constexpr int kBadgeSS = 4;
+            const float gridPerPx = 16.0f / static_cast<float>(sizePx);
+            const float subStep   = gridPerPx / static_cast<float>(kBadgeSS);
+
+            // Pixel-grid aligned center (11.5, 11.5) guarantees crisp 1px+ solid white '!' even at 16x16
+            constexpr float kCx       = 11.5f;
+            constexpr float kCy       = 11.5f;
+            constexpr float kDiscR    = 3.55f;
+            constexpr float kCutoutR  = 4.25f;
+
+            for (int y = 0; y < sizePx; ++y) {
+                for (int x = 0; x < sizePx; ++x) {
+                    const float pxCenterX = (static_cast<float>(x) + 0.5f) * gridPerPx;
+                    const float pxCenterY = (static_cast<float>(y) + 0.5f) * gridPerPx;
+                    if (pxCenterX < 6.5f || pxCenterY < 6.5f) continue;
+
+                    float cutoutCov = 0.0f;
+                    float discCov   = 0.0f;
+                    float exclCov   = 0.0f;
+
+                    for (int sy = 0; sy < kBadgeSS; ++sy) {
+                        const float gy = static_cast<float>(y) * gridPerPx + (static_cast<float>(sy) + 0.5f) * subStep;
+                        for (int sx = 0; sx < kBadgeSS; ++sx) {
+                            const float gx = static_cast<float>(x) * gridPerPx + (static_cast<float>(sx) + 0.5f) * subStep;
+                            const float dCenter = std::hypot(gx - kCx, gy - kCy);
+                            if (dCenter <= kCutoutR) cutoutCov += 1.0f;
+                            if (dCenter <= kDiscR) {
+                                discCov += 1.0f;
+                                const float dStem = SdfRoundRect(gx, gy, 10.88f, 9.10f, 1.24f, 2.65f, 0.52f);
+                                const float dDot  = std::hypot(gx - kCx, gy - 13.45f) - 0.68f;
+                                if (dStem <= 0.0f || dDot <= 0.0f) {
+                                    exclCov += 1.0f;
+                                }
+                            }
+                        }
+                    }
+
+                    const float invN = 1.0f / static_cast<float>(kBadgeSS * kBadgeSS);
+                    cutoutCov *= invN;
+                    discCov   *= invN;
+                    exclCov   *= invN;
+                    if (cutoutCov <= 0.0f) continue;
+
+                    uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(sizePx) + static_cast<size_t>(x)) * 4u;
+                    // 1) destination-out cutout ring so the vivid red badge separates cleanly from "옷" strokes
+                    float dstA = (static_cast<float>(p[3]) / 255.0f) * (1.0f - cutoutCov);
+                    float dstB = static_cast<float>(p[0]);
+                    float dstG = static_cast<float>(p[1]);
+                    float dstR = static_cast<float>(p[2]);
+
+                    // 2) source-over composite Signal Red (#EF233C) disc + crisp Pure White (#FFFFFF) '!'
+                    if (discCov > 0.0f) {
+                        const float glyphRatio = std::clamp(exclCov / discCov, 0.0f, 1.0f);
+                        const float srcR = 239.0f * (1.0f - glyphRatio) + 255.0f * glyphRatio;
+                        const float srcG =  35.0f * (1.0f - glyphRatio) + 255.0f * glyphRatio;
+                        const float srcB =  54.0f * (1.0f - glyphRatio) + 255.0f * glyphRatio;
+                        const float srcA = discCov;
+
+                        const float outA = srcA + dstA * (1.0f - srcA);
+                        if (outA > 1e-6f) {
+                            const float invOutA = 1.0f / outA;
+                            p[2] = ToU8((srcR * srcA + dstR * dstA * (1.0f - srcA)) * invOutA);
+                            p[1] = ToU8((srcG * srcA + dstG * dstA * (1.0f - srcA)) * invOutA);
+                            p[0] = ToU8((srcB * srcA + dstB * dstA * (1.0f - srcA)) * invOutA);
+                            p[3] = ToU8(outA * 255.0f);
+                        } else {
+                            p[0] = p[1] = p[2] = p[3] = 0u;
+                        }
+                    } else {
+                        p[3] = ToU8(dstA * 255.0f);
+                        if (p[3] == 0u) p[0] = p[1] = p[2] = 0u;
+                    }
+                }
+            }
+        }
         // --- STOPPED / WARNING: Windows Security style bottom-right compact Amber (#F59E0B) '!' badge ---
-        if (mode == TrayIconRenderMode::Stopped) {
+        else if (mode == TrayIconRenderMode::Stopped) {
             constexpr int kBadgeSS = 4;
             const float gridPerPx = 16.0f / static_cast<float>(sizePx);
             const float subStep   = gridPerPx / static_cast<float>(kBadgeSS);

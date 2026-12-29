@@ -253,6 +253,10 @@ struct MainWindow : MainWindowT<MainWindow> {
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnTraceLogToggled(winrt::Windows::Foundation::IInspectable const&,
                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnErrorNotificationsToggled(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagDetailQuickExcludeClick(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagSelectionChanged(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnDiagSplitGridSizeChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -295,6 +299,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                         winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnApplyToTrayToggled(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenErrorNotificationsToggled(winrt::Windows::Foundation::IInspectable const&,
+                                        winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnStopAllClick(winrt::Windows::Foundation::IInspectable const&,
                         winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenOpenGithubClick(winrt::Windows::Foundation::IInspectable const&,
@@ -336,6 +342,9 @@ private:
     void RefreshLivePreviewBitmap(bool forceRedraw);
     void PopulateEbdtList();
     void PopulateDiagList();
+    void ShowDiagActionFeedback(const std::wstring& msg, const wchar_t* tone);
+    void UpdateDiagDetailQuickExcludeButton();
+    void ExecuteDiagQuickExclude(const std::wstring& procName, const std::wstring& eventName);
     void SelectDiagSubTab(int tabIdx);
     void UpdateDiagTabChrome();
     void StartPerfMonitorIfVisible();

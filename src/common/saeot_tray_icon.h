@@ -17,11 +17,14 @@ enum class TrayIconRenderMode : uint8_t {
 // - sizePx: physical taskbar icon size (16 @ 100%, 20 @ 125%, 24 @ 150%, 32 @ 200%, 48 for balloons)
 // - darkTaskbar: true when Windows taskbar is dark (SystemUsesLightTheme == 0)
 // - mode: Active / Paused / Stopped
+// - errorBadge: when true, overlays a high-visibility signal-red (#EF233C) circular '!' badge in the
+//   bottom-right corner while preserving the full vivid base icon (especially razor-sharp Active white/charcoal).
 bool RenderSaeotTrayIconBGRA(
     int sizePx,
     bool darkTaskbar,
     TrayIconRenderMode mode,
-    std::vector<uint8_t>& outBgra) noexcept;
+    std::vector<uint8_t>& outBgra,
+    bool errorBadge = false) noexcept;
 
 // Extracts the highest-resolution PNG-encoded layer (e.g. 256x256) from a Windows .ico byte buffer.
 // Useful for loading the embedded RT_RCDATA(2) app icon directly into WinUI 3 BitmapImage without disk I/O.

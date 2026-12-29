@@ -1064,6 +1064,22 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.perf.mode.ext_ft"]              = L"外部 FreeType";
     m["gui.perf.mode.self_tray"]           = L"設定介面本身";
     m["gui.perf.mode.hooked"]              = L"已掛鉤";
+
+    // Error Notification Dedup, Silent Mode, Red Tray Alert Badge & Diag Quick-Exclude
+    m["tray.tip.error_suffix"]             = L"⚠ %zu 筆錯誤";
+    m["menu.diag_errors"]                  = L"⚠ 檢視錯誤記錄 (%zu)...";
+    m["gui.chk.error_notifications"]       = L"發生錯誤時顯示 Windows 系統通知";
+    m["gui.footnote.error_notifications"]  = L"※ 相同類型的錯誤依處理程序種類最多通知一次。關閉後將不再彈出系統通知，僅在系統匣圖示上以紅色驚嘆號(!)徽章提示。";
+    m["gui.diag.col_action"]               = L"快速操作";
+    m["gui.diag.btn_quick_exclude"]        = L"加入排除清單";
+    m["gui.diag.btn_excluded_done"]        = L"已加入排除";
+    m["gui.diag.tip_quick_exclude"]        = L"立即將「%s」同時加入 saeot 算繪排除清單與 macOS 快速鍵排除清單。";
+    m["gui.diag.tip_excluded_done"]        = L"「%s」已存在於 saeot 算繪與 macOS 快速鍵排除清單中。";
+    m["gui.diag.exclude_comment_fmt"]      = L"從錯誤記錄加入 (%s)";
+    m["gui.diag.exclude_comment_default"]  = L"從錯誤記錄加入";
+    m["gui.diag.msg_excluded_both"]        = L"已將「%s」同時加入 saeot 算繪與 macOS 快速鍵排除清單並立即套用。";
+    m["gui.diag.msg_already_excluded"]     = L"「%s」已同時存在於兩個排除清單中。";
+    m["gui.diag.msg_exclude_failed"]       = L"儲存排除清單失敗，請稍後再試。";
 }
 
 } // namespace saeot::i18n

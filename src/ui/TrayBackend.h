@@ -23,6 +23,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace saeot::ui {
@@ -66,13 +67,16 @@ struct TrayBackendState {
     NOTIFYICONDATAW   nid{};
     bool              trayIconAdded = false;
 
-    HICON             iconActive      = nullptr;
-    HICON             iconInactive    = nullptr;
-    HICON             iconStopped     = nullptr;
-    HICON             appIconSmall    = nullptr;
-    HICON             appIconBig      = nullptr;
-    HICON             balloonIconInfo = nullptr;
-    HICON             balloonIconWarn = nullptr;
+    HICON             iconActive        = nullptr;
+    HICON             iconInactive      = nullptr;
+    HICON             iconStopped       = nullptr;
+    HICON             iconActiveError   = nullptr;
+    HICON             iconInactiveError = nullptr;
+    HICON             iconStoppedError  = nullptr;
+    HICON             appIconSmall      = nullptr;
+    HICON             appIconBig        = nullptr;
+    HICON             balloonIconInfo   = nullptr;
+    HICON             balloonIconWarn   = nullptr;
     bool              trayIconDarkMode = true;
     int               trayIconSizePx   = 16;
 
@@ -111,7 +115,10 @@ struct TrayBackendState {
     std::wstring      lastDiagProc;
     std::wstring      lastDiagEvent;
     std::vector<DiagFailureRecord> recentDiagFailures;
-    bool              diagStatusLoaded = false;
+    bool              diagStatusLoaded       = false;
+    bool              hasUnreadDiagAlert     = false;
+    std::wstring      lastDiagTopWatermark;
+    std::unordered_set<std::wstring> notifiedDiagKeys;
 
     std::mutex        updateMutex;
     UpdateCheckResult cachedUpdate{};
@@ -225,8 +232,22 @@ void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
 void ActionChangeAutoGdiScaling(bool enabled);
 void ActionChangeApplyToTray(bool enabled);
 void ActionChangeTraceLog(bool enabled);
+void ActionChangeErrorNotifications(bool enabled);
 void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide);
 void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck = true);
+
+struct DiagQuickExcludeResult {
+    bool         ok                  = false;
+    bool         addedRendering      = false;
+    bool         addedMacInput       = false;
+    bool         alreadyExcludedBoth = false;
+    std::wstring normProcessName;
+};
+
+bool IsProcessExcludedFromBothLists(const std::wstring& rawProcName);
+DiagQuickExcludeResult ActionQuickExcludeProcessFromDiag(
+    const std::wstring& rawProcName,
+    const std::wstring& diagEventName);
 
 // Data queries & utilities
 void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false);

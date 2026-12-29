@@ -1388,4 +1388,62 @@ DiagUserExplanation ExplainDiagFailureForUser(const DiagFailureRecord& rec, cons
     return out;
 }
 
+std::wstring BuildDiagNotificationDedupKey(
+    const std::wstring& category,
+    const std::wstring& eventName,
+    const std::wstring& procName)
+{
+    auto normToken = [](std::wstring s) {
+        size_t a = s.find_first_not_of(L" \t\r\n");
+        if (a == std::wstring::npos) return std::wstring{};
+        size_t b = s.find_last_not_of(L" \t\r\n");
+        s = s.substr(a, b - a + 1u);
+        for (wchar_t& ch : s) {
+            if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        }
+        return s;
+    };
+
+    std::wstring cat = normToken(category);
+    std::wstring ev  = normToken(eventName);
+    std::wstring pr  = NormalizeExclusionProcessName(procName);
+    if (pr.empty()) pr = normToken(procName);
+    return cat + L"|" + ev + L"|" + pr;
+}
+
+bool IsActionableProcessExclusionDiagError(const DiagFailureRecord& rec) {
+    const std::wstring normProc = NormalizeExclusionProcessName(rec.proc);
+    if (normProc.empty()) return false;
+
+    // Never offer quick-exclude for saeot's own core processes
+    if (normProc == L"saeot_svc.exe" || normProc == L"saeot_tray.exe" ||
+        normProc == L"saeot_helper32.exe" || normProc == L"saeot_cli.exe" ||
+        normProc == L"saeot_setup.exe") {
+        return false;
+    }
+
+    auto toLow = [](std::wstring s) {
+        for (wchar_t& ch : s) {
+            if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        }
+        return s;
+    };
+
+    const std::wstring cat = toLow(rec.category);
+    const std::wstring ev  = toLow(rec.event);
+
+    // Broken installation / missing saeot binary issues are NOT fixed by excluding the target app
+    if (ev == L"hook_dll_missing" || ev == L"helper32_missing" || ev == L"helper32_launch_failed") {
+        return false;
+    }
+
+    if (cat == L"inject" || cat == L"early_apc" || cat == L"hook_init" ||
+        cat == L"fault" || cat == L"gdi" || cat == L"dwrite" ||
+        cat == L"d2d" || cat == L"gdiplus" || cat == L"titlebar" ||
+        cat == L"ext_ft" || cat == L"freetype") {
+        return true;
+    }
+    return false;
+}
+
 } // namespace saeot

@@ -43,6 +43,7 @@ enum MenuCmd : UINT {
     kCmdOpenPreview      = 1002,
     kCmdStopAll          = 1021,
     kCmdCheckUpdate      = 1047,
+    kCmdOpenDiagLogs     = 1048,
     kCmdToggleMacChars   = 1051,
     kCmdToggleMacSubword = 1052
 };
@@ -138,14 +139,14 @@ int QueryTaskbarTrayIconSizePx() noexcept {
 
 // Creates a 32-bit transparent HICON using the redesigned Candidate 7 ("정자체 산세리프 옷")
 // monochrome/ClearType/warning bitmap renderer matched to the taskbar's exact DPI & Dark/Light theme.
-HICON CreateTrayStatusIcon(TrayVisualState state, bool darkTaskbar, int sizePx) {
+HICON CreateTrayStatusIcon(TrayVisualState state, bool darkTaskbar, int sizePx, bool errorBadge = false) {
     const int S = std::clamp(sizePx, 16, 64);
     TrayIconRenderMode mode = TrayIconRenderMode::Stopped;
     if (state == kVisualActive)        mode = TrayIconRenderMode::Active;
     else if (state == kVisualInactive) mode = TrayIconRenderMode::Paused;
 
     std::vector<uint8_t> bgra;
-    if (!RenderSaeotTrayIconBGRA(S, darkTaskbar, mode, bgra) ||
+    if (!RenderSaeotTrayIconBGRA(S, darkTaskbar, mode, bgra, errorBadge) ||
         bgra.size() != static_cast<size_t>(S) * static_cast<size_t>(S) * 4u)
     {
         return LoadIconW(nullptr, IDI_APPLICATION);
@@ -187,23 +188,29 @@ HICON CreateTrayStatusIcon(TrayVisualState state, bool darkTaskbar, int sizePx) 
 }
 
 HICON GetIconForState(TrayVisualState st) noexcept {
+    const bool showErr = g_be.hasUnreadDiagAlert;
     switch (st) {
-        case kVisualActive:   return g_be.iconActive;
-        case kVisualInactive: return g_be.iconInactive;
-        default:              return g_be.iconStopped;
+        case kVisualActive:   return (showErr && g_be.iconActiveError)   ? g_be.iconActiveError   : g_be.iconActive;
+        case kVisualInactive: return (showErr && g_be.iconInactiveError) ? g_be.iconInactiveError : g_be.iconInactive;
+        default:              return (showErr && g_be.iconStoppedError)  ? g_be.iconStoppedError  : g_be.iconStopped;
     }
 }
 
 std::wstring BuildTrayTooltip(TrayVisualState st) {
+    std::wstring base;
     if (st == kVisualActive) {
         std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_be.editingCfg.preset));
         std::wstring priv  = IsServiceElevated() ? i18n::Tr("tray.priv.admin") : i18n::Tr("tray.priv.user");
-        return i18n::TrFmt("tray.tip.active", pName.c_str(), priv.c_str());
+        base = i18n::TrFmt("tray.tip.active", pName.c_str(), priv.c_str());
+    } else if (st == kVisualInactive) {
+        base = i18n::Tr("tray.tip.inactive");
+    } else {
+        base = i18n::Tr("tray.tip.stopped");
     }
-    if (st == kVisualInactive) {
-        return i18n::Tr("tray.tip.inactive");
+    if (g_be.hasUnreadDiagAlert && g_be.diagFailureCount > 0) {
+        base += L" · " + i18n::TrFmt("tray.tip.error_suffix", g_be.diagFailureCount);
     }
-    return i18n::Tr("tray.tip.stopped");
+    return base;
 }
 
 bool EnsureTrayIconAdded() {
@@ -360,6 +367,10 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
+    if (g_be.diagFailureCount > 0) {
+        std::wstring errMenuStr = i18n::TrFmt("menu.diag_errors", g_be.diagFailureCount);
+        AppendMenuW(menu, MF_STRING, kCmdOpenDiagLogs, errMenuStr.c_str());
+    }
     {
         std::lock_guard<std::mutex> lock(g_be.updateMutex);
         if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok &&
@@ -545,6 +556,12 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     notifyUi = true;
                 }
 
+                const bool diskErrNotif = LoadErrorNotificationsFromIni();
+                if (diskErrNotif != g_be.generalSettings.enableErrorNotifications) {
+                    g_be.generalSettings.enableErrorNotifications = diskErrNotif;
+                    notifyUi = true;
+                }
+
                 const std::wstring diskThemeNow = LoadUiThemeFromIni();
                 if (diskThemeNow != g_be.generalSettings.uiTheme) {
                     g_be.generalSettings.uiTheme = diskThemeNow;
@@ -693,6 +710,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     break;
                 case kCmdCheckUpdate:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Updates);
+                    break;
+                case kCmdOpenDiagLogs:
+                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Diagnostics);
                     break;
                 case kCmdToggleMacChars:
                     ActionToggleMacInputSpecialChars();
@@ -958,28 +978,38 @@ void RebuildTrayStatusIconsIfNeeded(bool force) {
     const int  wantSize = QueryTaskbarTrayIconSizePx();
     if (!force &&
         g_be.iconActive && g_be.iconInactive && g_be.iconStopped &&
+        g_be.iconActiveError && g_be.iconInactiveError && g_be.iconStoppedError &&
         wantDark == g_be.trayIconDarkMode &&
         wantSize == g_be.trayIconSizePx)
     {
         return;
     }
 
-    HICON newActive   = CreateTrayStatusIcon(kVisualActive,   wantDark, wantSize);
-    HICON newInactive = CreateTrayStatusIcon(kVisualInactive, wantDark, wantSize);
-    HICON newStopped  = CreateTrayStatusIcon(kVisualStopped,  wantDark, wantSize);
-    HICON newWarnBal  = CreateTrayStatusIcon(kVisualStopped,  wantDark, 48);
+    HICON newActive      = CreateTrayStatusIcon(kVisualActive,   wantDark, wantSize, false);
+    HICON newInactive    = CreateTrayStatusIcon(kVisualInactive, wantDark, wantSize, false);
+    HICON newStopped     = CreateTrayStatusIcon(kVisualStopped,  wantDark, wantSize, false);
+    HICON newActiveErr   = CreateTrayStatusIcon(kVisualActive,   wantDark, wantSize, true);
+    HICON newInactiveErr = CreateTrayStatusIcon(kVisualInactive, wantDark, wantSize, true);
+    HICON newStoppedErr  = CreateTrayStatusIcon(kVisualStopped,  wantDark, wantSize, true);
+    HICON newWarnBal     = CreateTrayStatusIcon(kVisualActive,   wantDark, 48, true);
 
-    HICON oldActive   = g_be.iconActive;
-    HICON oldInactive = g_be.iconInactive;
-    HICON oldStopped  = g_be.iconStopped;
-    HICON oldWarnBal  = g_be.balloonIconWarn;
+    HICON oldActive      = g_be.iconActive;
+    HICON oldInactive    = g_be.iconInactive;
+    HICON oldStopped     = g_be.iconStopped;
+    HICON oldActiveErr   = g_be.iconActiveError;
+    HICON oldInactiveErr = g_be.iconInactiveError;
+    HICON oldStoppedErr  = g_be.iconStoppedError;
+    HICON oldWarnBal     = g_be.balloonIconWarn;
 
-    g_be.iconActive       = newActive;
-    g_be.iconInactive     = newInactive;
-    g_be.iconStopped      = newStopped;
-    g_be.balloonIconWarn  = newWarnBal;
-    g_be.trayIconDarkMode = wantDark;
-    g_be.trayIconSizePx   = wantSize;
+    g_be.iconActive        = newActive;
+    g_be.iconInactive      = newInactive;
+    g_be.iconStopped       = newStopped;
+    g_be.iconActiveError   = newActiveErr;
+    g_be.iconInactiveError = newInactiveErr;
+    g_be.iconStoppedError  = newStoppedErr;
+    g_be.balloonIconWarn   = newWarnBal;
+    g_be.trayIconDarkMode  = wantDark;
+    g_be.trayIconSizePx    = wantSize;
 
     // Push updated HICON to Windows Shell before destroying previous handles!
     if (g_be.trayIconAdded && g_be.hwndTray && IsWindow(g_be.hwndTray)) {
@@ -990,10 +1020,13 @@ void RebuildTrayStatusIconsIfNeeded(bool force) {
         Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 
-    if (oldActive)   DestroyIcon(oldActive);
-    if (oldInactive) DestroyIcon(oldInactive);
-    if (oldStopped)  DestroyIcon(oldStopped);
-    if (oldWarnBal)  DestroyIcon(oldWarnBal);
+    if (oldActive)      DestroyIcon(oldActive);
+    if (oldInactive)    DestroyIcon(oldInactive);
+    if (oldStopped)     DestroyIcon(oldStopped);
+    if (oldActiveErr)   DestroyIcon(oldActiveErr);
+    if (oldInactiveErr) DestroyIcon(oldInactiveErr);
+    if (oldStoppedErr)  DestroyIcon(oldStoppedErr);
+    if (oldWarnBal)     DestroyIcon(oldWarnBal);
 }
 
 void RegisterProductNotificationIdentity(bool setProcessAumid) {
@@ -1216,9 +1249,12 @@ void ShutdownTrayBackend() {
         }
     }
     g_be.previewEngine.Shutdown();
-    if (g_be.iconActive)      { DestroyIcon(g_be.iconActive);      g_be.iconActive = nullptr; }
-    if (g_be.iconInactive)    { DestroyIcon(g_be.iconInactive);    g_be.iconInactive = nullptr; }
-    if (g_be.iconStopped)     { DestroyIcon(g_be.iconStopped);     g_be.iconStopped = nullptr; }
+    if (g_be.iconActive)        { DestroyIcon(g_be.iconActive);        g_be.iconActive = nullptr; }
+    if (g_be.iconInactive)      { DestroyIcon(g_be.iconInactive);      g_be.iconInactive = nullptr; }
+    if (g_be.iconStopped)       { DestroyIcon(g_be.iconStopped);       g_be.iconStopped = nullptr; }
+    if (g_be.iconActiveError)   { DestroyIcon(g_be.iconActiveError);   g_be.iconActiveError = nullptr; }
+    if (g_be.iconInactiveError) { DestroyIcon(g_be.iconInactiveError); g_be.iconInactiveError = nullptr; }
+    if (g_be.iconStoppedError)  { DestroyIcon(g_be.iconStoppedError);  g_be.iconStoppedError = nullptr; }
     if (g_be.appIconSmall)    { DestroyIcon(g_be.appIconSmall);    g_be.appIconSmall = nullptr; }
     if (g_be.appIconBig)      { DestroyIcon(g_be.appIconBig);      g_be.appIconBig = nullptr; }
     if (g_be.balloonIconInfo) { DestroyIcon(g_be.balloonIconInfo); g_be.balloonIconInfo = nullptr; }
@@ -1497,6 +1533,10 @@ void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild) {
     }
 }
 
+static std::wstring BuildDiagRecordWatermark(const DiagFailureRecord& r) {
+    return r.ts + L"|" + r.category + L"|" + r.event + L"|" + r.proc + L"|" + std::to_wstring(r.pid);
+}
+
 bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
     LONG curEpoch = g_be.shared.IsValid() ? g_be.shared.Get()->diagAlertEpoch : 0;
     uint64_t curSig = GetDiagLogsChangeSignature();
@@ -1504,9 +1544,10 @@ bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
         return false;
     }
 
-    const size_t prevCount = g_be.diagFailureCount;
-    const LONG   prevEpoch = g_be.lastObservedDiagEpoch;
-    const bool   wasLoaded = g_be.diagStatusLoaded;
+    const size_t       prevCount     = g_be.diagFailureCount;
+    const LONG         prevEpoch     = g_be.lastObservedDiagEpoch;
+    const bool         wasLoaded     = g_be.diagStatusLoaded;
+    const std::wstring prevWatermark = g_be.lastDiagTopWatermark;
 
     g_be.lastObservedDiagEpoch  = curEpoch;
     g_be.lastObservedDiagLogSig = curSig;
@@ -1517,19 +1558,78 @@ bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
     g_be.recentDiagFailures = recs;
     g_be.diagFailureCount   = recs.size();
     if (!recs.empty()) {
-        g_be.lastDiagProc  = recs[0].proc;
-        g_be.lastDiagEvent = recs[0].event;
+        g_be.lastDiagProc         = recs[0].proc;
+        g_be.lastDiagEvent        = recs[0].event;
+        g_be.lastDiagTopWatermark = BuildDiagRecordWatermark(recs[0]);
     } else {
         g_be.lastDiagProc.clear();
         g_be.lastDiagEvent.clear();
+        g_be.lastDiagTopWatermark.clear();
     }
 
-    if (notifyBalloonIfNew && wasLoaded && !recs.empty() &&
-        (curEpoch > prevEpoch || g_be.diagFailureCount > prevCount)) {
-        ShowTrayBalloon(
-            i18n::Tr("balloon.diag.title"),
-            i18n::TrFmt("balloon.diag.msg", g_be.lastDiagProc.c_str(), g_be.lastDiagEvent.c_str(), g_be.diagFailureCount),
-            NIIF_WARNING);
+    if (!wasLoaded) {
+        // Initial load: seed dedup set with existing log entries so historical errors never re-toast,
+        // and show the red '!' tray overlay if unacknowledged failures already exist in shared memory.
+        g_be.notifiedDiagKeys.clear();
+        for (const auto& r : recs) {
+            g_be.notifiedDiagKeys.insert(BuildDiagNotificationDedupKey(r.category, r.event, r.proc));
+        }
+        const bool unacked = !recs.empty() && g_be.shared.IsValid() && g_be.shared.HasUnacknowledgedDiagFailure();
+        if (unacked != g_be.hasUnreadDiagAlert) {
+            g_be.hasUnreadDiagAlert = unacked;
+            UpdateTrayIconAndTitle();
+        }
+        return true;
+    }
+
+    if (recs.empty()) {
+        if (g_be.hasUnreadDiagAlert) {
+            g_be.hasUnreadDiagAlert = false;
+            UpdateTrayIconAndTitle();
+        }
+        return true;
+    }
+
+    // Collect newly arrived records (newest first) up to the previous top watermark
+    std::vector<const DiagFailureRecord*> newlyArrived;
+    const bool topChanged = (g_be.lastDiagTopWatermark != prevWatermark);
+    if (topChanged) {
+        for (const auto& r : recs) {
+            if (!prevWatermark.empty() && BuildDiagRecordWatermark(r) == prevWatermark) {
+                break;
+            }
+            newlyArrived.push_back(&r);
+        }
+    } else if (curEpoch > prevEpoch || g_be.diagFailureCount > prevCount) {
+        newlyArrived.push_back(&recs[0]);
+    }
+
+    if (!newlyArrived.empty()) {
+        // Always illuminate the crisp red '!' overlay badge on the tray icon (even if OS toasts are disabled!)
+        const bool badgeChanged = !g_be.hasUnreadDiagAlert;
+        g_be.hasUnreadDiagAlert = true;
+        if (badgeChanged || g_be.diagFailureCount != prevCount) {
+            UpdateTrayIconAndTitle();
+        }
+
+        // Deduplicate OS system notifications strictly once per (error type, process kind)
+        const DiagFailureRecord* firstUnnotified = nullptr;
+        for (const DiagFailureRecord* rec : newlyArrived) {
+            const std::wstring dedupKey = BuildDiagNotificationDedupKey(rec->category, rec->event, rec->proc);
+            if (g_be.notifiedDiagKeys.find(dedupKey) == g_be.notifiedDiagKeys.end()) {
+                g_be.notifiedDiagKeys.insert(dedupKey);
+                if (!firstUnnotified) {
+                    firstUnnotified = rec;
+                }
+            }
+        }
+
+        if (notifyBalloonIfNew && g_be.generalSettings.enableErrorNotifications && firstUnnotified != nullptr) {
+            ShowTrayBalloon(
+                i18n::Tr("balloon.diag.title"),
+                i18n::TrFmt("balloon.diag.msg", firstUnnotified->proc.c_str(), firstUnnotified->event.c_str(), g_be.diagFailureCount),
+                NIIF_WARNING);
+        }
     }
     return true;
 }
@@ -1537,6 +1637,10 @@ bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
 void AcknowledgeDiagAlert() {
     if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
         g_be.shared.AcknowledgeDiagAlert();
+    }
+    if (g_be.hasUnreadDiagAlert) {
+        g_be.hasUnreadDiagAlert = false;
+        UpdateTrayIconAndTitle();
     }
 }
 
@@ -1845,8 +1949,12 @@ bool ActionClearDiagLogs() {
         s->lastDiagEvent[0]   = L'\0';
         s->lastDiagSummary[0] = L'\0';
     }
+    g_be.notifiedDiagKeys.clear();
+    g_be.lastDiagTopWatermark.clear();
+    g_be.hasUnreadDiagAlert = false;
     g_be.diagStatusLoaded = false;
     RefreshDiagFailureStatus(false);
+    UpdateTrayIconAndTitle();
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
     return true;
 }
@@ -2190,6 +2298,145 @@ void ActionChangeTraceLog(bool enabled) {
     if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
         g_be.shared.SetTraceLogEnabled(enabled);
     }
+}
+
+void ActionChangeErrorNotifications(bool enabled) {
+    g_be.generalSettings.enableErrorNotifications = enabled;
+    SaveErrorNotificationsToIni(enabled);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+bool IsProcessExcludedFromBothLists(const std::wstring& rawProcName) {
+    const std::wstring norm = NormalizeExclusionProcessName(rawProcName);
+    if (norm.empty()) return false;
+
+    const bool rendExcluded =
+        IsMandatoryExcludedProcess(norm) ||
+        IsProcessExcluded(norm, g_be.userExclusions);
+
+    const std::wstring normMac = NormalizeExcludedAppName(norm);
+    const bool macExcluded =
+        IsAntiCheatProcessName(norm) ||
+        (!normMac.empty() &&
+         g_be.macInputSettings.IsSpecialCharsAppExcluded(normMac) &&
+         g_be.macInputSettings.IsSubwordAppExcluded(normMac));
+
+    return rendExcluded && macExcluded;
+}
+
+DiagQuickExcludeResult ActionQuickExcludeProcessFromDiag(
+    const std::wstring& rawProcName,
+    const std::wstring& diagEventName)
+{
+    DiagQuickExcludeResult res{};
+    const std::wstring norm = NormalizeExclusionProcessName(rawProcName);
+    if (norm.empty()) return res;
+    res.normProcessName = norm;
+
+    ScopedBackendActionGuard guard(113, 0, true);
+    if (!guard.IsEntered()) return res;
+
+    // 1. Refresh latest state from disk before mutating
+    ReloadUserExclusionsFromDisk(false);
+    ReloadMacInputFromDisk(false);
+
+    const std::wstring note = !diagEventName.empty()
+        ? i18n::TrFmt("gui.diag.exclude_comment_fmt", diagEventName.c_str())
+        : i18n::Tr("gui.diag.exclude_comment_default");
+
+    bool rendChanged = false;
+    if (!IsMandatoryExcludedProcess(norm)) {
+        auto entries = g_be.userExclusionEntries;
+        bool found = false;
+        for (auto& e : entries) {
+            if (NormalizeExclusionProcessName(e.processName) == norm) {
+                found = true;
+                if (!e.enabled) {
+                    e.enabled = true;
+                    rendChanged = true;
+                }
+                if (e.comment.empty() && !note.empty()) {
+                    e.comment = note;
+                    rendChanged = true;
+                }
+                break;
+            }
+        }
+        if (!found) {
+            entries.insert(entries.begin(), { norm, true, note });
+            rendChanged = true;
+        }
+        if (rendChanged) {
+            if (SaveUserExclusionEntries(GetDefaultConfigPath(), entries)) {
+                g_be.userExclusionEntries = std::move(entries);
+                g_be.userExclusions = ExtractActiveUserExclusions(g_be.userExclusionEntries);
+                ++g_be.exclusionsRevision;
+                res.addedRendering = true;
+            } else {
+                return res;
+            }
+        }
+    }
+
+    bool macChanged = false;
+    const std::wstring normMac = NormalizeExcludedAppName(norm);
+    if (!IsAntiCheatProcessName(norm) && !normMac.empty()) {
+        MacInputSettings nextMac = g_be.macInputSettings;
+        auto ensureMacEntry = [&](bool forSubword) {
+            auto& vec = forSubword ? nextMac.subwordExclusionEntries : nextMac.specialCharsExclusionEntries;
+            bool found = false;
+            for (auto& e : vec) {
+                if (NormalizeExcludedAppName(e.processName) == normMac) {
+                    found = true;
+                    if (!e.enabled) {
+                        e.enabled = true;
+                        macChanged = true;
+                    }
+                    if (e.comment.empty() && !note.empty()) {
+                        e.comment = note;
+                        macChanged = true;
+                    }
+                    break;
+                }
+            }
+            if (!found) {
+                vec.insert(vec.begin(), { normMac, true, note });
+                macChanged = true;
+            }
+        };
+        ensureMacEntry(false);
+        ensureMacEntry(true);
+        nextMac.SyncActiveExcludedAppLists();
+
+        if (macChanged) {
+            if (SaveMacInputSettings(nextMac)) {
+                g_be.macInputSettings = std::move(nextMac);
+                ++g_be.macInputRevision;
+                res.addedMacInput = true;
+            } else {
+                return res;
+            }
+        }
+    }
+
+    res.ok = true;
+    res.alreadyExcludedBoth = (!res.addedRendering && !res.addedMacInput);
+
+    if (rendChanged || macChanged) {
+        if (!g_be.shared.IsValid()) {
+            g_be.shared.OpenExisting(false);
+        }
+        if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+            InterlockedIncrement(&g_be.shared.Get()->generation);
+        }
+        SignalConfigSyncEvent();
+        if (rendChanged) {
+            BroadcastSystemFontRefresh();
+        }
+    }
+
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return res;
 }
 
 void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide) {

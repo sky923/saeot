@@ -346,6 +346,7 @@ static bool WriteConfigSingleFile(
                 general->language.empty() ? L"auto" : general->language.c_str(), targetPath.c_str()) != FALSE);
             ok &= WriteIniUInt(L"General", L"ApplyToTray", general->applyToTray ? 1u : 0u, targetPath);
             ok &= WriteIniUInt(L"General", L"EnableTraceLog", general->enableTraceLog ? 1u : 0u, targetPath);
+            ok &= WriteIniUInt(L"General", L"EnableErrorNotifications", general->enableErrorNotifications ? 1u : 0u, targetPath);
             std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
             ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
                 normTheme.empty() ? L"auto" : normTheme.c_str(), targetPath.c_str()) != FALSE);
@@ -422,6 +423,7 @@ bool LoadConfigFromIni(
         outGeneral->language          = L"auto";
         outGeneral->applyToTray       = true;
         outGeneral->enableTraceLog    = false;
+        outGeneral->enableErrorNotifications = true;
         outGeneral->uiTheme           = L"auto";
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
         outGeneral->updateChannel     = kUpdateChannelRelease;
@@ -442,6 +444,7 @@ bool LoadConfigFromIni(
         outGeneral->language = langBuf[0] ? std::wstring(langBuf) : L"auto";
         outGeneral->applyToTray = (GetPrivateProfileIntW(L"General", L"ApplyToTray", 1, iniPath.c_str()) != 0);
         outGeneral->enableTraceLog = (GetPrivateProfileIntW(L"General", L"EnableTraceLog", 0, iniPath.c_str()) != 0);
+        outGeneral->enableErrorNotifications = (GetPrivateProfileIntW(L"General", L"EnableErrorNotifications", 1, iniPath.c_str()) != 0);
         wchar_t themeBuf[64]{};
         GetPrivateProfileStringW(L"General", L"UiTheme", L"auto", themeBuf, 64, iniPath.c_str());
         std::wstring normTheme = NormalizeUiThemePreference(themeBuf);
@@ -619,6 +622,26 @@ bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
     FlushWin32IniCache(userPath);
     FlushWin32IniCache(sysPath);
     return ok1 || ok2;
+}
+
+bool SaveErrorNotificationsToIni(bool enabled) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = WriteIniUInt(L"General", L"EnableErrorNotifications", enabled ? 1u : 0u, userPath);
+    bool ok2 = WriteIniUInt(L"General", L"EnableErrorNotifications", enabled ? 1u : 0u, sysPath);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+bool LoadErrorNotificationsFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return true;
+    }
+    return GetPrivateProfileIntW(L"General", L"EnableErrorNotifications", 1, path.c_str()) != 0;
 }
 
 std::wstring LoadUiThemeFromIni() {

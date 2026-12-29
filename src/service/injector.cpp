@@ -308,6 +308,10 @@ InjectOutcome InvokeHelper32Inject(
     if (exitCode == kHelper32ExitDeferred) {
         return InjectOutcome::Deferred;
     }
+    if (exitCode == kHelper32ExitLoadLibraryRejected) {
+        // helper32 already logged the exact INJECT/load_library_returned_null record; do not emit duplicate helper32_failed!
+        return InjectOutcome::LoadLibraryRejected;
+    }
     // Short-lived processes often terminate while saeot_helper32.exe is launching; do not log false errors.
     if (!IsPidStillAlive(pid)) {
         return InjectOutcome::TargetExited;
@@ -763,6 +767,11 @@ void TryInjectSinglePid(
         markSettled(false);
     } else if (outcome == InjectOutcome::Deferred) {
         markDeferred();
+    } else if (outcome == InjectOutcome::LoadLibraryRejected) {
+        // Target explicitly returned NULL from LoadLibraryW (anti-cheat, EDR, or AppContainer ACL).
+        // InjectDllSameArch already self-healed ACLs and logged the exact load_library_returned_null record;
+        // settle this PID cleanly so we don't spam 5x retries + helper32_failed + inject_retries_exhausted!
+        markSettled(false);
     } else if (outcome == InjectOutcome::SandboxProtected) {
         bool isCig = false;
         if (HANDLE hPost = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
@@ -1151,6 +1160,7 @@ bool InjectDllSameArch(
                                 L"Remote LoadLibraryW returned NULL for " + dllName +
                                 L" (" + mitSummary + L"); check AppContainer/LPAC ACL, mitigation policy (CIG/ACG), or antivirus/EDR blocking",
                                 0, 0, 0, &targetInfo, nullptr, true);
+                            if (outOutcome) *outOutcome = InjectOutcome::LoadLibraryRejected;
                         }
                     }
                 } else {
