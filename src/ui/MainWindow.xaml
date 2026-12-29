@@ -1654,7 +1654,7 @@
                                                                Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                 </StackPanel>
 
-                                        <!-- Adaptive 1-col (standard/narrow) -> 3-col side-by-side (wide >= 1040dp) -->
+                                        <!-- Adaptive 1-col (< 1360dp) -> 3-col side-by-side (ultrawide >= 1360dp) -->
                                         <Grid x:Name="GridCommonStyleCards" ColumnSpacing="12" RowSpacing="12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1688,8 +1688,8 @@
                                                                     TextMemberPath="Name"
                                                                     MaxSuggestionListHeight="320"
                                                                     ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
-                                                    <StackPanel x:Name="PanelCommonSansActions" Grid.Row="0" Grid.Column="1"
-                                                                Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <local:WrapPanel x:Name="PanelCommonSansActions" Grid.Row="0" Grid.Column="1"
+                                                                     HorizontalSpacing="4" VerticalSpacing="4" VerticalAlignment="Center">
                                                         <Button x:Name="BtnCopyCommonSans" Width="32" Height="32" MinWidth="32" MinHeight="32"
                                                                 Padding="0" IsTabStop="False" IsEnabled="False" AllowFocusOnInteraction="False">
                                                             <FontIcon Glyph="&#xE8C8;" FontSize="13" />
@@ -1702,7 +1702,7 @@
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
                                                         <Button x:Name="BtnNoneCommonSans" Padding="10,4" MinWidth="0" MinHeight="32"
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
-                                                    </StackPanel>
+                                                    </local:WrapPanel>
                                                 </Grid>
                                                 <Border x:Name="BorderPreviewCommonSans" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
@@ -1738,8 +1738,8 @@
                                                                     TextMemberPath="Name"
                                                                     MaxSuggestionListHeight="320"
                                                                     ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
-                                                    <StackPanel x:Name="PanelCommonSerifActions" Grid.Row="0" Grid.Column="1"
-                                                                Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <local:WrapPanel x:Name="PanelCommonSerifActions" Grid.Row="0" Grid.Column="1"
+                                                                     HorizontalSpacing="4" VerticalSpacing="4" VerticalAlignment="Center">
                                                         <Button x:Name="BtnCopyCommonSerif" Width="32" Height="32" MinWidth="32" MinHeight="32"
                                                                 Padding="0" IsTabStop="False" IsEnabled="False" AllowFocusOnInteraction="False">
                                                             <FontIcon Glyph="&#xE8C8;" FontSize="13" />
@@ -1752,7 +1752,7 @@
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
                                                         <Button x:Name="BtnNoneCommonSerif" Padding="10,4" MinWidth="0" MinHeight="32"
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
-                                                    </StackPanel>
+                                                    </local:WrapPanel>
                                                 </Grid>
                                                 <Border x:Name="BorderPreviewCommonSerif" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
@@ -1788,8 +1788,8 @@
                                                                     TextMemberPath="Name"
                                                                     MaxSuggestionListHeight="320"
                                                                     ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
-                                                    <StackPanel x:Name="PanelCommonMonoActions" Grid.Row="0" Grid.Column="1"
-                                                                Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <local:WrapPanel x:Name="PanelCommonMonoActions" Grid.Row="0" Grid.Column="1"
+                                                                     HorizontalSpacing="4" VerticalSpacing="4" VerticalAlignment="Center">
                                                         <Button x:Name="BtnCopyCommonMono" Width="32" Height="32" MinWidth="32" MinHeight="32"
                                                                 Padding="0" IsTabStop="False" IsEnabled="False" AllowFocusOnInteraction="False">
                                                             <FontIcon Glyph="&#xE8C8;" FontSize="13" />
@@ -1802,7 +1802,7 @@
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
                                                         <Button x:Name="BtnNoneCommonMono" Padding="10,4" MinWidth="0" MinHeight="32"
                                                                 FontSize="12" IsTabStop="False" IsEnabled="False" />
-                                                    </StackPanel>
+                                                    </local:WrapPanel>
                                                 </Grid>
                                                 <Border x:Name="BorderPreviewCommonMono" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"

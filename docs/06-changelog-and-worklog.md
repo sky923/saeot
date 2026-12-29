@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.13.3` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.13.4` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.13.4** | **폰트 교체(공통 스타일·윈도우 UI·폰트군 규칙) 카드 및 미지원 문자 영역 보완 레이아웃 붕괴 근본 수정 (`release` 채널)** — ① `PopulateSlotFallbackPanel`이 3열 공통 스타일·2열 윈도우 UI 카드 내부에서도 좌측 `255px` 고정 열을 강제해 우측 보완 폰트 버튼·칩·미리보기 텍스트가 1글자 세로 줄로 압착되던 근본 원인을 제거하고, 1순위 규칙 카드와 동일하게 영역 제목(줄바꿈 지원)과 보완 폰트 피커를 100% 전체 카드 폭으로 상하 적층, ② `공통 스타일 대표 폰트 교체` 3열 배치를 충분한 카드 폭(`>= 412dp`)이 확보되는 울트라와이드(`tier >= 4`, `>= 1360dp`)로 상향해 일반 창 폭(`1040~1359dp`)의 과밀 압착을 해소, ③ 공통 스타일·윈도우 UI·인라인 편집기의 모든 폰트 액션 버튼 바를 고정 `StackPanel`에서 자동 줄바꿈 `WrapPanel`로 전환하고 1순위 규칙 카드 상하 적층 임계값을 `tier < 2`(`< 680dp`)로 개선, **247/247 PASS** | [149. v2.13.4 ↓](#v2-13-4) |
 | **v2.13.3** | **오류 로그 `빠른 조치`를 하단 설명 뷰 상단으로 이동 & 이미 조치 완료 시 버튼 숨김 + `조치가 취해짐` 상태 표시 (`release` 채널)** — ① 상단 오류 로그 리스트(`ListDiag`)에서 `빠른 조치` 열을 제거해 6열 테이블을 간결하게 복원하고, 조치 가능한 오류 항목 선택 시 하단 설명 뷰(`DiagDetailCard`) 최상단에 전용 **`빠른 조치` 바(`BorderDiagQuickActionBar`)**를 표시, ② 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 모두 등록된 프로세스라면 **`예외 리스트 추가` 버튼을 완전히 숨기고(`Visibility::Collapsed`)** 에메랄드 **`✓ 조치가 취해짐`** 배지(`BadgeDiagActionTaken` · 5개 언어 현지화)를 표시, **247/247 PASS** | [148. v2.13.3 ↓](#v2-13-3) |
 | **v2.13.2** | **오류 시스템 알림 프로세스·유형별 1회 중복 억제, 알림 비활성화 옵션, 선명한 트레이 아이콘 위 붉은 `!` 오류 오버레이 배지, 오류 로그 중복 프로세스당 1회 원클릭 통합 예외 추가 (`release` 채널)** — ① `INJECT/load_library_returned_null`(`l2.bin` 등 보호된 게임/앱) 등 동일 유형 오류가 재시도·다중 실행·재시작으로 반복 발생해도 `(오류 유형, 프로세스 종류)` 기준 **프로세스 종류별 1회만 시스템 알림**을 띄우도록 개선(`BuildDiagNotificationDedupKey` + `InjectOutcome::LoadLibraryRejected` 즉시 정착으로 중복 `helper32_failed`·`inject_retries_exhausted` 연쇄 로그·알림도 차단), ② 설정 창 **`진단 및 로그` → `로그`** 탭 및 **`일반 · 약관`** 탭에 **`오류 발생 시 Windows 시스템 알림 표시`** 토글(`EnableErrorNotifications`)을 추가해 시스템 알림을 완전히 끌 수 있도록 지원, ③ 알림 표시 여부와 무관하게 미확인 오류 발생 시 새옷 트레이 아이콘 우하단에 **고시인성 시그널 레드(`#EF233C`) 원형 + 흰색 `!` 배지**를 오버레이(동작 중에는 100% 선명한 활성 아이콘 유지·`로그` 탭 열람 또는 로그 초기화 시 자동 해제·트레이 툴팁 및 컨텍스트 메뉴 `⚠ 오류 로그 확인` 연동), ④ 오류 로그 리스트에 조치 가능한 프로세스 오류(`load_library_returned_null` 등, `.bin`/`.exe` 지원)에 대해 **중복 프로세스당 최신 1행에만 원클릭 `예외 리스트 추가` 버튼**(+ 상세 헤더 연동)을 제공해 클릭 한 번으로 **새옷 렌더링 예외 리스트 + macOS식 단축키(특수문자·서브워드) 예외 리스트**에 동시 등록·즉시 적용, 신규 `Test 29` 포함 **247/247 PASS** | [147. v2.13.2 ↓](#v2-13-2) |
 | **v2.13.1** | **`성능` 서브 탭 `saeot processes` 리스트 깜박임 완전 제거 · 새옷 관련 프로세스 전용화 (`release` 채널)** — ① `MainWindow::RebuildPerfProcessListUi`가 매초 `ListPerfProcs().Items().Clear()`로 전체 행을 파괴·재생성하던 방식을 **동일 PID·테마·언어 시 변경된 셀(`TextBlock`/툴팁)만 제자리 갱신(in-place diff)**하고 `ListPerfProcs`의 WinUI 3 `ItemContainerTransitions`를 비워 1초 주기 리스트 깜박임을 완전히 제거, ② 프로세스 목록을 전체 훅 적용 앱 대신 **실행 중인 새옷 관련 프로세스(`saeot_svc.exe`·`saeot_tray.exe`·`saeot_helper32.exe`·`saeot_cli.exe`·`saeot_setup.exe`) 전용**으로 한정하고 역할별 고정 정렬·역할 배지(`백그라운드 서비스`·`트레이 · 설정 UI`·`32비트 WoW64 헬퍼`·`CLI 도구`·`설치 · 업데이터`)를 표시(상단 그래프·엔진 요약은 훅된 앱 텔레메트리 계속 집계), ③ 리스트 제목을 **`saeot processes`**(`ko` `saeot 프로세스` / `ja` `saeot プロセス` / `zh-cn` `saeot 进程` / `zh-tw` `saeot 處理程序`)로 개편하고 5개 언어(`saeot_i18n*.cpp`·`lang/*.lang`) 동기화 | [146. v2.13.1 ↓](#v2-13-1) |
@@ -2742,3 +2743,13 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | 항목 | 상세 내용 | 파일 |
 |---|---|---|
 | **`빠른 조치` 하단 설명 뷰 상단 배치 및 조치 완료 시 버튼 숨김 + `조치가 취해짐` 표시** | ① 상단 오류 로그 테이블(`ListDiag`)에서 `빠른 조치` 열(`ColDiagAction`)을 제거해 기존 6열(`시각`·`등급`·`프로세스`·`단계/이벤트`·`오류 코드`·`쉬운 요약`) 레이아웃을 깔끔하게 복원, ② 오류 항목을 선택했을 때 나타나는 하단 설명 뷰(`DiagDetailCard`) 최상단(`TxtDiagDetail` 바로 위)에 전용 **`빠른 조치` 바(`BorderDiagQuickActionBar`)**를 신설(비조치 항목 선택 시 자동 숨김), ③ 아직 예외 등록 전이면 `+ 예외 리스트 추가` 버튼을 표시하고, 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 모두 등록되어 조치가 완료된 상태라면 **버튼을 보이지 않게 숨기고(`Visibility::Collapsed`)** 에메랄드 **`✓ 조치가 취해짐`** 배지(`gui.diag.action_taken`, 5개 언어 `ko`/`en`/`ja`/`zh-cn`/`zh-tw`)를 표시. **247/247 PASS** | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `lang/*.lang`, `tests/saeot_tests.cpp`, `VERSION` |
+
+---
+
+<a id="v2-13-4"></a>
+## 149. v2.13.4 — 폰트 교체(공통 스타일·윈도우 UI·규칙) 카드 및 미지원 문자 영역 보완 레이아웃 붕괴 수정 (`release` 채널)
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **미지원 문자 영역 보완 행 `255px` 고정 좌측 열 압착 제거 (`PopulateSlotFallbackPanel`)** | `공통 스타일`(3열)·`윈도우 UI`(2열) 카드 안의 미지원 문자 영역 보완 패널(`PopulateSlotFallbackPanel`)이 `m_lastCompactTier == 0`일 때만 상하 적층하고 `tier >= 1`에서는 좌측 열을 `255.0px` 고정 폭으로 잡아 3열/2열 카드 내부(실효 폭 `~240dp`)에서 우측 `+`/붙여넣기 버튼·폰트 칩·안내 문구가 1글자 세로 줄로 압착되던 버그를 근본 수정. 1순위 규칙 카드와 동일하게 영역 제목·샘플 배지(`TextWrapping::Wrap`)와 보완 폰트 피커·미리보기를 전체 카드 폭 기준 상하 적층(`StackPanel`)으로 통일 | `src/ui/MainWindow.xaml.cpp` |
+| **다중 열 브레이크포인트 상향 & 액션 버튼 `WrapPanel` 전환** | ① `GridCommonStyleCards`의 3열 배치 임계값을 `tier >= 3`(`1040dp`)에서 `tier >= 4`(`1360dp`, 카드당 `>= 412dp`)로 상향해 일반 창 폭(`1040~1359dp`)에서 1열 전체 폭으로 여유롭게 표시, ② `ApplyFontSubInputRowsResponsiveLayout(stackWinUi, stackCommon, stackWinUiSystemUi)`를 분리해 2열 폭을 쓰는 `SystemUi` 카드는 좁은 창에서만 버튼 적층하고 공통 스타일 카드는 `tier <= 1 \|\| tier >= 4`에서만 적층, ③ 공통 스타일(`PanelCommon*Actions`)·윈도우 UI(`WinUiComponentCardUi::actionsPanel`)·인라인 폰트 편집기(`BuildInlineFontEditorControl`)의 고정 가로 `StackPanel`을 자동 줄바꿈 `WrapPanel`로 교체, ④ 1순위 규칙 카드(`RebuildFontSubRuleList`)의 좌우→상하 전환 임계값을 `tier < 2`(`< 680dp`)로 보강. `Test 29` 회귀 검증 추가 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `tests/saeot_tests.cpp`, `VERSION` |

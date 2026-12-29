@@ -16745,9 +16745,15 @@ void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
                 (s3.find("BorderDiagQuickActionBar") != std::string::npos) &&
                 (s3.find("BadgeDiagActionTaken") != std::string::npos) &&
                 (s3.find("BtnDiagQuickExclude") != std::string::npos);
+            const bool fontSubLayoutOk =
+                (s2.find("GridLength{ 255.0, GridUnitType::Pixel }") == std::string::npos) &&
+                (s3.find("<local:WrapPanel x:Name=\"PanelCommonSansActions\"") != std::string::npos) &&
+                (s3.find("<local:WrapPanel x:Name=\"PanelCommonSerifActions\"") != std::string::npos) &&
+                (s3.find("<local:WrapPanel x:Name=\"PanelCommonMonoActions\"") != std::string::npos);
+            contractsOk = contractsOk && fontSubLayoutOk;
         }
         CHECK(contractsOk,
-              "TrayBackend & MainWindow wire deduplicated notifications, silent toggle, red tray badge & detail-pane Quick Action bar");
+              "TrayBackend & MainWindow wire deduplicated notifications, detail-pane Quick Action bar & crush-free font substitution cards");
     }
 }
 

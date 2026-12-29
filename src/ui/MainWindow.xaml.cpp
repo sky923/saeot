@@ -1345,13 +1345,17 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         }
     }
 
-    // Stack persistent font picker action buttons when compact OR when cards are displayed side-by-side in 2/3-col wide grids
-    ApplyFontSubInputRowsResponsiveLayout(tier == 0 || tier >= 3);
+    // Stack persistent font picker action buttons only when compact OR inside multi-column side-by-side cards:
+    //   - WinUI Card 0 (SystemUi) spans 2 cols at tier >= 3, so it only stacks on narrow windows (tier <= 1)
+    //   - WinUI Cards 1..6 are 2-col at tier >= 3 -> stack on tier <= 1 or tier >= 3
+    //   - Common Style cards are 1-col below 1360dp (tier <= 3) and 3-col ONLY at tier >= 4 -> stack on tier <= 1 or tier >= 4
+    ApplyFontSubInputRowsResponsiveLayout(tier <= 1 || tier >= 3, tier <= 1 || tier >= 4, tier <= 1);
     ApplyWinUiCardsGridLayout(tier >= 3);
 
-    // Wide-screen multi-column card grids (tier >= 3: >= 1040dp)
+    // Common Style 3-column grid requires ultrawide (tier >= 4: >= 1360dp -> >= 412dp per card) so cards
+    // with nested missing-character fallback panels never cramp at standard ~1040..1359dp window widths!
     if (ColCommonCol1() && ColCommonCol2() && GridCommonStyleCards()) {
-        if (tier >= 3) {
+        if (tier >= 4) {
             ColCommonCol1().Width(starLen);
             ColCommonCol2().Width(starLen);
             GridCommonStyleCards().ColumnSpacing(12);
@@ -5956,17 +5960,17 @@ void MainWindow::RevertUncommittedPersistentFontBoxes() {
     }
 }
 
-void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
+void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stackWinUi, bool stackCommon, bool stackWinUiSystemUi) {
     const GridLength autoLen{ 1.0, GridUnitType::Auto };
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
-    auto applyRow = [&](Grid const& g, ColumnDefinition const& actionsCol, StackPanel const& actionsPanel) {
+    auto applyRow = [&](Grid const& g, ColumnDefinition const& actionsCol, winrt::SaeotWinUI::WrapPanel const& actionsPanel, bool stacked) {
         if (!g || !actionsCol || !actionsPanel) return;
         if (stacked) {
             actionsCol.Width(zeroLen);
             g.ColumnSpacing(0);
             Grid::SetRow(actionsPanel, 1);
             Grid::SetColumn(actionsPanel, 0);
-            actionsPanel.HorizontalAlignment(HorizontalAlignment::Right);
+            actionsPanel.HorizontalAlignment(HorizontalAlignment::Stretch);
         } else {
             actionsCol.Width(autoLen);
             g.ColumnSpacing(6);
@@ -5977,9 +5981,10 @@ void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
     };
     if (m_winUiCardsBuilt) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            applyRow(m_winUiCards[i].inputGrid, m_winUiCards[i].actionsCol, m_winUiCards[i].actionsPanel);
+            const bool cardStacked = (i == 0) ? stackWinUiSystemUi : stackWinUi;
+            applyRow(m_winUiCards[i].inputGrid, m_winUiCards[i].actionsCol, m_winUiCards[i].actionsPanel, cardStacked);
             if (m_winUiCards[i].headerGrid && m_winUiCards[i].headerBadgeCol && m_winUiCards[i].sizeBadge) {
-                if (stacked) {
+                if (cardStacked) {
                     m_winUiCards[i].headerBadgeCol.Width(zeroLen);
                     m_winUiCards[i].headerGrid.ColumnSpacing(0);
                     Grid::SetRow(m_winUiCards[i].sizeBadge, 1);
@@ -5995,9 +6000,9 @@ void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
             }
         }
     }
-    applyRow(GridCommonSansInput(),  ColCommonSansActions(),  PanelCommonSansActions());
-    applyRow(GridCommonSerifInput(), ColCommonSerifActions(), PanelCommonSerifActions());
-    applyRow(GridCommonMonoInput(),  ColCommonMonoActions(),  PanelCommonMonoActions());
+    applyRow(GridCommonSansInput(),  ColCommonSansActions(),  PanelCommonSansActions(),  stackCommon);
+    applyRow(GridCommonSerifInput(), ColCommonSerifActions(), PanelCommonSerifActions(), stackCommon);
+    applyRow(GridCommonMonoInput(),  ColCommonMonoActions(),  PanelCommonMonoActions(),  stackCommon);
 }
 
 void MainWindow::ScrollAutoSuggestListToFont(
@@ -6609,9 +6614,9 @@ void MainWindow::InitializeWinUiFontCards() {
         Grid::SetColumn(box, 0);
         inputGrid.Children().Append(box);
 
-        StackPanel actionsPanel;
-        actionsPanel.Orientation(Orientation::Horizontal);
-        actionsPanel.Spacing(4);
+        winrt::SaeotWinUI::WrapPanel actionsPanel;
+        actionsPanel.HorizontalSpacing(4);
+        actionsPanel.VerticalSpacing(4);
         actionsPanel.VerticalAlignment(VerticalAlignment::Center);
 
         Button copyBtn;
@@ -6777,7 +6782,10 @@ void MainWindow::InitializeWinUiFontCards() {
     m_winUiCardsBuilt = true;
     PopulateWinUiSizeComboItems();
     ApplyWinUiCardsGridLayout(m_lastCompactTier >= 3);
-    ApplyFontSubInputRowsResponsiveLayout(m_lastCompactTier == 0 || m_lastCompactTier >= 3);
+    ApplyFontSubInputRowsResponsiveLayout(
+        m_lastCompactTier <= 1 || m_lastCompactTier >= 3,
+        m_lastCompactTier <= 1 || m_lastCompactTier >= 4,
+        m_lastCompactTier <= 1);
 }
 
 void MainWindow::PopulateWinUiSizeComboItems() {
@@ -7810,7 +7818,6 @@ void MainWindow::PopulateSlotFallbackPanel(
         : m_fontSubDraft.CommonFallbackAt(commonIdx);
 
     const bool dark = Backend().uiDarkMode;
-    const bool stacked = (m_lastCompactTier == 0);
     const SolidColorBrush rowBg       = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
     const SolidColorBrush rowBorder   = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
     const SolidColorBrush prevBg      = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
@@ -7966,6 +7973,7 @@ void MainWindow::PopulateSlotFallbackPanel(
         regNameTb.FontSize(12);
         regNameTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
         regNameTb.Foreground(normalBrush);
+        regNameTb.TextWrapping(TextWrapping::Wrap);
         regNameTb.VerticalAlignment(VerticalAlignment::Center);
         regTitleWrap.Children().Append(regNameTb);
 
@@ -7980,6 +7988,7 @@ void MainWindow::PopulateSlotFallbackPanel(
             sampTb.Text(W2H(regSample));
             sampTb.FontSize(11.5);
             sampTb.Foreground(mutedBrush);
+            sampTb.TextWrapping(TextWrapping::Wrap);
             sampBadge.Child(sampTb);
             regTitleWrap.Children().Append(sampBadge);
         }
@@ -8064,25 +8073,14 @@ void MainWindow::PopulateSlotFallbackPanel(
             regPickerWrap.Children().Append(emptyHint);
         }
 
-        if (stacked) {
-            StackPanel regRowStack;
-            regRowStack.Spacing(5);
-            regRowStack.Children().Append(regTitleWrap);
-            regRowStack.Children().Append(regPickerWrap);
-            regCard.Child(regRowStack);
-        } else {
-            Grid rowGrid;
-            rowGrid.ColumnSpacing(12);
-            ColumnDefinition c0; c0.Width(GridLength{ 255.0, GridUnitType::Pixel });
-            ColumnDefinition c1; c1.Width(GridLength{ 1.0, GridUnitType::Star });
-            rowGrid.ColumnDefinitions().Append(c0);
-            rowGrid.ColumnDefinitions().Append(c1);
-            Grid::SetColumn(regTitleWrap, 0);
-            Grid::SetColumn(regPickerWrap, 1);
-            rowGrid.Children().Append(regTitleWrap);
-            rowGrid.Children().Append(regPickerWrap);
-            regCard.Child(rowGrid);
-        }
+        // Always stack Region header above the companion font picker/preview at 100% card width
+        // (matching Tier-1 custom rules): eliminates hardcoded left-column squeezing into 1-char vertical columns
+        // inside 2-column WinUI cards, 3-column Common Style cards, or compact windows!
+        StackPanel regRowStack;
+        regRowStack.Spacing(6);
+        regRowStack.Children().Append(regTitleWrap);
+        regRowStack.Children().Append(regPickerWrap);
+        regCard.Child(regRowStack);
         missStack.Children().Append(regCard);
     }
 
@@ -8459,8 +8457,8 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     editorWrap.VerticalAlignment(VerticalAlignment::Center);
 
     AutoSuggestBox box;
-    box.MinWidth(isReplacementTarget ? 160 : 190);
-    box.MaxWidth(isReplacementTarget ? 185 : 260);
+    box.MinWidth(isReplacementTarget ? 136 : 168);
+    box.MaxWidth(isReplacementTarget ? 220 : 260);
     box.TextMemberPath(L"Name");
     box.MaxSuggestionListHeight(300);
     box.Loaded([box](IInspectable const&, RoutedEventArgs const&) {
@@ -8532,9 +8530,9 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         noneBtn.AllowFocusOnInteraction(false);
     }
 
-    StackPanel actionsPanel;
-    actionsPanel.Orientation(Orientation::Horizontal);
-    actionsPanel.Spacing(4);
+    winrt::SaeotWinUI::WrapPanel actionsPanel;
+    actionsPanel.HorizontalSpacing(4);
+    actionsPanel.VerticalSpacing(4);
     actionsPanel.VerticalAlignment(VerticalAlignment::Center);
     if (copyBtn)  actionsPanel.Children().Append(copyBtn);
     if (pasteBtn) actionsPanel.Children().Append(pasteBtn);
@@ -8848,7 +8846,7 @@ void MainWindow::RebuildFontSubRuleList() {
     }
 
     const bool dark = Backend().uiDarkMode;
-    const bool stacked = (m_lastCompactTier == 0);
+    const bool stacked = (m_lastCompactTier < 2);
     const SolidColorBrush rowBg       = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
     const SolidColorBrush rowBorder   = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
     const SolidColorBrush prevBg      = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
@@ -9279,6 +9277,7 @@ void MainWindow::RebuildFontSubRuleList() {
                     regNameTb.FontSize(12);
                     regNameTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
                     regNameTb.Foreground(normalBrush);
+                    regNameTb.TextWrapping(TextWrapping::Wrap);
                     regNameTb.VerticalAlignment(VerticalAlignment::Center);
                     regTitleWrap.Children().Append(regNameTb);
 
@@ -9293,6 +9292,7 @@ void MainWindow::RebuildFontSubRuleList() {
                         sampTb.Text(W2H(regSample));
                         sampTb.FontSize(11.5);
                         sampTb.Foreground(mutedBrush);
+                        sampTb.TextWrapping(TextWrapping::Wrap);
                         sampBadge.Child(sampTb);
                         regTitleWrap.Children().Append(sampBadge);
                     }
