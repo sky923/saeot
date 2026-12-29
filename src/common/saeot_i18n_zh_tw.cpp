@@ -1073,6 +1073,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.diag.col_action"]               = L"快速操作";
     m["gui.diag.btn_quick_exclude"]        = L"加入排除清單";
     m["gui.diag.btn_excluded_done"]        = L"已加入排除";
+    m["gui.diag.action_taken"]             = L"已採取措施";
     m["gui.diag.tip_quick_exclude"]        = L"立即將「%s」同時加入 saeot 算繪排除清單與 macOS 快速鍵排除清單。";
     m["gui.diag.tip_excluded_done"]        = L"「%s」已存在於 saeot 算繪與 macOS 快速鍵排除清單中。";
     m["gui.diag.exclude_comment_fmt"]      = L"從錯誤記錄加入 (%s)";

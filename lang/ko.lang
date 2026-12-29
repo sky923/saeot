@@ -929,6 +929,7 @@ gui.footnote.error_notifications=※ 같은 유형의 오류는 프로세스 종
 gui.diag.col_action=빠른 조치
 gui.diag.btn_quick_exclude=예외 리스트 추가
 gui.diag.btn_excluded_done=예외 등록됨
+gui.diag.action_taken=조치가 취해짐
 gui.diag.tip_quick_exclude='%s'을(를) 새옷 렌더링 예외 리스트와 macOS식 단축키 예외 리스트에 모두 바로 추가합니다.
 gui.diag.tip_excluded_done='%s'은(는) 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 등록되어 있습니다.
 gui.diag.exclude_comment_fmt=오류 로그에서 추가 (%s)

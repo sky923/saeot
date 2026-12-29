@@ -929,6 +929,7 @@ gui.footnote.error_notifications=※ 同类型错误按进程种类最多通知�
 gui.diag.col_action=快捷操作
 gui.diag.btn_quick_exclude=加入排除列表
 gui.diag.btn_excluded_done=已加入排除
+gui.diag.action_taken=已采取措施
 gui.diag.tip_quick_exclude=立即将“%s”同时添加到 saeot 渲染排除列表与 macOS 快捷键排除列表。
 gui.diag.tip_excluded_done=“%s”已存在于 saeot 渲染与 macOS 快捷键排除列表中。
 gui.diag.exclude_comment_fmt=从错误日志添加 (%s)

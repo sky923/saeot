@@ -1074,6 +1074,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.diag.col_action"]               = L"快捷操作";
     m["gui.diag.btn_quick_exclude"]        = L"加入排除列表";
     m["gui.diag.btn_excluded_done"]        = L"已加入排除";
+    m["gui.diag.action_taken"]             = L"已采取措施";
     m["gui.diag.tip_quick_exclude"]        = L"立即将“%s”同时添加到 saeot 渲染排除列表与 macOS 快捷键排除列表。";
     m["gui.diag.tip_excluded_done"]        = L"“%s”已存在于 saeot 渲染与 macOS 快捷键排除列表中。";
     m["gui.diag.exclude_comment_fmt"]      = L"从错误日志添加 (%s)";

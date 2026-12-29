@@ -16693,7 +16693,7 @@ void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
         const char* keys[] = {
             "tray.tip.error_suffix", "menu.diag_errors",
             "gui.chk.error_notifications", "gui.footnote.error_notifications",
-            "gui.diag.col_action", "gui.diag.btn_quick_exclude", "gui.diag.btn_excluded_done",
+            "gui.diag.col_action", "gui.diag.btn_quick_exclude", "gui.diag.btn_excluded_done", "gui.diag.action_taken",
             "gui.diag.tip_quick_exclude", "gui.diag.tip_excluded_done",
             "gui.diag.exclude_comment_fmt", "gui.diag.exclude_comment_default",
             "gui.diag.msg_excluded_both", "gui.diag.msg_already_excluded", "gui.diag.msg_exclude_failed"
@@ -16737,15 +16737,17 @@ void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
                 (s1.find("BuildDiagNotificationDedupKey") != std::string::npos) &&
                 (s1.find("enableErrorNotifications") != std::string::npos) &&
                 (s1.find("ActionQuickExcludeProcessFromDiag") != std::string::npos) &&
-                (s2.find("seenQuickExcludeProcs") != std::string::npos) &&
                 (s2.find("ExecuteDiagQuickExclude") != std::string::npos) &&
+                (s2.find("gui.diag.action_taken") != std::string::npos) &&
                 (s3.find("ToggleErrorNotifications") != std::string::npos) &&
                 (s3.find("ToggleGenErrorNotifications") != std::string::npos) &&
-                (s3.find("ColDiagAction") != std::string::npos) &&
+                (s3.find("ColDiagAction") == std::string::npos) &&
+                (s3.find("BorderDiagQuickActionBar") != std::string::npos) &&
+                (s3.find("BadgeDiagActionTaken") != std::string::npos) &&
                 (s3.find("BtnDiagQuickExclude") != std::string::npos);
         }
         CHECK(contractsOk,
-              "TrayBackend & MainWindow wire deduplicated notifications, silent toggle, red tray badge & per-process quick-exclude");
+              "TrayBackend & MainWindow wire deduplicated notifications, silent toggle, red tray badge & detail-pane Quick Action bar");
     }
 }
 

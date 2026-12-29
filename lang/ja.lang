@@ -929,6 +929,7 @@ gui.footnote.error_notifications=※ 同じ種類のエラーはプロセス種�
 gui.diag.col_action=クイック操作
 gui.diag.btn_quick_exclude=除外リストへ追加
 gui.diag.btn_excluded_done=除外登録済み
+gui.diag.action_taken=対処済み
 gui.diag.tip_quick_exclude=「%s」を saeot レンダリング除外リストと macOS ショートカット除外リストの両方にすぐ追加します。
 gui.diag.tip_excluded_done=「%s」はすでに saeot レンダリングと macOS ショートカットの除外リストに登録されています。
 gui.diag.exclude_comment_fmt=エラーログから追加 (%s)

@@ -929,6 +929,7 @@ gui.footnote.error_notifications=※ Duplicate errors of the same type notify at
 gui.diag.col_action=Quick Action
 gui.diag.btn_quick_exclude=Add to Exclusions
 gui.diag.btn_excluded_done=Excluded
+gui.diag.action_taken=Action taken
 gui.diag.tip_quick_exclude=Add '%s' to both the saeot Rendering exclusion list and the macOS Shortcut exclusion list.
 gui.diag.tip_excluded_done='%s' is already excluded in both the saeot Rendering and macOS Shortcut exclusion lists.
 gui.diag.exclude_comment_fmt=Added from error log (%s)

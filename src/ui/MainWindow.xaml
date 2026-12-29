@@ -3121,7 +3121,7 @@
 
                                     <Border x:Name="DiagListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="0">
                                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                            <Grid MinWidth="900">
+                                            <Grid MinWidth="740">
                                                 <Grid.RowDefinitions>
                                                     <RowDefinition Height="Auto" />
                                                     <RowDefinition Height="*" />
@@ -3137,7 +3137,6 @@
                                                             <ColumnDefinition Width="156" />
                                                             <ColumnDefinition Width="140" />
                                                             <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="166" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -3145,7 +3144,6 @@
                                                         <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock x:Name="ColDiagAction" Grid.Column="6" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
                                                     </Grid>
                                                 </Border>
                                                 <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
@@ -3178,6 +3176,7 @@
                                         <Grid RowSpacing="8">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                             </Grid.RowDefinitions>
                                             <Grid x:Name="GridDiagDetailHdr" Grid.Row="0" ColumnSpacing="8" RowSpacing="6">
@@ -3192,9 +3191,6 @@
                                                 <TextBlock x:Name="LblDiagDetailHdr" Grid.Row="0" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
                                                            TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel x:Name="PanelDiagDetailHdrBtns" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                    <Button x:Name="BtnDiagQuickExclude" Padding="10,4" MinHeight="28"
-                                                            Visibility="Collapsed"
-                                                            Click="OnDiagDetailQuickExcludeClick" />
                                                     <Button x:Name="BtnDiagSplitOrientation" Padding="8,4" MinHeight="28"
                                                             Visibility="Collapsed"
                                                             Click="OnDiagSplitOrientationClick" />
@@ -3202,7 +3198,38 @@
                                                             Click="OnDiagDetailExpandClick" />
                                                 </StackPanel>
                                             </Grid>
-                                            <TextBox x:Name="TxtDiagDetail" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                                            <!-- Quick Action Bar at Top of Explanation View -->
+                                            <Border x:Name="BorderDiagQuickActionBar" Grid.Row="1" CornerRadius="8" Padding="11,8" BorderThickness="1"
+                                                    Visibility="Collapsed">
+                                                <Grid ColumnSpacing="12" RowSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <FontIcon x:Name="IconDiagQuickAction" Glyph="&#xE945;" FontSize="12.5" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="LblDiagQuickActionTitle" FontSize="12" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <TextBlock x:Name="LblDiagQuickActionDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Button x:Name="BtnDiagQuickExclude" Padding="11,5" MinHeight="30"
+                                                                Visibility="Collapsed"
+                                                                Click="OnDiagDetailQuickExcludeClick" />
+                                                        <Border x:Name="BadgeDiagActionTaken" CornerRadius="6" Padding="10,4" BorderThickness="1"
+                                                                Visibility="Collapsed" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                <FontIcon x:Name="IconDiagActionTaken" Glyph="&#xE73E;" FontSize="11.5" VerticalAlignment="Center" />
+                                                                <TextBlock x:Name="LblDiagActionTaken" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                            <TextBox x:Name="TxtDiagDetail" Grid.Row="2" IsReadOnly="True" AcceptsReturn="True"
                                                      TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
                                                      HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                                      MinHeight="64"
