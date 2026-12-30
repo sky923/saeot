@@ -939,6 +939,13 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.footnote.mac.ide_restart"]  = L"※ 키맵 등록·변경 후 해당 IDE를 재시작해야 반영됩니다.";
     m["gui.footnote.apply_to_tray"]    = L"※ 변경 즉시 새옷 설정 창에 반영됩니다 (재시작·재부팅 불필요).";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 저장 및 즉시 적용됨 (WindowMetrics 갱신 완료 · 일부 셸 UI는 탐색기 재시작 또는 재로그인 시 반영)";
+    m["gui.fontsub.replaced_badge_tip"]         = L"폰트 교체가 적용된 항목 (완전 적용을 위해 앱 또는 시스템 재시작 권장)";
+    m["gui.fontsub.footnote.dirty"]             = L"변경됨 · [저장 및 적용]을 눌러 반영하세요";
+    m["gui.fontsub.footnote.reboot_rec"]        = L"표시 항목 완전 적용을 위해 시스템 재시작 권장 (%zu개 교체 중)";
+    m["gui.fontsub.footnote.reboot_rec_restore"] = L"기본값 복원됨 · 완전 적용을 위해 시스템 재시작 권장";
+    m["gui.fontsub.footnote.active"]            = L"표시 항목 교체 적용 중 (%zu개 · 일부 앱은 재시작 시 반영)";
+    m["gui.fontsub.footnote.saved_instant"]     = L"표시 항목 저장·적용됨 (%zu개 · 일부 셸 UI는 재로그인 시 반영)";
+    m["gui.fontsub.footnote.none"]              = L"적용 중인 폰트 교체 없음";
 
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
     m["gui.nav.system"]                  = L"시스템 디자인 설정";
@@ -2018,6 +2025,13 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.footnote.mac.ide_restart"]  = L"※ Restart the IDE after registering or updating the keymap bridge.";
     m["gui.footnote.apply_to_tray"]    = L"※ Takes effect immediately on the saeot Settings window (no restart or reboot needed).";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ Saved & applied immediately (WindowMetrics updated · some shell UI updates on Explorer restart or re-login)";
+    m["gui.fontsub.replaced_badge_tip"]         = L"Active font replacement (relaunching apps or restarting system recommended)";
+    m["gui.fontsub.footnote.dirty"]             = L"Unsaved changes · Click [Save & Apply]";
+    m["gui.fontsub.footnote.reboot_rec"]        = L"System restart recommended for marked items to fully apply (%zu active)";
+    m["gui.fontsub.footnote.reboot_rec_restore"] = L"Defaults restored · System restart recommended to fully apply";
+    m["gui.fontsub.footnote.active"]            = L"Marked replacements active (%zu · relaunch apps if needed)";
+    m["gui.fontsub.footnote.saved_instant"]     = L"Marked items saved & applied (%zu · some shell UI updates on sign-out/in)";
+    m["gui.fontsub.footnote.none"]              = L"No font replacements active";
 
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
     m["gui.nav.system"]                  = L"System Design Settings";

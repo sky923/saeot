@@ -16786,7 +16786,11 @@ void TestSettingsUiConsolidationSoftRestartAndAutoUpdate() {
             "gui.fontsub.reboot.dlg_hdr_apply", "gui.fontsub.reboot.dlg_hdr_restore",
             "gui.fontsub.reboot.dlg_areas_lbl", "gui.fontsub.reboot.banner_title",
             "gui.fontsub.reboot.banner_desc", "gui.fontsub.reboot.banner_desc_restore",
-            "cli.fontsub.reboot_required", "cli.fontsub.reboot_restore"
+            "cli.fontsub.reboot_required", "cli.fontsub.reboot_restore",
+            "gui.fontsub.replaced_badge_tip", "gui.fontsub.footnote.dirty",
+            "gui.fontsub.footnote.reboot_rec", "gui.fontsub.footnote.reboot_rec_restore",
+            "gui.fontsub.footnote.active", "gui.fontsub.footnote.saved_instant",
+            "gui.fontsub.footnote.none"
         };
         const wchar_t* forbiddenPhrases[] = {
             L"리부트 필요", L"리부트가 필요", L"리부트) 필요", L"Reboot Required",
@@ -16846,9 +16850,29 @@ void TestSettingsUiConsolidationSoftRestartAndAutoUpdate() {
                 (sx.find("PageUpdates") == std::string::npos) &&
                 (sx.find("CardUpdHomepage") == std::string::npos) &&
                 (sx.find("CardGenAbout") == std::string::npos) &&
-                (sx.find("BtnStopAll") == std::string::npos);
+                (sx.find("BtnStopAll") == std::string::npos) &&
+                (sx.find("ScrollDiagPerf") == std::string::npos) &&
+                (sc.find("ScrollDiagPerf") == std::string::npos) &&
+                (sx.find("FontSubRestartNotice") == std::string::npos) &&
+                (sc.find("FontSubRestartNotice") == std::string::npos) &&
+                (sx.find("BannerFontSubReboot") == std::string::npos) &&
+                (sc.find("BannerFontSubReboot") == std::string::npos) &&
+                (sx.find("LblFootnoteFontSubRules") == std::string::npos) &&
+                (sx.find("LblFootnoteFontSubWinUi") == std::string::npos) &&
+                (sx.find("LblFootnoteFontSubCommon") == std::string::npos);
 
             const bool consolidatedItemsPresent =
+                (sx.find("<ScrollViewer x:Name=\"PageDiag\"") != std::string::npos) &&
+                (sx.find("x:Name=\"DiagContainer\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeTabRulesReplaced\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeTabWinUiReplaced\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeTabCommonReplaced\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeReplacedCommonSans\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeReplacedCommonSerif\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeReplacedCommonMono\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeFontSubFootnoteAsterisk\"") != std::string::npos) &&
+                (sc.find("MakeFontSubAsteriskBadge") != std::string::npos) &&
+                (sc.find("UpdateDiagEmbeddedPaneHeights") != std::string::npos) &&
                 (sx.find("x:Name=\"TabDiagEbdt\"") != std::string::npos) &&
                 (sx.find("x:Name=\"PanelDiagEbdtTab\"") != std::string::npos) &&
                 (sc.find("OnDiagTabEbdtClick") != std::string::npos) &&

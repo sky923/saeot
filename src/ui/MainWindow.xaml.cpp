@@ -968,27 +968,27 @@ void MainWindow::ApplyWinUiCardsGridLayout(bool twoCol) {
         ColWinUiCardRight().Width(starLen);
         PanelWinUiComponentList().ColumnSpacing(12);
         // Card 0 (SystemUi) spans both columns cleanly; remaining 6 form 3 balanced pairs (1+3x2 = 7)
-        if (m_winUiCards[0].card) {
-            Grid::SetRow(m_winUiCards[0].card, 0);
-            Grid::SetColumn(m_winUiCards[0].card, 0);
-            Grid::SetColumnSpan(m_winUiCards[0].card, 2);
+        if (m_winUiCards[0].wrapper) {
+            Grid::SetRow(m_winUiCards[0].wrapper, 0);
+            Grid::SetColumn(m_winUiCards[0].wrapper, 0);
+            Grid::SetColumnSpan(m_winUiCards[0].wrapper, 2);
         }
         for (size_t i = 1; i < kWinUiFontComponentCount; ++i) {
-            if (!m_winUiCards[i].card) continue;
+            if (!m_winUiCards[i].wrapper) continue;
             const int row = static_cast<int>((i - 1) / 2) + 1;
             const int col = static_cast<int>((i - 1) % 2);
-            Grid::SetRow(m_winUiCards[i].card, row);
-            Grid::SetColumn(m_winUiCards[i].card, col);
-            Grid::SetColumnSpan(m_winUiCards[i].card, 1);
+            Grid::SetRow(m_winUiCards[i].wrapper, row);
+            Grid::SetColumn(m_winUiCards[i].wrapper, col);
+            Grid::SetColumnSpan(m_winUiCards[i].wrapper, 1);
         }
     } else {
         ColWinUiCardRight().Width(zeroLen);
         PanelWinUiComponentList().ColumnSpacing(0);
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            if (!m_winUiCards[i].card) continue;
-            Grid::SetRow(m_winUiCards[i].card, static_cast<int>(i));
-            Grid::SetColumn(m_winUiCards[i].card, 0);
-            Grid::SetColumnSpan(m_winUiCards[i].card, 1);
+            if (!m_winUiCards[i].wrapper) continue;
+            Grid::SetRow(m_winUiCards[i].wrapper, static_cast<int>(i));
+            Grid::SetColumn(m_winUiCards[i].wrapper, 0);
+            Grid::SetColumnSpan(m_winUiCards[i].wrapper, 1);
         }
     }
 }
@@ -1019,7 +1019,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     if (FontSubBottomBar())   FontSubBottomBar().Padding({ padX, 12, padX, 12 });
     if (MacInputContainer())  MacInputContainer().Padding({ padX, 16, padX, 16 });
     if (MacInputBottomBar())  MacInputBottomBar().Padding({ padX, 12, padX, 12 });
-    if (PageDiag())           PageDiag().Padding({ padX, 16, padX, 18 });
+    if (DiagContainer())      DiagContainer().Padding({ padX, 16, padX, 18 });
     if (GeneralContainer())   GeneralContainer().Padding({ padX, 16, padX, 24 });
 
     // Live FreeType preview: side-by-side Light|Dark (162dp) on normal/wide windows, stacked Top/Bottom (260dp) when compact
@@ -1339,16 +1339,16 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             ColCommonCol1().Width(starLen);
             ColCommonCol2().Width(starLen);
             GridCommonStyleCards().ColumnSpacing(12);
-            Grid::SetRow(CardCommonSans(),  0); Grid::SetColumn(CardCommonSans(),  0);
-            Grid::SetRow(CardCommonSerif(), 0); Grid::SetColumn(CardCommonSerif(), 1);
-            Grid::SetRow(CardCommonMono(),  0); Grid::SetColumn(CardCommonMono(),  2);
+            Grid::SetRow(WrapCommonSans(),  0); Grid::SetColumn(WrapCommonSans(),  0);
+            Grid::SetRow(WrapCommonSerif(), 0); Grid::SetColumn(WrapCommonSerif(), 1);
+            Grid::SetRow(WrapCommonMono(),  0); Grid::SetColumn(WrapCommonMono(),  2);
         } else {
             ColCommonCol1().Width(zeroLen);
             ColCommonCol2().Width(zeroLen);
             GridCommonStyleCards().ColumnSpacing(0);
-            Grid::SetRow(CardCommonSans(),  0); Grid::SetColumn(CardCommonSans(),  0);
-            Grid::SetRow(CardCommonSerif(), 1); Grid::SetColumn(CardCommonSerif(), 0);
-            Grid::SetRow(CardCommonMono(),  2); Grid::SetColumn(CardCommonMono(),  0);
+            Grid::SetRow(WrapCommonSans(),  0); Grid::SetColumn(WrapCommonSans(),  0);
+            Grid::SetRow(WrapCommonSerif(), 1); Grid::SetColumn(WrapCommonSerif(), 0);
+            Grid::SetRow(WrapCommonMono(),  2); Grid::SetColumn(WrapCommonMono(),  0);
         }
     }
     if (ColMacIdeRight() && GridMacIdeCards()) {
@@ -1720,6 +1720,7 @@ void MainWindow::InstallDropdownDismissGuards() {
     guardScrollViewer(ScrollFontSub());
     guardScrollViewer(ScrollMacInput());
     guardScrollViewer(ScrollSystem());
+    guardScrollViewer(PageDiag());
     guardScrollViewer(PageGeneral());
 
     // 3. Dismiss open dropdowns whenever the Settings window moves, resizes, or loses activation
@@ -1798,12 +1799,6 @@ void MainWindow::SelectPage(UiNavPage page) {
         }
     } else if (page == UiNavPage::FontSubstitution) {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
-        if (FontSubRestartNotice() && LblFontSubRestartNotice()) {
-            FontSubRestartNotice().Background(infoTb.bg);
-            FontSubRestartNotice().BorderBrush(infoTb.border);
-            LblFontSubRestartNotice().Foreground(infoTb.title);
-            if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
-        }
         {
             ToneBrushes warnTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
             if (BorderWinUiCsdNotice()) {
@@ -1828,17 +1823,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         SyncFontSubFromBackend(GetLaunchConfig().demoShowcase);
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
-        if (GetLaunchConfig().demoRebootNotice) {
-            LegacySystemFontSyncResult demoRes{};
-            demoRes.windowMetricsChanged   = true;
-            demoRes.fontSubstitutesChanged = true;
-            demoRes.rebootRequired         = true;
-            demoRes.changedAreas = {
-                L"WindowMetrics (Caption, SmallCaption, Menu, Status, Icon)",
-                L"FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI)"
-            };
-            ShowFontSubRebootRequiredDialog(demoRes);
-        }
+        UpdateFontSubSaveStatusLine();
     } else if (page == UiNavPage::MacInput) {
         if (!GetLaunchConfig().demoShowcase) {
             ReloadMacInputFromDisk(false);
@@ -1878,8 +1863,9 @@ void MainWindow::SelectPage(UiNavPage page) {
         RefreshDiagFailureStatus(false);
         UpdateDiagTabChrome();
         if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-        if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagPerfTab()) PanelDiagPerfTab().Visibility(m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
         if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+        UpdateDiagEmbeddedPaneHeights();
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
             StopPerfMonitorTimer();
@@ -1967,12 +1953,6 @@ void MainWindow::ApplyTheme(bool isDark) {
             RenderingRestartNotice().BorderBrush(infoTb.border);
             LblRenderingRestartNotice().Foreground(infoTb.title);
             if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
-        }
-        if (FontSubRestartNotice() && LblFontSubRestartNotice()) {
-            FontSubRestartNotice().Background(infoTb.bg);
-            FontSubRestartNotice().BorderBrush(infoTb.border);
-            LblFontSubRestartNotice().Foreground(infoTb.title);
-            if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
         if (SysIconsFootnoteBanner() && LblSysIconsFootnote()) {
             SysIconsFootnoteBanner().Background(infoTb.bg);
@@ -2233,8 +2213,13 @@ void MainWindow::InstallScrollDepthShadowWatchers() {
     hookSv(ScrollFontSub());
     hookSv(ScrollMacInput());
     hookSv(ScrollSystem());
-    hookSv(ScrollDiagPerf());
+    hookSv(PageDiag());
     hookSv(PageGeneral());
+    if (PageDiag()) {
+        PageDiag().SizeChanged([this](IInspectable const&, SizeChangedEventArgs const&) {
+            UpdateDiagEmbeddedPaneHeights();
+        });
+    }
 }
 
 void MainWindow::UpdateActivePageScrollDepthShadows() {
@@ -2258,9 +2243,7 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
             activeBottom = SystemBottomScrollShadow();
             break;
         case UiNavPage::Diagnostics:
-            if (m_diagActiveTab == 1) {
-                activeSv = ScrollDiagPerf();
-            }
+            activeSv     = PageDiag();
             activeBottom = ViewportBottomScrollShadow();
             break;
         case UiNavPage::General:
@@ -2467,7 +2450,6 @@ void MainWindow::RefreshLocalization() {
     });
 
     // Page 1B Font Substitution labels
-    LblFontSubRestartNotice().Text(W2H(i18n::Tr("gui.fontsub.restart_notice")));
     LblFontSubPriorityTitle().Text(W2H(i18n::Tr("gui.fontsub.priority.title")));
     LblPriorityTier1().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier1")));
     LblPriorityTier2().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier2")));
@@ -2559,8 +2541,6 @@ void MainWindow::RefreshLocalization() {
 
     LblCommonStyleTitle().Text(W2H(i18n::Tr("gui.fontsub.common.title")));
     LblCommonStyleDesc().Text (W2H(i18n::Tr("gui.fontsub.common.desc")));
-    if (LblFootnoteFontSubCommon()) LblFootnoteFontSubCommon().Text(W2H(i18n::Tr("gui.footnote.fontsub.common")));
-    if (LblFootnoteFontSubWinUi())  LblFootnoteFontSubWinUi().Text(W2H(i18n::Tr("gui.footnote.fontsub.winui")));
     if (LblWinUiCsdNoticeTitle())   LblWinUiCsdNoticeTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.csd.title")));
     if (LblWinUiCsdNoticeBody())    LblWinUiCsdNoticeBody().Text(W2H(i18n::Tr("gui.fontsub.winui.csd.body")));
     LblCommonSans().Text      (W2H(i18n::Tr("gui.fontsub.common.sans")));
@@ -2584,7 +2564,6 @@ void MainWindow::RefreshLocalization() {
 
     LblFontSubRulesTitle().Text(W2H(i18n::Tr("gui.fontsub.rules.title")));
     LblFontSubRulesDesc().Text (W2H(i18n::Tr("gui.fontsub.rules.desc")));
-    if (LblFootnoteFontSubRules()) LblFootnoteFontSubRules().Text(W2H(i18n::Tr("gui.footnote.fontsub.rules")));
     SetButtonLabel(BtnAddFontSubRule(), i18n::Tr("gui.fontsub.rules.add_row"));
     LblFontSubRulesEmpty().Text(W2H(i18n::Tr("gui.fontsub.rules.empty")));
 
@@ -4027,6 +4006,25 @@ void MainWindow::ApplyDiagSplitLayout() {
     UpdateDiagPaneButtonsUi(lay.canSideBySide);
 }
 
+void MainWindow::UpdateDiagEmbeddedPaneHeights() {
+    if (!PageDiag()) return;
+    const double vpH = PageDiag().ActualHeight();
+    if (vpH < 120.0) return;
+
+    if (DiagSplitGrid()) {
+        const double targetH = std::clamp(vpH - 96.0, 460.0, 960.0);
+        if (std::fabs(DiagSplitGrid().Height() - targetH) > 1.0) {
+            DiagSplitGrid().Height(targetH);
+        }
+    }
+    if (EbdtListCard()) {
+        const double targetEbdtH = std::clamp(vpH - 310.0, 240.0, 520.0);
+        if (std::fabs(EbdtListCard().Height() - targetEbdtH) > 1.0) {
+            EbdtListCard().Height(targetEbdtH);
+        }
+    }
+}
+
 void MainWindow::FinishDiagSplitterDrag(bool persist) {
     if (!m_diagSplitterDragging) return;
     m_diagSplitterDragging = false;
@@ -4129,9 +4127,13 @@ void MainWindow::OnDiagDetailExpandClick(IInspectable const&, RoutedEventArgs co
 void MainWindow::SelectDiagSubTab(int tabIdx) {
     m_diagActiveTab = (tabIdx == 1) ? 1 : (tabIdx == 2 ? 2 : 0);
     if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-    if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelDiagPerfTab()) PanelDiagPerfTab().Visibility(m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
     if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
     UpdateDiagTabChrome();
+    if (PageDiag()) {
+        PageDiag().ChangeView(nullptr, 0.0, nullptr, true);
+    }
+    UpdateDiagEmbeddedPaneHeights();
     if (m_diagActiveTab == 0) {
         AcknowledgeDiagAlert();
         StopPerfMonitorTimer();
@@ -5738,6 +5740,13 @@ void MainWindow::UpdateFontSubTabChrome() {
     styleChromeTab(TabFontSubWinUi(),  AccentTabWinUi(),  LblFontSubTabWinUi(),  1, winUiOn,  winUiHasCycle,  i18n::Tr("gui.fontsub.tab.winui"),  blueTb);
     styleChromeTab(TabFontSubCommon(), AccentTabCommon(), LblFontSubTabCommon(), 2, commonOn, commonHasCycle, i18n::Tr("gui.fontsub.tab.common"), amberTb);
 
+    size_t nRulesActive = 0, nWinUiActive = 0, nCommonActive = 0;
+    CountActiveFontSubReplacements(&nRulesActive, &nWinUiActive, &nCommonActive);
+    const std::wstring tabAsteriskTip = i18n::Tr("gui.fontsub.replaced_badge_tip");
+    StyleFontSubAsteriskBadge(BadgeTabRulesReplaced(),  IconTabRulesReplaced(),  nRulesActive  > 0, dark, tabAsteriskTip);
+    StyleFontSubAsteriskBadge(BadgeTabWinUiReplaced(),  IconTabWinUiReplaced(),  nWinUiActive  > 0, dark, tabAsteriskTip);
+    StyleFontSubAsteriskBadge(BadgeTabCommonReplaced(), IconTabCommonReplaced(), nCommonActive > 0, dark, tabAsteriskTip);
+
     // Chrome-style vertical dividers appear ONLY between two adjacent inactive & non-hovered tabs
     if (SepFontSubTab01()) {
         SepFontSubTab01().Background(sepBrush);
@@ -5829,6 +5838,9 @@ void MainWindow::OnRulesFontEnableChanged(IInspectable const&, RoutedEventArgs c
         m_fontSubDirty = true;
         UpdateFontSubTabChrome();
         RefreshFontSubPriorityAndPreviews();
+        if (m_currentPage == UiNavPage::FontSubstitution) {
+            RebuildFontSubRuleList();
+        }
         UpdateFontSubSaveStatusLine();
     }
 }
@@ -6696,9 +6708,23 @@ void MainWindow::InitializeWinUiFontCards() {
         sp.Children().Append(fallbackHost);
 
         card.Child(sp);
-        PanelWinUiComponentList().Children().Append(card);
+        card.Margin({ 7, 7, 0, 0 });
 
+        winrt::Microsoft::UI::Xaml::Shapes::Path replacedIcon{ nullptr };
+        Border replacedBadge = MakeFontSubAsteriskBadge(
+            18.0, 10.0, Backend().uiDarkMode,
+            i18n::Tr("gui.fontsub.replaced_badge_tip"), &replacedIcon);
+        replacedBadge.Visibility(Visibility::Collapsed);
+
+        Grid cardWrap;
+        cardWrap.Children().Append(card);
+        cardWrap.Children().Append(replacedBadge);
+        PanelWinUiComponentList().Children().Append(cardWrap);
+
+        ui.wrapper        = cardWrap;
         ui.card           = card;
+        ui.replacedBadge  = replacedBadge;
+        ui.replacedIcon   = replacedIcon;
         ui.headerGrid     = headerGrid;
         ui.headerBadgeCol = hc1;
         ui.title          = titleTb;
@@ -7152,6 +7178,12 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                 }
             }
 
+            const bool winUiReplaced = m_fontSubDraft.winUi.enabled &&
+                ((!r.configuredFont.empty() && !r.isUninstalled && !hasCycleBlock) || hasCustomSize);
+            StyleFontSubAsteriskBadge(
+                ui.replacedBadge, ui.replacedIcon, winUiReplaced, dark,
+                i18n::Tr("gui.fontsub.replaced_badge_tip"));
+
             if (ui.fallbackHost) {
                 PopulateSlotFallbackPanel(
                     ui.fallbackHost,
@@ -7165,9 +7197,10 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
     }
 
     // 3. All 3 Common Style setting cards + explicit priority adjustment reason boxes + major-region fallbacks
-    UpdateCommonStylePreview(0, CardCommonSans(),  BorderPreviewCommonSans(),  LblPreviewCommonSans(),  BorderAdjCommonSans(),  LblAdjCommonSans(),  PanelFallbackCommonSans(),  report.common[0], cycleReport, false);
-    UpdateCommonStylePreview(1, CardCommonSerif(), BorderPreviewCommonSerif(), LblPreviewCommonSerif(), BorderAdjCommonSerif(), LblAdjCommonSerif(), PanelFallbackCommonSerif(), report.common[1], cycleReport, false);
-    UpdateCommonStylePreview(2, CardCommonMono(),  BorderPreviewCommonMono(),  LblPreviewCommonMono(),  BorderAdjCommonMono(),  LblAdjCommonMono(),  PanelFallbackCommonMono(),  report.common[2], cycleReport, true);
+    UpdateCommonStylePreview(0, CardCommonSans(),  BadgeReplacedCommonSans(),  IconReplacedCommonSans(),  BorderPreviewCommonSans(),  LblPreviewCommonSans(),  BorderAdjCommonSans(),  LblAdjCommonSans(),  PanelFallbackCommonSans(),  report.common[0], cycleReport, false);
+    UpdateCommonStylePreview(1, CardCommonSerif(), BadgeReplacedCommonSerif(), IconReplacedCommonSerif(), BorderPreviewCommonSerif(), LblPreviewCommonSerif(), BorderAdjCommonSerif(), LblAdjCommonSerif(), PanelFallbackCommonSerif(), report.common[1], cycleReport, false);
+    UpdateCommonStylePreview(2, CardCommonMono(),  BadgeReplacedCommonMono(),  IconReplacedCommonMono(),  BorderPreviewCommonMono(),  LblPreviewCommonMono(),  BorderAdjCommonMono(),  LblAdjCommonMono(),  PanelFallbackCommonMono(),  report.common[2], cycleReport, true);
+    UpdateFontSubSaveStatusLine();
 }
 
 void MainWindow::ScheduleRefreshFontSubPriorityAndPreviews() {
@@ -7268,143 +7301,158 @@ void MainWindow::UpdateFontSubRebootBanner() {
     }
     UpdateNavPaneFooterAndBadges();
     ScheduleTitleBarPassthroughUpdate();
-
-    // 3. In-page Font Substitution Reboot Pending Alert Banner
-    if (!BannerFontSubReboot() || !LblFontSubRebootTitle() || !LblFontSubRebootDesc()) return;
-    if (!pending) {
-        BannerFontSubReboot().Visibility(Visibility::Collapsed);
-        return;
-    }
-
-    BannerFontSubReboot().Background(amberTb.bg);
-    BannerFontSubReboot().BorderBrush(amberTb.border);
-    LblFontSubRebootTitle().Foreground(amberTb.title);
-    LblFontSubRebootDesc().Foreground(amberTb.title);
-    if (IconFontSubReboot()) IconFontSubReboot().Foreground(amberTb.dot);
-
-    const std::wstring areaText = summary.empty() ? L"WindowMetrics / FontSubstitutes" : summary;
-    LblFontSubRebootTitle().Text(W2H(i18n::Tr("gui.fontsub.reboot.banner_title")));
-    LblFontSubRebootDesc().Text(W2H(i18n::TrFmt(
-        restored ? "gui.fontsub.reboot.banner_desc_restore" : "gui.fontsub.reboot.banner_desc",
-        areaText.c_str())));
-    BannerFontSubReboot().Visibility(Visibility::Visible);
 }
 
-void MainWindow::ShowFontSubRebootRequiredDialog(const LegacySystemFontSyncResult& syncRes) {
-    if (m_fontSubRebootDialogOpen) return;
-    auto xr = RootGrid().XamlRoot();
-    if (!xr) {
-        auto disp = m_dispatcher;
-        if (disp) {
-            disp.TryEnqueue(DispatcherQueuePriority::Low, [this, syncRes]() {
-                if (RootGrid().XamlRoot()) ShowFontSubRebootRequiredDialog(syncRes);
-            });
+size_t MainWindow::CountActiveFontSubReplacements(size_t* outRules, size_t* outWinUi, size_t* outCommon) const {
+    const FontSubPriorityReport report = AnalyzeFontSubstitutionPriorities(m_fontSubDraft);
+    const FontSubCycleReport& cyc = report.cycles;
+
+    size_t nRules = 0;
+    if (m_fontSubDraft.rulesEnabled) {
+        for (size_t i = 0; i < m_fontSubDraft.rules.size(); ++i) {
+            const auto& rule = m_fontSubDraft.rules[i];
+            if (rule.sources.empty() || rule.target.empty()) continue;
+            if (!IsFontInstalledOnSystem(rule.target)) continue;
+            if (cyc.IsRuleTargetBlocked(i)) continue;
+            bool anyValidSrc = false;
+            for (const auto& s : rule.sources) {
+                if (!s.empty() && !cyc.IsRuleSourceBlocked(i, s)) {
+                    anyValidSrc = true;
+                    break;
+                }
+            }
+            if (anyValidSrc) ++nRules;
         }
+    }
+
+    size_t nWinUi = 0;
+    if (m_fontSubDraft.winUi.enabled) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            const auto comp = static_cast<WinUiFontComponent>(i);
+            const auto& r = report.winUi[i];
+            const bool blocked = cyc.IsWinUiSlotBlocked(comp);
+            if ((!r.configuredFont.empty() && !r.isUninstalled && !blocked) || r.configuredSizePt > 0) {
+                ++nWinUi;
+            }
+        }
+    }
+
+    size_t nCommon = 0;
+    if (m_fontSubDraft.commonStyleEnabled) {
+        for (int i = 0; i < 3; ++i) {
+            const auto& r = report.common[i];
+            if (!r.configuredFont.empty() && !r.isUninstalled && !cyc.IsCommonSlotBlocked(i)) {
+                ++nCommon;
+            }
+        }
+    }
+
+    if (outRules)  *outRules  = nRules;
+    if (outWinUi)  *outWinUi  = nWinUi;
+    if (outCommon) *outCommon = nCommon;
+    return nRules + nWinUi + nCommon;
+}
+
+void MainWindow::StyleFontSubAsteriskBadge(
+    Border const& badge,
+    winrt::Microsoft::UI::Xaml::Shapes::Path const& icon,
+    bool visible,
+    bool dark,
+    const std::wstring& tooltipText)
+{
+    if (!badge) return;
+    if (!visible) {
+        badge.Visibility(Visibility::Collapsed);
         return;
     }
-    m_fontSubRebootDialogOpen = true;
-
-    const bool dark = Backend().uiDarkMode;
-    const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
-    const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
-
-    StackPanel root;
-    root.Spacing(12);
-    root.HorizontalAlignment(HorizontalAlignment::Stretch);
-
-    Border hdrBanner;
-    hdrBanner.CornerRadius({ 8, 8, 8, 8 });
-    hdrBanner.Padding({ 14, 10, 14, 10 });
-    hdrBanner.BorderThickness({ 1, 1, 1, 1 });
-    hdrBanner.Background(amberTb.bg);
-    hdrBanner.BorderBrush(amberTb.border);
-
-    StackPanel hdrSp;
-    hdrSp.Spacing(6);
-    TextBlock hdrTb;
-    hdrTb.FontSize(13.5);
-    hdrTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    hdrTb.TextWrapping(TextWrapping::Wrap);
-    hdrTb.Foreground(amberTb.title);
-    hdrTb.Text(W2H(i18n::Tr(syncRes.restoredToNative
-        ? "gui.fontsub.reboot.dlg_hdr_restore"
-        : "gui.fontsub.reboot.dlg_hdr_apply")));
-    hdrSp.Children().Append(hdrTb);
-
-    std::wstring joinedAreas;
-    for (const auto& a : syncRes.changedAreas) {
-        if (!joinedAreas.empty()) joinedAreas += L" · ";
-        joinedAreas += a;
+    // Opaque warm amber-gold circle cleanly masks the card corner border beneath the floating overlay emblem.
+    badge.Background(dark ? MakeBrush(58, 43, 18) : MakeBrush(254, 243, 199));
+    badge.BorderBrush(dark ? MakeBrush(245, 158, 11) : MakeBrush(217, 119, 6));
+    if (icon) {
+        icon.Stroke(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
     }
-    if (!joinedAreas.empty()) {
-        TextBlock areasTb;
-        areasTb.FontSize(12);
-        areasTb.TextWrapping(TextWrapping::Wrap);
-        areasTb.Foreground(amberTb.title);
-        areasTb.Text(W2H(i18n::TrFmt("gui.fontsub.reboot.dlg_areas_lbl", joinedAreas.c_str())));
-        hdrSp.Children().Append(areasTb);
+    if (!tooltipText.empty()) {
+        ToolTipService::SetToolTip(badge, box_value(W2H(tooltipText)));
     }
-    hdrBanner.Child(hdrSp);
-    root.Children().Append(hdrBanner);
+    badge.Visibility(Visibility::Visible);
+}
 
-    TextBlock bodyTb;
-    bodyTb.FontSize(12.5);
-    bodyTb.TextWrapping(TextWrapping::Wrap);
-    bodyTb.Text(W2H(i18n::Tr("gui.fontsub.reboot.dlg_body")));
-    root.Children().Append(bodyTb);
+Border MainWindow::MakeFontSubAsteriskBadge(
+    double badgeSize,
+    double glyphSize,
+    bool dark,
+    const std::wstring& tooltipText,
+    winrt::Microsoft::UI::Xaml::Shapes::Path* outIcon)
+{
+    Border badge;
+    badge.Width(badgeSize);
+    badge.Height(badgeSize);
+    const double rad = badgeSize * 0.5;
+    badge.CornerRadius({ rad, rad, rad, rad });
+    badge.BorderThickness({ 1, 1, 1, 1 });
+    badge.HorizontalAlignment(HorizontalAlignment::Left);
+    badge.VerticalAlignment(VerticalAlignment::Top);
+    Canvas::SetZIndex(badge, 10);
 
-    if (syncRes.needsAdminForSubstitutes) {
-        Border adminBanner;
-        adminBanner.CornerRadius({ 8, 8, 8, 8 });
-        adminBanner.Padding({ 12, 9, 12, 9 });
-        adminBanner.BorderThickness({ 1, 1, 1, 1 });
-        adminBanner.Background(redTb.bg);
-        adminBanner.BorderBrush(redTb.border);
-        TextBlock adminTb;
-        adminTb.FontSize(12);
-        adminTb.TextWrapping(TextWrapping::Wrap);
-        adminTb.Foreground(redTb.title);
-        adminTb.Text(W2H(i18n::Tr("gui.fontsub.reboot.dlg_admin_note")));
-        adminBanner.Child(adminTb);
-        root.Children().Append(adminBanner);
-    }
+    // Crisp 6-ray rounded geometric asterisk (identical geometry to XAML Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1")
+    PathGeometry geom;
+    auto addRay = [&](float x0, float y0, float x1, float y1) {
+        PathFigure fig;
+        fig.StartPoint(winrt::Windows::Foundation::Point{ x0, y0 });
+        fig.IsClosed(false);
+        fig.IsFilled(false);
+        LineSegment seg;
+        seg.Point(winrt::Windows::Foundation::Point{ x1, y1 });
+        fig.Segments().Append(seg);
+        geom.Figures().Append(fig);
+    };
+    addRay(5.0f, 0.8f, 5.0f, 9.2f);
+    addRay(1.36f, 2.9f, 8.64f, 7.1f);
+    addRay(8.64f, 2.9f, 1.36f, 7.1f);
 
-    ContentDialog dlg;
-    dlg.XamlRoot(xr);
-    dlg.RequestedTheme(dark ? ElementTheme::Dark : ElementTheme::Light);
-    dlg.Title(box_value(W2H(i18n::Tr("gui.fontsub.reboot.dlg_title"))));
-    dlg.Content(root);
-    dlg.CloseButtonText(W2H(i18n::Tr("gui.fontsub.reboot.dlg_close")));
-    dlg.DefaultButton(ContentDialogButton::Close);
-    dlg.Closed([this](auto&&, auto&&) { m_fontSubRebootDialogOpen = false; });
-    dlg.ShowAsync();
+    winrt::Microsoft::UI::Xaml::Shapes::Path icon;
+    icon.Data(geom);
+    icon.Width(glyphSize);
+    icon.Height(glyphSize);
+    icon.Stretch(Stretch::Uniform);
+    icon.StrokeThickness(1.7);
+    icon.StrokeStartLineCap(PenLineCap::Round);
+    icon.StrokeEndLineCap(PenLineCap::Round);
+    icon.HorizontalAlignment(HorizontalAlignment::Center);
+    icon.VerticalAlignment(VerticalAlignment::Center);
+
+    badge.Child(icon);
+    StyleFontSubAsteriskBadge(badge, icon, true, dark, tooltipText);
+    if (outIcon) *outIcon = icon;
+    return badge;
 }
 
 void MainWindow::UpdateFontSubSaveStatusLine() {
     if (!LblFontSubSaveStatus()) return;
     const bool dark = Backend().uiDarkMode;
+    const size_t activeCount = CountActiveFontSubReplacements();
+    const bool rebootPending =
+        (!(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) && IsLegacyRebootPendingInCurrentBoot()) ||
+        GetLaunchConfig().demoRebootNotice;
+
+    const bool showAsterisk = (activeCount > 0) || rebootPending;
+    StyleFontSubAsteriskBadge(
+        BadgeFontSubFootnoteAsterisk(), IconFontSubFootnoteAsterisk(),
+        showAsterisk, dark, i18n::Tr("gui.fontsub.replaced_badge_tip"));
+
     if (m_fontSubDirty) {
-        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.dirty_hint")));
+        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.footnote.dirty")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
-    } else if ((!(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) && IsLegacyRebootPendingInCurrentBoot()) ||
-               GetLaunchConfig().demoRebootNotice) {
-        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_reboot_needed")));
+    } else if (rebootPending) {
+        LblFontSubSaveStatus().Text(W2H(activeCount > 0
+            ? i18n::TrFmt("gui.fontsub.footnote.reboot_rec", activeCount)
+            : i18n::Tr("gui.fontsub.footnote.reboot_rec_restore")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
-    } else if (m_fontSubDraft.enabled) {
-        const std::wstring rulesStr = m_fontSubDraft.rulesEnabled
-            ? i18n::Tr("gui.toggle.on")
-            : i18n::Tr("gui.toggle.off");
-        const std::wstring winUiStr = m_fontSubDraft.winUi.enabled
-            ? i18n::Tr("gui.toggle.on")
-            : i18n::Tr("gui.toggle.off");
-        const std::wstring commonStr = m_fontSubDraft.commonStyleEnabled
-            ? i18n::Tr("gui.toggle.on")
-            : i18n::Tr("gui.toggle.off");
-        LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.saved_active_v3",
-            rulesStr.c_str(), m_fontSubDraft.rules.size(), winUiStr.c_str(), commonStr.c_str())));
+    } else if (activeCount > 0) {
+        LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.footnote.active", activeCount)));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(110, 231, 183) : MakeBrush(6, 95, 70));
     } else {
-        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_off")));
+        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.footnote.none")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139));
     }
 }
@@ -7544,6 +7592,8 @@ void MainWindow::AttachAutoSuggestOpenOnPointerForRegion(AutoSuggestBox const& b
 void MainWindow::UpdateCommonStylePreview(
     int commonIdx,
     Border const& cardBorder,
+    Border const& replacedBadge,
+    winrt::Microsoft::UI::Xaml::Shapes::Path const& replacedIcon,
     Border const& previewBorder,
     TextBlock const& previewTb,
     Border const& adjBorder,
@@ -7632,6 +7682,12 @@ void MainWindow::UpdateCommonStylePreview(
             adjBorder.Visibility(Visibility::Visible);
         }
     }
+
+    const bool commonReplaced = m_fontSubDraft.commonStyleEnabled &&
+        !trimmed.empty() && !res.isUninstalled && !hasCycleBlock;
+    StyleFontSubAsteriskBadge(
+        replacedBadge, replacedIcon, commonReplaced, dark,
+        i18n::Tr("gui.fontsub.replaced_badge_tip"));
 
     if (fallbackHost) {
         PopulateSlotFallbackPanel(
@@ -9425,7 +9481,25 @@ void MainWindow::RebuildFontSubRuleList() {
             rowCard.Child(rowGrid);
         }
 
-        ListFontSubRules().Items().Append(rowCard);
+        bool anyValidSrc = false;
+        for (const auto& s : rule.sources) {
+            if (!s.empty() && !cycleReport.IsRuleSourceBlocked(rIdx, s)) {
+                anyValidSrc = true;
+                break;
+            }
+        }
+        const bool ruleReplaced = m_fontSubDraft.rulesEnabled && anyValidSrc &&
+            !rule.target.empty() && IsFontInstalledOnSystem(rule.target) && !ruleTargetCycleBlocked;
+
+        rowCard.Margin({ 7, 7, 0, 0 });
+        Grid rowWrap;
+        rowWrap.Children().Append(rowCard);
+        if (ruleReplaced) {
+            rowWrap.Children().Append(MakeFontSubAsteriskBadge(
+                18.0, 10.0, dark, i18n::Tr("gui.fontsub.replaced_badge_tip")));
+        }
+
+        ListFontSubRules().Items().Append(rowWrap);
     }
 
     UpdateFontSubSaveStatusLine();
@@ -9457,10 +9531,9 @@ void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs co
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
         UpdateFontSubSaveStatusLine();
-        if (syncRes.rebootRequired || syncRes.needsAdminForSubstitutes) {
-            ShowFontSubRebootRequiredDialog(syncRes);
-        } else if (syncRes.windowMetricsChanged && LblFontSubSaveStatus()) {
-            LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_metrics_instant")));
+        if (syncRes.windowMetricsChanged && !m_fontSubRebootPending && LblFontSubSaveStatus()) {
+            const size_t activeCount = CountActiveFontSubReplacements();
+            LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.footnote.saved_instant", activeCount)));
         }
     }
 }

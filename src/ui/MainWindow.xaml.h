@@ -352,6 +352,7 @@ private:
     void RebuildPerfProcessListUi();
     void UpdatePerfControlUi();
     void ApplyDiagSplitLayout();
+    void UpdateDiagEmbeddedPaneHeights();
     void UpdateDiagSplitterVisual();
     void UpdateDiagPaneButtonsUi(bool canSideBySide);
     void FinishDiagSplitterDrag(bool persist);
@@ -371,7 +372,10 @@ private:
         size_t                    srcIdx           = 0;
     };
     struct WinUiComponentCardUi {
+        winrt::Microsoft::UI::Xaml::Controls::Grid             wrapper{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border           card{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border           replacedBadge{ nullptr };
+        winrt::Microsoft::UI::Xaml::Shapes::Path               replacedIcon{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Grid             headerGrid{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition headerBadgeCol{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        title{ nullptr };
@@ -441,6 +445,8 @@ private:
     void SyncFontSubFromBackend(bool forceResetDraft);
     void UpdateCommonStylePreview(int commonIdx,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
+                                  winrt::Microsoft::UI::Xaml::Controls::Border const& replacedBadge,
+                                  winrt::Microsoft::UI::Xaml::Shapes::Path const& replacedIcon,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& previewBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& adjBorder,
@@ -449,6 +455,20 @@ private:
                                   const saeot::CommonStyleResolution& res,
                                   const saeot::FontSubCycleReport& cycleReport,
                                   bool isMono);
+    size_t CountActiveFontSubReplacements(size_t* outRules = nullptr,
+                                          size_t* outWinUi = nullptr,
+                                          size_t* outCommon = nullptr) const;
+    void StyleFontSubAsteriskBadge(winrt::Microsoft::UI::Xaml::Controls::Border const& badge,
+                                   winrt::Microsoft::UI::Xaml::Shapes::Path const& icon,
+                                   bool visible,
+                                   bool dark,
+                                   const std::wstring& tooltipText);
+    winrt::Microsoft::UI::Xaml::Controls::Border MakeFontSubAsteriskBadge(
+        double badgeSize,
+        double glyphSize,
+        bool dark,
+        const std::wstring& tooltipText,
+        winrt::Microsoft::UI::Xaml::Shapes::Path* outIcon = nullptr);
     void PopulateSlotFallbackPanel(winrt::Microsoft::UI::Xaml::Controls::StackPanel const& host,
                                    saeot::FontSubOwnerTier ownerTier,
                                    saeot::WinUiFontComponent winUiComp,
@@ -479,8 +499,6 @@ private:
     void ScheduleRebuildFontSubRuleList();
     void UpdateFontSubSaveStatusLine();
     void UpdateFontSubRebootBanner();
-    void ShowFontSubRebootRequiredDialog(const saeot::LegacySystemFontSyncResult& syncRes);
-    bool m_fontSubRebootDialogOpen = false;
     bool m_fontSubRebootPending    = false;
     void CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText);
     winrt::Microsoft::UI::Xaml::UIElement BuildFontChipControl(

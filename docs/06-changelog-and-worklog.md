@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.14.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.14.2` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.14.2** | **`진단 · 로그` 상단 탭 통합 스크롤 & `폰트 교체` `*` 오버레이·간략 하단 각주 개편 (`release` 채널)** — ① `진단 · 로그`(`PageDiag`)를 외부 `ScrollViewer` + `DiagContainer` 구조로 전환하고 `성능` 탭 중첩 스크롤을 제거해 스크롤 시 상단 3개 탭(`로그`·`성능`·`EBDT 미러 캐시`)이 콘텐츠와 함께 자연스럽게 스크롤되도록 개선(`UpdateDiagEmbeddedPaneHeights`로 분할/목록 높이 동적 조정), ② `폰트 교체`(`PageFontSub`)에서 장황한 재부팅 안내 배너(`FontSubRestartNotice`·`BannerFontSubReboot`)·탭별 각주·저장 시 모달 대화상자를 제거하고 실제로 교체가 일어난 카드(규칙·윈도우 UI·공통 스타일) 및 탭 헤더에 6갈래 `*` 벡터 배지를 오버레이하며 하단 `저장 및 적용` 버튼 옆에 동일한 `*` 아이콘과 간략한 1줄 상태 각주(5개 언어)를 표시, **249/249 PASS** | [152. v2.14.2 ↓](#v2-14-2) |
 | **v2.14.1** | **`일반` 탭의 중복 `오류 발생 시 Windows 시스템 알림 표시` 토글 제거 (`release` 채널)** — `일반` 탭(`CardGenAppearance`)에 중복 배치되어 있던 `ToggleGenErrorNotifications` 및 각주(`LblFootnoteGenErrorNotifications`)를 제거해 해당 옵션을 `진단 · 로그` → `로그` 탭으로 일원화하고 `Test 29` 계약을 갱신 | [151. v2.14.1 ↓](#v2-14-1) |
 | **v2.14.0** | **설정 창 내비게이션·UI 대폭 간소화, 재시작 안내 표현 순화, 개발자 URL 클릭 열기 및 설정 창 열기 시 자동 업데이트 확인 (`release` 채널)** — ① 설정 창 타이틀바의 `시스템 리부트 필요` 알약(`BtnTitleRebootPill`)을 완전히 제거하고, 새옷 전반(GUI·트레이 알림·대화상자·배너·각주·CLI)의 `시스템 리부트 필요` 표현을 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 모두 **시스템 재시작 권장** 표현으로 순화, ② `진단 · 오류 로그` 탭을 **`진단 · 로그`**로 개명하고 `성능` 서브 탭의 숫자 배지(`BadgeDiagPerfCount`)를 제거하며, 기존 독립 메뉴였던 **`EBDT 미러 캐시`**를 **`진단 · 로그`** 하위의 3번째 연결 서브 탭(`로그` · `성능` · `EBDT 미러 캐시`)으로 통합(`UiNavPage::EbdtMirrors` 단축 경로 자동 라우팅), ③ `일반 · 약관` 탭을 **`일반`**으로 개명하고 기존 `일반` 탭의 **`새옷 완전 끄기` 카드(`CardGenAbout`)**와 `업데이트` 탭의 **`공식 홈페이지` 카드(`CardUpdHomepage`)** 및 별도 `업데이트` 메뉴를 제거한 뒤 `업데이트` 컨텐츠(`UpdateHeroCard`·`CardUpdChannel`)를 `일반` 탭의 해당 위치로 통합(`UiNavPage::Updates` 단축 경로 자동 라우팅), ④ `개발자 · 개발 정보` 카드의 저자(`https://github.com/sky923`)·저장소(`https://github.com/sky923/saeot`)·웹사이트(`https://sky923.github.io/saeot/`) URL을 클릭 시 기본 브라우저로 즉시 열리는 `HyperlinkButton` 링크로 개선, ⑤ 설정 창이 열릴 때 비차단 백그라운드 업데이트 확인을 자동 실행하고 새 업데이트가 존재하면 **`일반` 탭**에 배지(`BadgeNavGeneralUpdate`·`NavGeneralUpdateBadge`·툴팁)를 실시간 표시, 신규 `Test 30` 포함 **249/249 PASS** | [150. v2.14.0 ↓](#v2-14-0) |
 | **v2.13.4** | **폰트 교체(공통 스타일·윈도우 UI·폰트군 규칙) 카드 및 미지원 문자 영역 보완 레이아웃 붕괴 근본 수정 (`release` 채널)** — ① `PopulateSlotFallbackPanel`이 3열 공통 스타일·2열 윈도우 UI 카드 내부에서도 좌측 `255px` 고정 열을 강제해 우측 보완 폰트 버튼·칩·미리보기 텍스트가 1글자 세로 줄로 압착되던 근본 원인을 제거하고, 1순위 규칙 카드와 동일하게 영역 제목(줄바꿈 지원)과 보완 폰트 피커를 100% 전체 카드 폭으로 상하 적층, ② `공통 스타일 대표 폰트 교체` 3열 배치를 충분한 카드 폭(`>= 412dp`)이 확보되는 울트라와이드(`tier >= 4`, `>= 1360dp`)로 상향해 일반 창 폭(`1040~1359dp`)의 과밀 압착을 해소, ③ 공통 스타일·윈도우 UI·인라인 편집기의 모든 폰트 액션 버튼 바를 고정 `StackPanel`에서 자동 줄바꿈 `WrapPanel`로 전환하고 1순위 규칙 카드 상하 적층 임계값을 `tier < 2`(`< 680dp`)로 개선, **247/247 PASS** | [149. v2.13.4 ↓](#v2-13-4) |
@@ -2776,3 +2777,13 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | 항목 | 상세 내용 | 파일 |
 |---|---|---|
 | **`일반` 탭 중복 오류 알림 토글 제거 (`진단 · 로그` → `로그` 탭으로 일원화)** | `일반` 탭(`CardGenAppearance`)에 중복 노출되던 `오류 발생 시 Windows 시스템 알림 표시` 토글(`ToggleGenErrorNotifications`·`LblFootnoteGenErrorNotifications`·`OnGenErrorNotificationsToggled`)을 제거해 `진단 · 로그` → `로그` 탭의 `ToggleErrorNotifications` 한 곳에서만 깔끔하게 관리하도록 일원화하고 `Test 29` 검증 계약 업데이트 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `tests/saeot_tests.cpp`, `VERSION` |
+
+---
+
+<a id="v2-14-2"></a>
+## 152. v2.14.2 — `진단 · 로그` 상단 탭 통합 스크롤 및 `폰트 교체` `*` 오버레이·하단 간략 각주 (`release` 채널)
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **`진단 · 로그` (`PageDiag`) 상단 탭 포함 전체 통합 스크롤** | `PageDiag`를 외부 `ScrollViewer` + `DiagContainer`로 전환하고 `성능` 탭의 중첩 `ScrollDiagPerf`를 제거해, `로그`·`성능`·`EBDT 미러 캐시` 어느 서브 탭에서든 스크롤 시 상단 연결 탭 스트립이 콘텐츠와 함께 자연스럽게 스크롤되도록 개선. `UpdateDiagEmbeddedPaneHeights()`로 뷰포트 높이에 맞춰 `DiagSplitGrid`와 `EbdtListCard` 높이를 동적 동기화하고 드롭다운 닫기 가드 및 스크롤 깊이 그림자 연동 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `tests/saeot_tests.cpp` |
+| **`폰트 교체` (`PageFontSub`) 장황한 재부팅 안내 제거 · 실제 교체 항목 `*` 오버레이 · 하단 간략 각주 (5개 언어)** | 상단 재시작 안내 배너(`FontSubRestartNotice`)·재부팅 대기 경고 배너(`BannerFontSubReboot`)·탭별 재부팅 각주(`LblFootnoteFontSubRules`/`WinUi`/`Common`)·저장 시 모달 대화상자(`ShowFontSubRebootRequiredDialog`)를 모두 제거. 대신 실제로 교체가 활성화된 카드(1순위 폰트군 규칙·2순위 윈도우 UI·3순위 공통 스타일) 좌측 상단에 6갈래 `*` 벡터 배지를 오버레이하고 해당 탭 헤더에도 미니 `*` 배지를 표시하며, 하단 `저장 및 적용` 버튼 바로 왼쪽에 동일한 `*` 아이콘과 간략한 1줄 상태 각주(`gui.fontsub.footnote.*`, `ko`/`en`/`ja`/`zh-cn`/`zh-tw`)를 표시. **249/249 PASS** | `src/ui/pch.h`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `lang/*.lang`, `tests/saeot_tests.cpp`, `VERSION` |
