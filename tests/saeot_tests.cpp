@@ -15451,31 +15451,56 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                                 &lenProp, &mfProp, &scProp);
 
                             // Compute exact expected 1-cell scale from the actual mapped font's U+2325 advance
-                            // (whether Windows FontCache returned Saeot Symbols [0.880 em] or an active HKCU
-                            // Segoe UI shadow face when live saeot_tray is running).
+                            // (whether Windows FontCache returned Saeot Symbols [0.880 em], an active HKCU
+                            // Segoe UI shadow face [0.880 em], or stock segoeui.ttf [0.6455 em] transiently
+                            // before unhint_cache redirection).
                             float effExpectOptSc = expectOptSc;
+                            float altStockOptSc  = expectOptSc;
+                            auto measureOptScale = [](IDWriteFontFace* face, float& outSc) {
+                                if (!face) return;
+                                DWRITE_FONT_METRICS fm{};
+                                face->GetMetrics(&fm);
+                                const UINT32 cpOpt = 0x2325u;
+                                UINT16 gidOpt = 0;
+                                DWRITE_GLYPH_METRICS gmOpt{};
+                                if (fm.designUnitsPerEm > 0 &&
+                                    SUCCEEDED(face->GetGlyphIndicesW(&cpOpt, 1, &gidOpt)) && gidOpt != 0 &&
+                                    SUCCEEDED(face->GetDesignGlyphMetrics(&gidOpt, 1, &gmOpt, FALSE)) &&
+                                    gmOpt.advanceWidth > 0) {
+                                    const float actualOptEm = static_cast<float>(gmOpt.advanceWidth) / static_cast<float>(fm.designUnitsPerEm);
+                                    outSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, actualOptEm);
+                                }
+                            };
                             if (mf1) {
                                 IDWriteFontFace* mf1Face = nullptr;
                                 if (SUCCEEDED(mf1->CreateFontFace(&mf1Face)) && mf1Face) {
-                                    DWRITE_FONT_METRICS fm1{};
-                                    mf1Face->GetMetrics(&fm1);
-                                    const UINT32 cpOpt = 0x2325u;
-                                    UINT16 gidOpt = 0;
-                                    DWRITE_GLYPH_METRICS gmOpt{};
-                                    if (fm1.designUnitsPerEm > 0 &&
-                                        SUCCEEDED(mf1Face->GetGlyphIndicesW(&cpOpt, 1, &gidOpt)) && gidOpt != 0 &&
-                                        SUCCEEDED(mf1Face->GetDesignGlyphMetrics(&gidOpt, 1, &gmOpt, FALSE)) &&
-                                        gmOpt.advanceWidth > 0) {
-                                        const float actualOptEm = static_cast<float>(gmOpt.advanceWidth) / static_cast<float>(fm1.designUnitsPerEm);
-                                        effExpectOptSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, actualOptEm);
-                                    }
+                                    measureOptScale(mf1Face, effExpectOptSc);
                                     mf1Face->Release();
                                 }
                             }
+                            {
+                                UINT32 si = 0; BOOL sex = FALSE;
+                                if (SUCCEEDED(stockCol->FindFamilyName(L"Segoe UI", &si, &sex)) && sex) {
+                                    IDWriteFontFamily* sf = nullptr; IDWriteFont* sfn = nullptr; IDWriteFontFace* sff = nullptr;
+                                    if (SUCCEEDED(stockCol->GetFontFamily(si, &sf)) && sf) {
+                                        if (SUCCEEDED(sf->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &sfn)) && sfn) {
+                                            if (SUCCEEDED(sfn->CreateFontFace(&sff)) && sff) {
+                                                measureOptScale(sff, altStockOptSc);
+                                                sff->Release();
+                                            }
+                                            sfn->Release();
+                                        }
+                                        sf->Release();
+                                    }
+                                }
+                            }
 
+                            const bool r1ScaleOk =
+                                (std::fabs(sc1 - effExpectOptSc) < 0.015f) ||
+                                (std::fabs(sc1 - altStockOptSc)  < 0.015f);
                             bool v0Ok =
                                 SUCCEEDED(hr0) && mf0 != nullptr && len0 == 2u && std::fabs(sc0 - expectAppleSc) < 0.015f &&
-                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && std::fabs(sc1 - effExpectOptSc) < 0.015f &&
+                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && r1ScaleOk &&
                                 SUCCEEDED(hrP) && mfProp != nullptr && std::fabs(scProp - 1.0f) < 0.01f;
 
                             // MapCharacters1 (v1): same exact 1-cell scale on IDWriteFontFallback1
@@ -17328,14 +17353,25 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
         i18n::SetLanguage(prevLang);
         CHECK(i18nOk, "All 25 NFD rendering & clipboard i18n keys exist across all 5 languages (ko/en/ja/zh-cn/zh-tw)");
 
-        const std::wstring repoDir = GetExecutableDirectory() + L"\\..";
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
         auto readUtf8File = [](const std::wstring& p) -> std::string {
+            if (p.empty()) return {};
             std::ifstream f(p, std::ios::binary);
             if (!f) return {};
             return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         };
-        const std::string sx = readUtf8File(repoDir + L"\\src\\ui\\MainWindow.xaml");
-        const std::string sb = readUtf8File(repoDir + L"\\src\\ui\\TrayBackend.cpp");
+        const std::string sx = readUtf8File(findRepoFile(L"src\\ui\\MainWindow.xaml"));
+        const std::string sb = readUtf8File(findRepoFile(L"src\\ui\\TrayBackend.cpp"));
         const bool wiringOk =
             sx.find("x:Name=\"CardNfdSettings\"") != std::string::npos &&
             sx.find("x:Name=\"ComboNfdRenderMode\"") != std::string::npos &&
