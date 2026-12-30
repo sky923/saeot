@@ -819,38 +819,7 @@
                         <Grid x:Name="FontSubContainer" Padding="24,16,24,16">
                             <StackPanel Spacing="14" HorizontalAlignment="Stretch">
 
-                                <!-- Restart / Reboot Notice Banner for Font Substitution -->
-                                <Border x:Name="FontSubRestartNotice" CornerRadius="10" Padding="14,10" BorderThickness="1">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <FontIcon x:Name="IconFontSubRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
-                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
-                                        <TextBlock x:Name="LblFontSubRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
-                                    </Grid>
-                                </Border>
-
-                                <!-- Mandatory Reboot-Pending Alert Banner (shown whenever boot-time legacy OS font settings changed) -->
-                                <Border x:Name="BannerFontSubReboot" CornerRadius="10" Padding="14,11" BorderThickness="1"
-                                        Visibility="Collapsed">
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <FontIcon x:Name="IconFontSubReboot" Grid.Column="0" Glyph="&#xE7BA;" FontSize="16"
-                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
-                                        <StackPanel Grid.Column="1" Spacing="3">
-                                            <TextBlock x:Name="LblFontSubRebootTitle" FontSize="13" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" />
-                                            <TextBlock x:Name="LblFontSubRebootDesc" FontSize="12" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Font Replacement Priority Order Banner (always visible across both sub-tabs) -->
+                                <!-- Font Replacement Priority Order Banner (always visible across all sub-tabs) -->
                                 <Border x:Name="FontSubPriorityBanner" CornerRadius="10" Padding="14,12" BorderThickness="1"
                                         Background="{ThemeResource SaeotCardBackground}"
                                         BorderBrush="{ThemeResource SaeotCardBorder}">
@@ -934,6 +903,7 @@
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <CheckBox x:Name="ChkRulesFontEnable" Grid.Column="0"
                                                                   MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
@@ -949,6 +919,14 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
+                                                        <Border x:Name="BadgeTabRulesReplaced" Grid.Column="2" Width="15" Height="15"
+                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                                Visibility="Collapsed">
+                                                            <Path x:Name="IconTabRulesReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
                                                     </Grid>
                                                 </Grid>
                                             </Border>
@@ -975,6 +953,7 @@
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <CheckBox x:Name="ChkWinUiFontEnable" Grid.Column="0"
                                                                   MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
@@ -990,6 +969,14 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
+                                                        <Border x:Name="BadgeTabWinUiReplaced" Grid.Column="2" Width="15" Height="15"
+                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                                Visibility="Collapsed">
+                                                            <Path x:Name="IconTabWinUiReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
                                                     </Grid>
                                                 </Grid>
                                             </Border>
@@ -1016,6 +1003,7 @@
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <CheckBox x:Name="ChkCommonStyleEnable" Grid.Column="0"
                                                                   MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
@@ -1031,6 +1019,14 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
+                                                        <Border x:Name="BadgeTabCommonReplaced" Grid.Column="2" Width="15" Height="15"
+                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                                Visibility="Collapsed">
+                                                            <Path x:Name="IconTabCommonReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
                                                     </Grid>
                                                 </Grid>
                                             </Border>
@@ -1064,8 +1060,6 @@
                                                                    FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
-                                                        <TextBlock x:Name="LblFootnoteFontSubRules" FontSize="11" TextWrapping="Wrap"
-                                                                   Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                     </StackPanel>
                                                     <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
                                                             Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
@@ -1585,8 +1579,6 @@
                                                                    FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="LblWinUiSectionDesc" FontSize="12" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
-                                                        <TextBlock x:Name="LblFootnoteFontSubWinUi" FontSize="11" TextWrapping="Wrap"
-                                                                   Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                     </StackPanel>
 
                                                     <!-- Client-Side Decoration (CSD) Limitation Notice -->
@@ -1633,8 +1625,6 @@
                                                                FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                     <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
                                                                Foreground="{ThemeResource SaeotMutedText}" />
-                                                    <TextBlock x:Name="LblFootnoteFontSubCommon" FontSize="11" TextWrapping="Wrap"
-                                                               Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                 </StackPanel>
 
                                         <!-- Adaptive 1-col (< 1360dp) -> 3-col side-by-side (ultrawide >= 1360dp) -->
@@ -1651,7 +1641,8 @@
                                             </Grid.RowDefinitions>
 
                                         <!-- Sans-serif -->
-                                        <Border x:Name="CardCommonSans" Grid.Row="0" Grid.Column="0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Grid x:Name="WrapCommonSans" Grid.Row="0" Grid.Column="0">
+                                        <Border x:Name="CardCommonSans" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -1699,9 +1690,19 @@
                                                 <StackPanel x:Name="PanelFallbackCommonSans" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
+                                        <Border x:Name="BadgeReplacedCommonSans" Width="18" Height="18" CornerRadius="9"
+                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Canvas.ZIndex="10" Visibility="Collapsed">
+                                            <Path x:Name="IconReplacedCommonSans" Width="10" Height="10"
+                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        </Grid>
 
                                         <!-- Serif -->
-                                        <Border x:Name="CardCommonSerif" Grid.Row="1" Grid.Column="0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Grid x:Name="WrapCommonSerif" Grid.Row="1" Grid.Column="0">
+                                        <Border x:Name="CardCommonSerif" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -1749,9 +1750,19 @@
                                                 <StackPanel x:Name="PanelFallbackCommonSerif" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
+                                        <Border x:Name="BadgeReplacedCommonSerif" Width="18" Height="18" CornerRadius="9"
+                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Canvas.ZIndex="10" Visibility="Collapsed">
+                                            <Path x:Name="IconReplacedCommonSerif" Width="10" Height="10"
+                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        </Grid>
 
                                         <!-- Fixed-width -->
-                                        <Border x:Name="CardCommonMono" Grid.Row="2" Grid.Column="0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Grid x:Name="WrapCommonMono" Grid.Row="2" Grid.Column="0">
+                                        <Border x:Name="CardCommonMono" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -1799,6 +1810,15 @@
                                                 <StackPanel x:Name="PanelFallbackCommonMono" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
+                                        <Border x:Name="BadgeReplacedCommonMono" Width="18" Height="18" CornerRadius="9"
+                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Canvas.ZIndex="10" Visibility="Collapsed">
+                                            <Path x:Name="IconReplacedCommonMono" Width="10" Height="10"
+                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        </Grid>
                                         </Grid>
                                             </StackPanel>
                                         </Grid>
@@ -1833,9 +1853,22 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <TextBlock x:Name="LblFontSubSaveStatus" Grid.Row="0" Grid.Column="0"
-                                           FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
-                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                <Grid x:Name="PanelFontSubFootnote" Grid.Row="0" Grid.Column="0" ColumnSpacing="7" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="BadgeFontSubFootnoteAsterisk" Grid.Column="0" Width="16" Height="16"
+                                            CornerRadius="8" BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <Path x:Name="IconFontSubFootnoteAsterisk" Width="9" Height="9" Stretch="Uniform"
+                                              Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                              StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock x:Name="LblFontSubSaveStatus" Grid.Column="1"
+                                               FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                </Grid>
                                 <Button x:Name="BtnFontSubSaveApply" Grid.Row="0" Grid.Column="1"
                                         Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
                                         Style="{StaticResource AccentButtonStyle}"
@@ -2853,11 +2886,13 @@
                 <!-- ================================================================ -->
                 <!-- PAGE 3: Diagnostics (Connected Sub-Tabs: Logs | Performance | EBDT) -->
                 <!-- ================================================================ -->
-                <Grid x:Name="PageDiag" Visibility="Collapsed" Padding="24,16,24,18" RowSpacing="0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+                <ScrollViewer x:Name="PageDiag" Visibility="Collapsed"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid x:Name="DiagContainer" Padding="24,16,24,18" RowSpacing="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
                     <!-- Row 0: Chrome-Style Recessed Three-Tab Strip (Logs | Performance | EBDT Mirror Cache) -->
                     <Border x:Name="DiagTabStripBg" Grid.Row="0"
@@ -3009,7 +3044,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <Border x:Name="DiagBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
@@ -3047,7 +3082,7 @@
                                 </StackPanel>
 
                                 <!-- Resizable 2-Pane Split Container (Event List <-> Explanation Detail) -->
-                                <Grid x:Name="DiagSplitGrid" Grid.Row="2" SizeChanged="OnDiagSplitGridSizeChanged">
+                                <Grid x:Name="DiagSplitGrid" Grid.Row="2" MinHeight="460" Height="560" SizeChanged="OnDiagSplitGridSizeChanged">
                                     <Grid.RowDefinitions>
                                         <RowDefinition x:Name="DiagRowList" Height="*" />
                                         <RowDefinition x:Name="DiagRowSplit" Height="12" />
@@ -3182,9 +3217,8 @@
                             <!-- ============================================================ -->
                             <!-- SUB-TAB 1: Performance (Saeot-Scoped Resource & Process Mon) -->
                             <!-- ============================================================ -->
-                            <ScrollViewer x:Name="ScrollDiagPerf" Visibility="Collapsed"
-                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel x:Name="PanelDiagPerfTab" Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,2,4">
+                            <StackPanel x:Name="PanelDiagPerfTab" Spacing="12" HorizontalAlignment="Stretch"
+                                        Padding="0,0,0,4" Visibility="Collapsed">
                                     <!-- Scope Header & Live Sampling Controls -->
                                     <Border x:Name="PerfBannerCard" CornerRadius="10" Padding="14,11" BorderThickness="1"
                                             Background="{ThemeResource SaeotBrandSoftBg}"
@@ -3491,7 +3525,6 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
-                            </ScrollViewer>
 
                             <!-- ============================================================ -->
                             <!-- SUB-TAB 2: Per-Font EBDT Mirror Cache Inspector              -->
@@ -3500,7 +3533,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
@@ -3525,7 +3558,7 @@
                                     <Button x:Name="BtnEbdtOpenDir" Padding="14,7" Click="OnEbdtOpenDirClick" />
                                 </local:WrapPanel>
 
-                                <Border Grid.Row="2" Style="{StaticResource SaeotCardStyle}" Padding="0" MinHeight="120">
+                                <Border x:Name="EbdtListCard" Grid.Row="2" Style="{StaticResource SaeotCardStyle}" Padding="0" MinHeight="240" Height="340">
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <Grid MinWidth="660">
                                             <Grid.RowDefinitions>
@@ -3569,7 +3602,8 @@
                             </Grid>
                         </Grid>
                     </Border>
-                </Grid>
+                    </Grid>
+                </ScrollViewer>
 
                 <!-- ================================================================ -->
                 <!-- PAGE 5: General (Appearance, Updates, Developer Info & Terms)    -->

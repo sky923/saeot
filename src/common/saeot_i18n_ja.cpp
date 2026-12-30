@@ -871,6 +871,13 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.footnote.mac.ide_restart"]  = L"※ キーマップの登録・変更後、該当 IDE を再起動すると反映されます。";
     m["gui.footnote.apply_to_tray"]    = L"※ 設定変更と同時に saeot 設定ウィンドウへ即時反映されます (再起動・再ログイン不要)。";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 保存・即時適用しました (WindowMetrics 更新済み・一部シェル UI はエクスプローラー再起動または再サインイン後に反映)";
+    m["gui.fontsub.replaced_badge_tip"]         = L"フォント置換が適用された項目 (完全適用にはアプリまたはシステムの再起動を推奨)";
+    m["gui.fontsub.footnote.dirty"]             = L"未保存の変更 · [保存して適用] をクリック";
+    m["gui.fontsub.footnote.reboot_rec"]        = L"印の項目は完全適用にシステム再起動を推奨 (%zu件適用中)";
+    m["gui.fontsub.footnote.reboot_rec_restore"] = L"既定に復元済み · 完全適用にシステム再起動を推奨";
+    m["gui.fontsub.footnote.active"]            = L"印の置換を適用中 (%zu件・一部アプリは再起動で反映)";
+    m["gui.fontsub.footnote.saved_instant"]     = L"印の項目を保存・適用済み (%zu件・一部シェル UI は再サインインで反映)";
+    m["gui.fontsub.footnote.none"]              = L"適用中のフォント置換はありません";
 
     // System Settings Tab
     m["gui.nav.system"]                  = L"システムデザイン設定";

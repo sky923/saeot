@@ -870,6 +870,13 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.footnote.mac.ide_restart"]  = L"※ 登錄或更新快速鍵對應後，需重新啟動對應的 IDE 才會生效。";
     m["gui.footnote.apply_to_tray"]    = L"※ 變更後立即套用於 saeot 設定視窗 (無需重新啟動或登出)。";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 已儲存並立即生效 (WindowMetrics 已更新 · 部分 Shell 介面於重啟檔案總管或重新登入後更新)";
+    m["gui.fontsub.replaced_badge_tip"]         = L"已套用字型取代的項目 (建議重啟應用程式或系統以完全生效)";
+    m["gui.fontsub.footnote.dirty"]             = L"有未儲存變更 · 請點擊 [儲存並套用]";
+    m["gui.fontsub.footnote.reboot_rec"]        = L"標記項目建議重新啟動系統以完全生效 (已取代 %zu 項)";
+    m["gui.fontsub.footnote.reboot_rec_restore"] = L"已還原預設 · 建議重新啟動系統以完全生效";
+    m["gui.fontsub.footnote.active"]            = L"標記項目已啟用取代 (%zu 項 · 部分應用程式需重啟生效)";
+    m["gui.fontsub.footnote.saved_instant"]     = L"標記項目已儲存並生效 (%zu 項 · 部分 Shell 需重新登入更新)";
+    m["gui.fontsub.footnote.none"]              = L"目前無生效的字型取代";
 
     // System Settings Tab
     m["gui.nav.system"]                  = L"系統設計設定";
