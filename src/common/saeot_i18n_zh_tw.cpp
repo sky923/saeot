@@ -6,10 +6,10 @@ namespace saeot::i18n {
 
 void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstring>& m) {
     m["app.name"]               = L"saeot (새옷)";
-    m["app.title"]              = L"saeot (새옷) — macOS 字型渲染引擎";
-    m["app.title.active"]       = L"saeot [已啟用 · %s]";
-    m["app.title.inactive"]     = L"saeot [已暫停 · Windows 預設]";
-    m["app.title.stopped"]      = L"saeot [引擎已停止]";
+    m["app.title"]              = L"Saeot — macOS 字型渲染引擎";
+    m["app.title.active"]       = L"Saeot [已啟用 · %s]";
+    m["app.title.inactive"]     = L"Saeot [已暫停 · Windows 預設]";
+    m["app.title.stopped"]      = L"Saeot [引擎已停止]";
     m["lang.auto"]              = L"自動 (依系統語言)";
     m["theme.auto"]             = L"依系統設定";
     m["theme.light"]            = L"淺色 (Light)";
@@ -70,7 +70,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["tray.priv.admin_full"]   = L"系統管理員 (完整 UI)";
     m["tray.priv.user_short"]   = L"標準使用者";
 
-    m["app.toast.brand"]        = L"saeot";
+    m["app.toast.brand"]        = L"Saeot";
     m["balloon.active.title"]   = L"已啟用";
     m["balloon.active.admin"]   = L"已以系統管理員權限在所有 Windows 11 介面套用 macOS 字型渲染。";
     m["balloon.active.user"]    = L"目前以標準使用者權限執行中。若需涵蓋 WinUI/UWP 與系統管理員應用程式，建議以系統管理員身分執行安裝程式。";

@@ -150,7 +150,7 @@ flowchart TD
    - 설치 패키지: `HKLM\SOFTWARE\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe` (`WOW6432Node` 포함)
    - 셸 아이콘 설정 사용 시: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons`의 `29`·`77` 값(새옷 `.ico` 경로인 경우만 삭제)
 2. **환경 변수 (`sysdm.cpl` → 고급 → 환경 변수)**: `Path`에서 `C:\Program Files\saeot`(및 수동 추가한 `<소스>\dist`) 제거.
-3. **시작 메뉴 바로가기**: `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk` 삭제.
+3. **시작 메뉴 바로가기**: `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (Saeot).lnk` 삭제.
 
 ---
 
@@ -337,7 +337,7 @@ foreach ($envKey in 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Envi
     $joined = $parts -join ';'
     if ($joined -ne $curPath) { Set-ItemProperty -Path $envKey -Name 'Path' -Value $joined -Type ExpandString }
 }
-Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk" -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (Saeot).lnk" -Force -ErrorAction SilentlyContinue
 
 # 7단계: 폴더 삭제 (잠긴 DLL이 남으면 재부팅 후 재실행)
 $dirsToDelete = @($InstallDir, "$env:ProgramData\saeot", "$env:LOCALAPPDATA\saeot", "$env:TEMP\saeot-upgrade")

@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.15.0";
-  const CACHE_KEY = "saeot_gh_cache_v31";
+  const FALLBACK_TAG = "v2.15.1";
+  const CACHE_KEY = "saeot_gh_cache_v32";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -284,7 +284,7 @@
       "dl.manual.5.t": "Firefox / Gecko 프로필 정리 (사용 시)",
       "dl.manual.5.d": "프로필 폴더의 <code>chrome\\userContent.css</code>·<code>user.js</code>에서 <code>SAEOT-SYMBOLS-BEGIN</code>~<code>END</code> 마커 구간만 삭제합니다. 파일이 비면 삭제하세요.",
       "dl.manual.6.t": "레지스트리 · PATH · 바로가기 삭제",
-      "dl.manual.6.d": "<code>HKCU\\Software\\saeot</code>, <code>AppUserModelId\\saeot.Desktop</code> 및 설치 키(<code>HKLM\\SOFTWARE\\saeot</code>, <code>Uninstall\\saeot</code>, <code>App Paths\\saeot_cli.exe</code>, 셸 아이콘 <code>29</code>/<code>77</code>)를 삭제합니다. <code>Path</code>에서 설치/<code>dist</code> 경로를 빼고 시작 메뉴 <code>새옷 (saeot).lnk</code>를 삭제합니다.",
+      "dl.manual.6.d": "<code>HKCU\\Software\\saeot</code>, <code>AppUserModelId\\saeot.Desktop</code> 및 설치 키(<code>HKLM\\SOFTWARE\\saeot</code>, <code>Uninstall\\saeot</code>, <code>App Paths\\saeot_cli.exe</code>, 셸 아이콘 <code>29</code>/<code>77</code>)를 삭제합니다. <code>Path</code>에서 설치/<code>dist</code> 경로를 빼고 시작 메뉴 <code>새옷 (Saeot).lnk</code>를 삭제합니다.",
       "dl.manual.7.t": "폴더 삭제 및 재부팅",
       "dl.manual.7.d": "<p>아래 폴더를 삭제하고 <strong>재부팅</strong>합니다. <code>saeot_hook*.dll</code>이 잠겨 있으면 1~6단계 후 먼저 재부팅하세요.</p><ul><li><strong>공통:</strong> <code>C:\\ProgramData\\saeot</code>, <code>%LOCALAPPDATA%\\saeot</code>, <code>%TEMP%\\saeot-*</code></li><li><strong>설치 패키지:</strong> <code>C:\\Program Files\\saeot</code> <em>(또는 <code>/DIR</code>)</em></li><li><strong>직접 빌드:</strong> <code>&lt;소스&gt;\\build</code>, <code>dist</code>, <code>src\\ui\\packages|obj|bin</code> (또는 <code>&lt;소스&gt;</code> 전체)</li></ul>",
       "dl.manual.ps.summary": "(선택) 관리자 PowerShell 1~7단계 일괄 스크립트 보기",
@@ -686,7 +686,7 @@
       "dl.manual.5.t": "Clean Firefox / Gecko Profiles (If Used)",
       "dl.manual.5.d": "Remove only the <code>SAEOT-SYMBOLS-BEGIN</code>…<code>END</code> blocks from <code>chrome\\userContent.css</code> and <code>user.js</code>; delete empty files.",
       "dl.manual.6.t": "Remove Registry Keys, PATH &amp; Shortcut",
-      "dl.manual.6.d": "Delete <code>HKCU\\Software\\saeot</code>, <code>AppUserModelId\\saeot.Desktop</code>, and installer keys (<code>HKLM\\SOFTWARE\\saeot</code>, <code>Uninstall\\saeot</code>, <code>App Paths\\saeot_cli.exe</code>, Shell Icons <code>29</code>/<code>77</code>). Remove install/<code>dist</code> from <code>Path</code> and delete Start Menu <code>새옷 (saeot).lnk</code>.",
+      "dl.manual.6.d": "Delete <code>HKCU\\Software\\saeot</code>, <code>AppUserModelId\\saeot.Desktop</code>, and installer keys (<code>HKLM\\SOFTWARE\\saeot</code>, <code>Uninstall\\saeot</code>, <code>App Paths\\saeot_cli.exe</code>, Shell Icons <code>29</code>/<code>77</code>). Remove install/<code>dist</code> from <code>Path</code> and delete Start Menu <code>새옷 (Saeot).lnk</code>.",
       "dl.manual.7.t": "Delete Folders &amp; Reboot",
       "dl.manual.7.d": "<p>Delete the folders below and <strong>reboot</strong>. If <code>saeot_hook*.dll</code> is locked, reboot after Steps 1–6 first.</p><ul><li><strong>Shared:</strong> <code>C:\\ProgramData\\saeot</code>, <code>%LOCALAPPDATA%\\saeot</code>, <code>%TEMP%\\saeot-*</code></li><li><strong>Installer:</strong> <code>C:\\Program Files\\saeot</code> <em>(or custom <code>/DIR</code>)</em></li><li><strong>Source build:</strong> <code>&lt;repo&gt;\\build</code>, <code>dist</code>, <code>src\\ui\\packages|obj|bin</code> (or entire <code>&lt;repo&gt;</code>)</li></ul>",
       "dl.manual.ps.summary": "(Optional) View Administrator PowerShell Script for Steps 1–7",

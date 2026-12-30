@@ -228,16 +228,16 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
     ConfigureChrome();
 
     const std::wstring winTitle = m_opts.uninstall
-        ? (std::wstring(L5(L"새옷 (saeot) v", L"Uninstall saeot v", L"saeot v", L"卸载 saeot v", L"解除安裝 saeot v")) + kAppVersionW +
+        ? (std::wstring(L5(L"새옷 v", L"Uninstall Saeot v", L"Saeot v", L"卸载 Saeot v", L"解除安裝 Saeot v")) + kAppVersionW +
            L5(L" 제거", L"", L" アンインストール", L"", L""))
-        : (std::wstring(L5(L"새옷 (saeot) v", L"saeot v", L"saeot v", L"saeot v", L"saeot v")) + kAppVersionW +
+        : (std::wstring(L5(L"새옷 v", L"Saeot v", L"Saeot v", L"Saeot v", L"Saeot v")) + kAppVersionW +
            L5(L" 설치 마법사", L" Setup", L" セットアップ", L" 安装向导", L" 安裝精靈"));
     Title(W2H(winTitle));
     LblWindowTitle().Text(W2H(winTitle));
 
     LblHeaderTitle().Text(W2H(m_opts.uninstall
-        ? std::wstring(L5(L"새옷 (saeot) 시스템 제거", L"Uninstall saeot from Windows", L"Windows から saeot をアンインストール", L"从 Windows 卸载 saeot", L"從 Windows 解除安裝 saeot"))
-        : (std::wstring(L5(L"새옷 (saeot) v", L"Install saeot v", L"saeot v", L"安装 saeot v", L"安裝 saeot v")) + kAppVersionW +
+        ? std::wstring(L5(L"새옷 시스템 제거", L"Uninstall Saeot from Windows", L"Windows から Saeot をアンインストール", L"从 Windows 卸载 Saeot", L"從 Windows 解除安裝 Saeot"))
+        : (std::wstring(L5(L"새옷 v", L"Install Saeot v", L"Saeot v", L"安装 Saeot v", L"安裝 Saeot v")) + kAppVersionW +
            L5(L" 설치", L"", L" インストール", L"", L""))));
 
     LblSetupFooterMeta().Text(W2H(std::wstring(L"v") + kAppVersionW + L" · " + GetArchTagW() +

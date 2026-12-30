@@ -75,10 +75,10 @@ std::wstring UnescapeValue(const std::wstring& s) {
 
 void PopulateBuiltInKorean(StringMap& m) {
     m["app.name"]               = L"새옷 (saeot)";
-    m["app.title"]              = L"새옷 (saeot) — macOS 폰트 엔진";
-    m["app.title.active"]       = L"새옷 (saeot) [활성 · %s]";
-    m["app.title.inactive"]     = L"새옷 (saeot) [비활성 · Windows 기본]";
-    m["app.title.stopped"]      = L"새옷 (saeot) [엔진 미실행]";
+    m["app.title"]              = L"새옷 — macOS 폰트 엔진";
+    m["app.title.active"]       = L"새옷 [활성 · %s]";
+    m["app.title.inactive"]     = L"새옷 [비활성 · Windows 기본]";
+    m["app.title.stopped"]      = L"새옷 [엔진 미실행]";
     m["lang.auto"]              = L"자동 (시스템 언어)";
     m["theme.auto"]             = L"시스템 설정에 따르기";
     m["theme.light"]            = L"라이트 (Light)";
@@ -139,7 +139,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["tray.priv.admin_full"]   = L"관리자 (전체 UI)";
     m["tray.priv.user_short"]   = L"일반 사용자";
 
-    m["app.toast.brand"]        = L"새옷 (saeot)";
+    m["app.toast.brand"]        = L"새옷";
     m["balloon.active.title"]   = L"활성화됨";
     m["balloon.active.admin"]   = L"관리자 권한으로 모든 Windows 11 UI에 macOS 폰트가 적용됩니다.";
     m["balloon.active.user"]    = L"일반 권한으로 실행 중입니다. 전체 UI(WinUI/관리자 앱) 적용은 관리자 권한 실행을 권장합니다.";
@@ -1188,10 +1188,10 @@ void PopulateBuiltInKorean(StringMap& m) {
 
 void PopulateBuiltInEnglish(StringMap& m) {
     m["app.name"]               = L"saeot (새옷)";
-    m["app.title"]              = L"saeot — macOS Font Rendering Engine";
-    m["app.title.active"]       = L"saeot [Active · %s]";
-    m["app.title.inactive"]     = L"saeot [Paused · Windows Native]";
-    m["app.title.stopped"]      = L"saeot [Engine Stopped]";
+    m["app.title"]              = L"Saeot — macOS Font Rendering Engine";
+    m["app.title.active"]       = L"Saeot [Active · %s]";
+    m["app.title.inactive"]     = L"Saeot [Paused · Windows Native]";
+    m["app.title.stopped"]      = L"Saeot [Engine Stopped]";
     m["lang.auto"]              = L"Auto (System Language)";
     m["theme.auto"]             = L"Follow System";
     m["theme.light"]            = L"Light";
@@ -1252,7 +1252,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["tray.priv.admin_full"]   = L"Administrator (Full UI)";
     m["tray.priv.user_short"]   = L"Standard User";
 
-    m["app.toast.brand"]        = L"saeot";
+    m["app.toast.brand"]        = L"Saeot";
     m["balloon.active.title"]   = L"Enabled";
     m["balloon.active.admin"]   = L"macOS font rendering is active across all Windows 11 UI (Admin mode).";
     m["balloon.active.user"]    = L"Running as Standard User. Run install.ps1 as Administrator for WinUI/UWP & elevated apps.";

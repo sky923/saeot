@@ -277,7 +277,7 @@
     "dl.manual.5.t": "Firefox / Gecko プロファイル整理（使用時）",
     "dl.manual.5.d": "プロファイル内の <code>chrome\\userContent.css</code>・<code>user.js</code> から <code>SAEOT-SYMBOLS-BEGIN</code>〜<code>END</code> 区間のみ削除します。空になればファイルを削除してください。",
     "dl.manual.6.t": "レジストリ・PATH・ショートカット削除",
-    "dl.manual.6.d": "<code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code>、導入キー（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、Shell Icons <code>29</code>／<code>77</code>）を削除します。<code>Path</code> から導入先／<code>dist</code> を外し、スタートメニューの <code>새옷 (saeot).lnk</code> を削除します。",
+    "dl.manual.6.d": "<code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code>、導入キー（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、Shell Icons <code>29</code>／<code>77</code>）を削除します。<code>Path</code> から導入先／<code>dist</code> を外し、スタートメニューの <code>새옷 (Saeot).lnk</code> を削除します。",
     "dl.manual.7.t": "フォルダ削除と再起動",
     "dl.manual.7.d": "<p>下記フォルダを削除して<strong>再起動</strong>します。<code>saeot_hook*.dll</code> がロック中なら1〜6後に先に再起動してください。</p><ul><li><strong>共通:</strong> <code>C:\\ProgramData\\saeot</code>、<code>%LOCALAPPDATA%\\saeot</code>、<code>%TEMP%\\saeot-*</code></li><li><strong>インストーラー版:</strong> <code>C:\\Program Files\\saeot</code> <em>（または <code>/DIR</code>）</em></li><li><strong>ソースビルド:</strong> <code>&lt;ソース&gt;\\build</code>、<code>dist</code>、<code>src\\ui\\packages|obj|bin</code>（または <code>&lt;ソース&gt;</code> 全体）</li></ul>",
     "dl.manual.ps.summary": "（任意）管理者 PowerShell 1〜7段階一括スクリプトを見る",

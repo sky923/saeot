@@ -19,12 +19,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "saeot"
-            VALUE "FileDescription",  "새옷 (saeot) Setup"
+            VALUE "FileDescription",  "새옷 (Saeot) Setup"
             VALUE "FileVersion",      SAEOT_RC_FILEVERSION_STR
             VALUE "InternalName",     "saeot_setup"
             VALUE "LegalCopyright",   "Copyright (c) saeot"
             VALUE "OriginalFilename", "saeot_setup.exe"
-            VALUE "ProductName",      "새옷 (saeot)"
+            VALUE "ProductName",      "새옷 (Saeot)"
             VALUE "ProductVersion",   SAEOT_RC_PRODUCTVER_STR
         END
     END

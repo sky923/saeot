@@ -277,7 +277,7 @@
     "dl.manual.5.t": "清理 Firefox／Gecko 設定檔（如有使用）",
     "dl.manual.5.d": "在設定檔資料夾的 <code>chrome\\userContent.css</code> 與 <code>user.js</code> 中，僅刪除 <code>SAEOT-SYMBOLS-BEGIN</code>…<code>END</code> 標記區塊；檔案為空時直接刪除。",
     "dl.manual.6.t": "刪除登錄機碼、PATH 與捷徑",
-    "dl.manual.6.d": "刪除 <code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code> 與安裝機碼（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、殼層圖示 <code>29</code>／<code>77</code>），並從 <code>Path</code> 移除安裝／<code>dist</code> 路徑及刪除開始功能表 <code>새옷 (saeot).lnk</code>。",
+    "dl.manual.6.d": "刪除 <code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code> 與安裝機碼（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、殼層圖示 <code>29</code>／<code>77</code>），並從 <code>Path</code> 移除安裝／<code>dist</code> 路徑及刪除開始功能表 <code>새옷 (Saeot).lnk</code>。",
     "dl.manual.7.t": "刪除資料夾並重新開機",
     "dl.manual.7.d": "<p>刪除下列資料夾後<strong>重新開機</strong>。若 <code>saeot_hook*.dll</code> 遭到鎖定，請在完成第 1–6 步後先重新開機。</p><ul><li><strong>共用：</strong><code>C:\\ProgramData\\saeot</code>、<code>%LOCALAPPDATA%\\saeot</code>、<code>%TEMP%\\saeot-*</code></li><li><strong>安裝套件：</strong><code>C:\\Program Files\\saeot</code> <em>（或自訂 <code>/DIR</code>）</em></li><li><strong>原始碼建置：</strong><code>&lt;原始碼&gt;\\build</code>、<code>dist</code>、<code>src\\ui\\packages|obj|bin</code>（或整個 <code>&lt;原始碼&gt;</code>）</li></ul>",
     "dl.manual.ps.summary": "（選用）檢視系統管理員 PowerShell 第 1–7 步批次指令碼",

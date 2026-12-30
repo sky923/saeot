@@ -40,7 +40,7 @@
                 </Grid.ColumnDefinitions>
                 <Image x:Name="TitleBarBrandIcon" Grid.Column="0" Width="24" Height="24"
                        Stretch="Uniform" VerticalAlignment="Center" UseLayoutRounding="True" />
-                <TextBlock x:Name="TitleBarAppName" Grid.Column="1" Text="새옷 (saeot)" FontWeight="SemiBold" FontSize="13"
+                <TextBlock x:Name="TitleBarAppName" Grid.Column="1" Text="새옷" FontWeight="SemiBold" FontSize="13"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <!-- Outline-Only Administrator Shield Indicator (Windows system Accent Color; full text in tooltip) -->
                 <Grid x:Name="TitlePrivPill" Grid.Column="2" Width="20" Height="20"
@@ -631,6 +631,7 @@
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
                                         <ToggleSwitch x:Name="ToggleColorEmoji" Grid.Row="0" Grid.Column="0"
@@ -654,6 +655,12 @@
                                                        Foreground="{ThemeResource SaeotMutedText}" />
                                             <TextBlock x:Name="LblFootnoteAutoGdiScaling" FontSize="11" TextWrapping="Wrap"
                                                        Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="PanelApplyToTray" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                                                    Spacing="2" Margin="0,4,0,0">
+                                            <ToggleSwitch x:Name="ToggleApplyToTray" Toggled="OnApplyToTrayToggled" />
+                                            <TextBlock x:Name="LblFootnoteApplyToTray" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -853,8 +860,8 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky action bar -->
-                    <Border x:Name="RenderingBottomScrollShadow" Grid.Row="0" Height="28"
+                    <!-- Uniform Bottom Edge Depth Shadow above sticky action bar (no scroll stacking) -->
+                    <Border x:Name="RenderingBottomScrollShadow" Grid.Row="0" Height="14"
                             VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                             IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
@@ -1899,8 +1906,8 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky FontSub bar -->
-                    <Border x:Name="FontSubBottomScrollShadow" Grid.Row="0" Height="28"
+                    <!-- Uniform Bottom Edge Depth Shadow above sticky FontSub bar (no scroll stacking) -->
+                    <Border x:Name="FontSubBottomScrollShadow" Grid.Row="0" Height="14"
                             VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                             IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
@@ -2593,8 +2600,8 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky MacInput bar -->
-                    <Border x:Name="MacInputBottomScrollShadow" Grid.Row="0" Height="28"
+                    <!-- Uniform Bottom Edge Depth Shadow above sticky MacInput bar (no scroll stacking) -->
+                    <Border x:Name="MacInputBottomScrollShadow" Grid.Row="0" Height="14"
                             VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                             IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
@@ -2928,8 +2935,8 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky System bar -->
-                    <Border x:Name="SystemBottomScrollShadow" Grid.Row="0" Height="28"
+                    <!-- Uniform Bottom Edge Depth Shadow above sticky System bar (no scroll stacking) -->
+                    <Border x:Name="SystemBottomScrollShadow" Grid.Row="0" Height="14"
                             VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                             IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
@@ -3716,11 +3723,6 @@
                                         <ComboBox x:Name="ComboTheme" HorizontalAlignment="Stretch" SelectionChanged="OnThemeChanged" />
                                     </StackPanel>
                                 </Grid>
-                                <StackPanel Spacing="2">
-                                    <ToggleSwitch x:Name="ToggleApplyToTray" Toggled="OnApplyToTrayToggled" />
-                                    <TextBlock x:Name="LblFootnoteApplyToTray" FontSize="11" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource SaeotMutedText}" />
-                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -3932,26 +3934,26 @@
                     </Grid>
                 </ScrollViewer>
 
-                <!-- Antigravity-Style Always-On & Scroll Depth Overlays -->
-                <!-- Always-visible Top Edge Depth Shadow separating TitleBar from recessed content viewport -->
+                <!-- Antigravity-Style Uniform Always-On Edge Depth Overlays (no duplicate stacking on scroll) -->
+                <!-- Single Top Edge Depth Shadow separating TitleBar from recessed content viewport -->
                 <Border x:Name="ViewportTopDepthShadow" Height="14"
                         CornerRadius="12,0,0,0"
                         VerticalAlignment="Top" HorizontalAlignment="Stretch"
                         IsHitTestVisible="False" Canvas.ZIndex="75" />
-                <!-- Top Scroll-Depth Fade + Drop Shadow (smoothly deepens as content scrolls under TitleBar) -->
-                <Border x:Name="ViewportTopScrollShadow" Height="32"
+                <!-- Kept collapsed so scrolling never stacks a duplicate darker shadow over ViewportTopDepthShadow -->
+                <Border x:Name="ViewportTopScrollShadow" Height="14"
                         CornerRadius="12,0,0,0"
                         VerticalAlignment="Top" HorizontalAlignment="Stretch"
-                        IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="80" />
-                <!-- Always-visible Left Edge Depth Shadow separating NavigationView menu from content viewport -->
+                        IsHitTestVisible="False" Opacity="0" Visibility="Collapsed" Canvas.ZIndex="80" />
+                <!-- Single Left Edge Depth Shadow separating NavigationView menu from content viewport -->
                 <Border x:Name="ViewportLeftDepthShadow" Width="12"
                         CornerRadius="12,0,0,0"
                         HorizontalAlignment="Left" VerticalAlignment="Stretch"
                         IsHitTestVisible="False" Canvas.ZIndex="75" />
-                <!-- Bottom Scroll-Depth Fade (for pages without sticky footer: Updates / General / EBDT / Diag) -->
-                <Border x:Name="ViewportBottomScrollShadow" Height="26"
+                <!-- Uniform Bottom Edge Depth Shadow (for pages without sticky footer: General / Diag) -->
+                <Border x:Name="ViewportBottomScrollShadow" Height="14"
                         VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
-                        IsHitTestVisible="False" Opacity="0.58" Canvas.ZIndex="80" />
+                        IsHitTestVisible="False" Opacity="1" Canvas.ZIndex="75" />
             </Grid>
             </Border>
         </NavigationView>

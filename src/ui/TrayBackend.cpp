@@ -1233,7 +1233,7 @@ void RegisterProductNotificationIdentity(bool setProcessAumid) {
     }
 
     std::wstring displayName = i18n::Tr("app.toast.brand");
-    if (displayName.empty()) displayName = L"새옷 (saeot)";
+    if (displayName.empty()) displayName = (i18n::GetActiveLanguageCode() == L"ko") ? L"새옷" : L"Saeot";
     std::wstring iconUri = EnsureCachedBrandIconFile();
 
     HKEY hKey = nullptr;
