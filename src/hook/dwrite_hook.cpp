@@ -3,6 +3,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_gsub_dlig_guard.h"
+#include "../common/saeot_nfd.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
@@ -473,6 +474,213 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
 }
 
 // ============================================================================
+// DirectWrite NFD -> NFC Glyph-Run Tracking Ring (for 1px micro-dotted indicator)
+// Zero-overhead fast-path: single atomic check skips lock completely on 99.9%
+// of processes/runs that never encountered an NFD composition!
+// ============================================================================
+struct NfdDwGlyphRunEntry {
+    IDWriteFontFace*     face = nullptr;
+    std::vector<UINT16>  glyphs;
+    std::vector<uint8_t> isNfd;
+};
+
+static constexpr size_t kNfdDwRingCap = 64u;
+static std::atomic<bool> g_anyDwNfdRunRecorded{ false };
+static std::mutex        g_dwNfdRingMutex;
+static NfdDwGlyphRunEntry g_dwNfdRing[kNfdDwRingCap];
+static size_t            g_dwNfdRingHead = 0u;
+
+static void RecordDwNfdGlyphRun(
+    IDWriteFontFace* face,
+    const UINT16* glyphs,
+    UINT32 count,
+    const std::vector<uint8_t>& isNfd)
+{
+    if (!face || !glyphs || count == 0u || count > 4096u || isNfd.size() != count) return;
+    bool anyNfd = false;
+    for (uint8_t v : isNfd) {
+        if (v != 0u) { anyNfd = true; break; }
+    }
+    if (!anyNfd) return;
+
+    std::lock_guard<std::mutex> lock(g_dwNfdRingMutex);
+    auto& slot = g_dwNfdRing[g_dwNfdRingHead];
+    slot.face = face;
+    slot.glyphs.assign(glyphs, glyphs + count);
+    slot.isNfd = isNfd;
+    g_dwNfdRingHead = (g_dwNfdRingHead + 1u) % kNfdDwRingCap;
+    g_anyDwNfdRunRecorded.store(true, std::memory_order_release);
+}
+
+static bool LookupDwNfdGlyphRun(
+    IDWriteFontFace* face,
+    const UINT16* glyphs,
+    UINT32 count,
+    std::vector<uint8_t>& outIsNfd)
+{
+    if (!g_anyDwNfdRunRecorded.load(std::memory_order_acquire)) return false;
+    if (!face || !glyphs || count == 0u || count > 4096u) return false;
+
+    std::lock_guard<std::mutex> lock(g_dwNfdRingMutex);
+    for (size_t step = 0u; step < kNfdDwRingCap; ++step) {
+        const size_t idx = (g_dwNfdRingHead + kNfdDwRingCap - 1u - step) % kNfdDwRingCap;
+        const auto& e = g_dwNfdRing[idx];
+        if (e.face != face || e.glyphs.size() < count) continue;
+        // Single-glyph queries only match single-glyph NFD runs to prevent false positives on standalone NFC chars.
+        if (count == 1u && e.glyphs.size() != 1u) continue;
+
+        const size_t maxOff = e.glyphs.size() - count;
+        for (size_t off = 0u; off <= maxOff; ++off) {
+            if (std::memcmp(e.glyphs.data() + off, glyphs, static_cast<size_t>(count) * sizeof(UINT16)) == 0) {
+                bool anyNfd = false;
+                for (UINT32 k = 0u; k < count; ++k) {
+                    if (e.isNfd[off + k] != 0u) { anyNfd = true; break; }
+                }
+                if (anyNfd) {
+                    outIsNfd.assign(e.isNfd.begin() + static_cast<ptrdiff_t>(off),
+                                    e.isNfd.begin() + static_cast<ptrdiff_t>(off + count));
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Stack-allocated IDWriteTextAnalysisSource proxy serving composed NFC text during MapCharacters
+// so DirectWrite never splits Hangul Jamo / Kana+Dakuten / Latin+Combining NFD clusters across
+// different fallback fonts!
+class NfdTextAnalysisSourceProxy final : public IDWriteTextAnalysisSource {
+public:
+    NfdTextAnalysisSourceProxy(
+        IDWriteTextAnalysisSource* inner,
+        UINT32 basePos,
+        const NfdComposeResult& composed) noexcept
+        : m_inner(inner), m_basePos(basePos), m_composed(composed) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteTextAnalysisSource)) {
+            *ppv = static_cast<IDWriteTextAnalysisSource*>(this);
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1u; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1u; }
+
+    HRESULT STDMETHODCALLTYPE GetTextAtPosition(UINT32 textPosition, WCHAR const** textString, UINT32* textLength) override {
+        if (!textString || !textLength) return E_INVALIDARG;
+        if (textPosition < m_basePos || (textPosition - m_basePos) >= m_composed.nfcText.size()) {
+            *textString = nullptr;
+            *textLength = 0u;
+            return S_OK;
+        }
+        const size_t rel = static_cast<size_t>(textPosition - m_basePos);
+        *textString = m_composed.nfcText.data() + rel;
+        *textLength = static_cast<UINT32>(m_composed.nfcText.size() - rel);
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetTextBeforePosition(UINT32 textPosition, WCHAR const** textString, UINT32* textLength) override {
+        if (!textString || !textLength) return E_INVALIDARG;
+        if (textPosition <= m_basePos) {
+            *textString = nullptr;
+            *textLength = 0u;
+            return S_OK;
+        }
+        const size_t avail = std::min<size_t>(static_cast<size_t>(textPosition - m_basePos), m_composed.nfcText.size());
+        *textString = m_composed.nfcText.data();
+        *textLength = static_cast<UINT32>(avail);
+        return S_OK;
+    }
+
+    DWRITE_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override {
+        return m_inner ? m_inner->GetParagraphReadingDirection() : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 textPosition, UINT32* textLength, WCHAR const** localeName) override {
+        if (!textLength || !localeName) return E_INVALIDARG;
+        if (!m_inner || textPosition < m_basePos || (textPosition - m_basePos) >= m_composed.nfcText.size()) {
+            *localeName = L"";
+            *textLength = 0u;
+            return S_OK;
+        }
+        const size_t rel = static_cast<size_t>(textPosition - m_basePos);
+        const UINT32 origPos = m_basePos + m_composed.nfcOrigStart[rel];
+        UINT32 origLen = 0u;
+        HRESULT hr = m_inner->GetLocaleName(origPos, &origLen, localeName);
+        if (SUCCEEDED(hr)) {
+            const UINT32 remainNfc = static_cast<UINT32>(m_composed.nfcText.size() - rel);
+            *textLength = std::min<UINT32>(remainNfc, std::max<UINT32>(1u, origLen));
+        }
+        return hr;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetNumberSubstitution(UINT32 textPosition, UINT32* textLength, IDWriteNumberSubstitution** numSub) override {
+        if (!textLength || !numSub) return E_INVALIDARG;
+        if (!m_inner || textPosition < m_basePos || (textPosition - m_basePos) >= m_composed.nfcText.size()) {
+            *numSub = nullptr;
+            *textLength = 0u;
+            return S_OK;
+        }
+        const size_t rel = static_cast<size_t>(textPosition - m_basePos);
+        const UINT32 origPos = m_basePos + m_composed.nfcOrigStart[rel];
+        UINT32 origLen = 0u;
+        HRESULT hr = m_inner->GetNumberSubstitution(origPos, &origLen, numSub);
+        if (SUCCEEDED(hr)) {
+            const UINT32 remainNfc = static_cast<UINT32>(m_composed.nfcText.size() - rel);
+            *textLength = std::min<UINT32>(remainNfc, std::max<UINT32>(1u, origLen));
+        }
+        return hr;
+    }
+
+private:
+    IDWriteTextAnalysisSource* m_inner;
+    UINT32                     m_basePos;
+    const NfdComposeResult&    m_composed;
+};
+
+static bool ReadTextSourceSlice(
+    IDWriteTextAnalysisSource* source,
+    UINT32 textPosition,
+    UINT32 wantLen,
+    std::wstring& outText) noexcept;
+
+static bool TryPrepareNfdProxySliceForMapChars(
+    IDWriteTextAnalysisSource* analysisSource,
+    UINT32 textPosition,
+    UINT32 textLength,
+    NfdComposeResult& outComposed,
+    UINT32& outOrigSliceLen)
+{
+    outOrigSliceLen = 0u;
+    if (!analysisSource || textLength < 2u) return false;
+    if (GetHookState().GetNfdRenderMode() == kNfdRenderOff) return false;
+
+    const UINT32 baseRead = std::min<UINT32>(textLength, 248u);
+    const UINT32 extraRead = std::min<UINT32>(textLength, baseRead + 8u);
+    std::wstring raw;
+    if (!ReadTextSourceSlice(analysisSource, textPosition, extraRead, raw) || raw.size() < 2u) {
+        return false;
+    }
+    if (!MightContainNfdSequence(raw.data(), raw.size())) {
+        return false;
+    }
+    size_t sliceLen = std::min<size_t>(raw.size(), baseRead);
+    // Never bisect an NFD cluster at the 256-char probe boundary!
+    while (sliceLen < raw.size() && IsPotentialNfdTriggerCodeUnit(static_cast<uint16_t>(raw[sliceLen]))) {
+        ++sliceLen;
+    }
+    if (!ComposeNfdToNfcWithClusters(raw.data(), sliceLen, outComposed) || !outComposed.changed) {
+        return false;
+    }
+    outOrigSliceLen = static_cast<UINT32>(sliceLen);
+    return true;
+}
+
+// ============================================================================
 // Custom FreeType-backed IDWriteGlyphRunAnalysis COM implementation
 // Replaces DirectWrite's ClearType/Grayscale rasterizer across D2D, WinUI,
 // WPF, Windows Terminal, Chromium/Skia/Electron, and Win32 DirectWrite apps!
@@ -548,9 +756,16 @@ public:
                           effCfg.renderMode != kRenderModeAliasedMono &&
                           effCfg.subpixelPhases > 1u);
 
+        std::vector<uint8_t> nfdGlyphMask;
+        if (GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
+            run->fontFace && run->glyphIndices && count > 0u) {
+            LookupDwNfdGlyphRun(run->fontFace, run->glyphIndices, count, nfdGlyphMask);
+        }
+
         for (UINT32 i = 0; i < count; ++i) {
             GlyphItem& item = m_glyphs[i];
             item.glyphIndex = run->glyphIndices[i];
+            item.isNfdOrigin = (i < nfdGlyphMask.size() && nfdGlyphMask[i] != 0u);
 
             float adv = run->glyphAdvances ? (run->glyphAdvances[i] * m_scaleX) : 0.0f;
             float offX = 0.0f;
@@ -578,6 +793,11 @@ public:
                 item.posX, m_synthFlags, /*allowColor=*/false, 0, 0, 0,
                 m_useSubpixelY ? item.posY : 0.0f,
                 m_skewX);
+            const float effAdv = run->glyphAdvances
+                ? adv
+                : (item.cached ? (static_cast<float>(item.cached->advanceX26_6) / 64.0f) : 0.0f);
+            item.cellAdvPx = effAdv;
+
             if (item.cached && item.cached->width > 0 && item.cached->height > 0) {
                 int32_t gx0 = static_cast<int32_t>(std::floor(item.posX)) + item.cached->bearingX;
                 int32_t gy0 = (m_useSubpixelY
@@ -591,6 +811,23 @@ public:
                 maxX = std::max(maxX, gx1);
                 maxY = std::max(maxY, gy1);
                 hasPixels = true;
+            }
+
+            if (item.isNfdOrigin) {
+                const int32_t baseIntY = static_cast<int32_t>(std::lround(item.posY));
+                int32_t dotTopY = 0, dotThick = 1, dotW = 1;
+                ComputeNfdUnderlineGeometry(m_ppemY, baseIntY, dotTopY, dotThick, dotW);
+                int32_t ux0 = static_cast<int32_t>(std::floor(item.posX));
+                int32_t ux1 = static_cast<int32_t>(std::ceil(item.posX + std::max(effAdv, 2.0f)));
+                if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
+                if (ux1 > ux0) {
+                    minX = std::min(minX, ux0);
+                    maxX = std::max(maxX, ux1);
+                    minY = std::min(minY, dotTopY);
+                    maxY = std::max(maxY, dotTopY + dotThick);
+                    hasPixels = true;
+                    m_hasNfdMarkers = true;
+                }
             }
 
             if (!m_isRtl) {
@@ -765,6 +1002,38 @@ public:
             ++renderedCount;
         }
 
+        // Subtle 1px micro-dotted underline beneath glyphs composed from NFD (Option 1):
+        // Inherits the host app's active text brush automatically (light/dark/selection-safe!).
+        if (m_hasNfdMarkers) {
+            for (const auto& item : m_glyphs) {
+                if (!item.isNfdOrigin) continue;
+                const int32_t baseIntY = static_cast<int32_t>(std::lround(item.posY));
+                int32_t dotTopY = 0, dotThick = 1, dotW = 1;
+                ComputeNfdUnderlineGeometry(m_ppemY, baseIntY, dotTopY, dotThick, dotW);
+                int32_t ux0 = static_cast<int32_t>(std::floor(item.posX));
+                int32_t ux1 = static_cast<int32_t>(std::ceil(item.posX + std::max(item.cellAdvPx, 2.0f)));
+                if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
+                for (int32_t y = dotTopY; y < dotTopY + dotThick; ++y) {
+                    const int32_t dy = y - textureBounds->top;
+                    if (dy < 0 || dy >= reqH) continue;
+                    uint8_t* dstRow = alphaValues + static_cast<size_t>(dy) * static_cast<size_t>(reqW) * bytesPerPx;
+                    for (int32_t x = ux0; x < ux1; ++x) {
+                        if (!IsNfdDotColumnOn(x, dotW)) continue;
+                        const int32_t dx = x - textureBounds->left;
+                        if (dx < 0 || dx >= reqW) continue;
+                        if (bytesPerPx == 3u) {
+                            uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 3;
+                            dstPx[0] = std::max(dstPx[0], kNfdDotUnderlineAlpha);
+                            dstPx[1] = std::max(dstPx[1], kNfdDotUnderlineAlpha);
+                            dstPx[2] = std::max(dstPx[2], kNfdDotUnderlineAlpha);
+                        } else {
+                            dstRow[dx] = std::max(dstRow[dx], kNfdDotUnderlineAlpha);
+                        }
+                    }
+                }
+            }
+        }
+
         LARGE_INTEGER qpcEnd{};
         QueryPerformanceCounter(&qpcEnd);
         const int64_t gpuTicks = (qpcEnd.QuadPart > qpcStart.QuadPart) ? (qpcEnd.QuadPart - qpcStart.QuadPart) : 0;
@@ -798,6 +1067,8 @@ private:
         uint32_t glyphIndex = 0;
         float posX = 0.0f;
         float posY = 0.0f;
+        float cellAdvPx = 0.0f;
+        bool isNfdOrigin = false;
         std::shared_ptr<const CachedGlyph> cached;
     };
 
@@ -816,6 +1087,7 @@ private:
     bool m_prefer1x1 = false;
     bool m_isRtl = false;
     bool m_useSubpixelY = false;
+    bool m_hasNfdMarkers = false;
     RECT m_bounds{ 0, 0, 0, 0 };
     std::vector<GlyphItem> m_glyphs;
 };
@@ -2123,8 +2395,15 @@ static bool TryDrawBitmapGlyphRun_Impl(
     bool hasPixels = false;
     uint32_t renderedCount = 0;
 
+    std::vector<uint8_t> nfdBitmapMask;
+    if (state.GetNfdRenderMode() == kNfdRenderNfcDotted &&
+        glyphRun->fontFace && glyphRun->glyphIndices && glyphRun->glyphCount > 0u) {
+        LookupDwNfdGlyphRun(glyphRun->fontFace, glyphRun->glyphIndices, glyphRun->glyphCount, nfdBitmapMask);
+    }
+
     for (UINT32 i = 0; i < glyphRun->glyphCount; ++i) {
         const uint32_t gidx = glyphRun->glyphIndices[i];
+        const bool isNfdGlyph = (i < nfdBitmapMask.size() && nfdBitmapMask[i] != 0u);
         const float adv = glyphRun->glyphAdvances ? (glyphRun->glyphAdvances[i] * scaleX) : 0.0f;
         float offX = 0.0f;
         float offY = 0.0f;
@@ -2186,6 +2465,37 @@ static bool TryDrawBitmapGlyphRun_Impl(
                 }
             }
             ++renderedCount;
+        }
+
+        if (isNfdGlyph) {
+            const float effAdv = glyphRun->glyphAdvances
+                ? adv
+                : (cg ? (static_cast<float>(cg->advanceX26_6) / 64.0f) : 0.0f);
+            const int32_t baseIntY = static_cast<int32_t>(std::lround(posY));
+            int32_t dotTopY = 0, dotThick = 1, dotW = 1;
+            ComputeNfdUnderlineGeometry(ppemY, baseIntY, dotTopY, dotThick, dotW);
+            int32_t ux0 = static_cast<int32_t>(std::floor(posX));
+            int32_t ux1 = static_cast<int32_t>(std::ceil(posX + std::max(effAdv, 2.0f)));
+            if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
+            if (ux1 > ux0) {
+                minX = std::min(minX, ux0);
+                maxX = std::max(maxX, ux1);
+                minY = std::min(minY, dotTopY);
+                maxY = std::max(maxY, dotTopY + dotThick);
+                hasPixels = true;
+                for (int32_t dy = dotTopY; dy < dotTopY + dotThick; ++dy) {
+                    if (dy < clipRc.top || dy >= clipRc.bottom) continue;
+                    uint8_t* dstRow = rowPtrAt(dy);
+                    for (int32_t dx = ux0; dx < ux1; ++dx) {
+                        if (dx < clipRc.left || dx >= clipRc.right) continue;
+                        if (!IsNfdDotColumnOn(dx, dotW)) continue;
+                        uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                        const uint8_t origAlpha = dstPx[3];
+                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, kNfdDotUnderlineAlpha);
+                        dstPx[3] = origAlpha;
+                    }
+                }
+            }
         }
 
         if (!isRtl) {
@@ -4574,9 +4884,31 @@ struct TagFallbackMapChars0 {
         // system fallback lookup (e.g. Yu Gothic UI, Microsoft YaHei UI, Segoe UI, Leelawadee UI)
         // is NEVER hijacked back into a substituted font by TagFontCollectionFindFamilyName!
         FontFallbackTlsGuard tlsGuard;
-        HRESULT hr = orig(self, analysisSource, textPosition, textLength,
-                          baseFontCollection, effBaseFamilyName, effBaseWeight, baseStyle, baseStretch,
-                          mappedLength, mappedFont, scale);
+        NfdComposeResult nfdProxyRes{};
+        UINT32 nfdOrigSliceLen = 0u;
+        const bool useNfdProxy = (!isOwnSaeotFb && !isOwnRuleFb) &&
+            TryPrepareNfdProxySliceForMapChars(analysisSource, textPosition, textLength, nfdProxyRes, nfdOrigSliceLen);
+        HRESULT hr = S_OK;
+        if (useNfdProxy) {
+            NfdTextAnalysisSourceProxy proxy(analysisSource, textPosition, nfdProxyRes);
+            UINT32 nfcMapped = 0u;
+            hr = orig(self, &proxy, textPosition, static_cast<UINT32>(nfdProxyRes.nfcText.size()),
+                      baseFontCollection, effBaseFamilyName, effBaseWeight, baseStyle, baseStretch,
+                      &nfcMapped, mappedFont, scale);
+            if (SUCCEEDED(hr) && mappedLength) {
+                if (nfcMapped == 0u) {
+                    *mappedLength = 0u;
+                } else {
+                    const size_t idx = std::min<size_t>(nfcMapped, nfdProxyRes.nfcText.size()) - 1u;
+                    const UINT32 mappedOrig = nfdProxyRes.nfcOrigStart[idx] + nfdProxyRes.nfcOrigLen[idx];
+                    *mappedLength = std::min<UINT32>(mappedOrig, textLength);
+                }
+            }
+        } else {
+            hr = orig(self, analysisSource, textPosition, textLength,
+                      baseFontCollection, effBaseFamilyName, effBaseWeight, baseStyle, baseStretch,
+                      mappedLength, mappedFont, scale);
+        }
         if (FAILED(hr) || !mappedLength || *mappedLength == 0 || !mappedFont || !analysisSource) {
             return hr;
         }
@@ -4878,9 +5210,31 @@ struct TagFallbackMapChars1 {
 
         // Hold FontFallbackTlsGuard across orig(...) so OS fallback is never hijacked by font sub!
         FontFallbackTlsGuard tlsGuard;
-        HRESULT hr = orig(self, analysisSource, textPosition, textLength,
-                          baseFontCollection, effBaseFamilyName, effAxes, effAxisCount,
-                          mappedLength, scale, mappedFontFace);
+        NfdComposeResult nfdProxyRes{};
+        UINT32 nfdOrigSliceLen = 0u;
+        const bool useNfdProxy = (!isOwnSaeotFb && !isOwnRuleFb) &&
+            TryPrepareNfdProxySliceForMapChars(analysisSource, textPosition, textLength, nfdProxyRes, nfdOrigSliceLen);
+        HRESULT hr = S_OK;
+        if (useNfdProxy) {
+            NfdTextAnalysisSourceProxy proxy(analysisSource, textPosition, nfdProxyRes);
+            UINT32 nfcMapped = 0u;
+            hr = orig(self, &proxy, textPosition, static_cast<UINT32>(nfdProxyRes.nfcText.size()),
+                      baseFontCollection, effBaseFamilyName, effAxes, effAxisCount,
+                      &nfcMapped, scale, mappedFontFace);
+            if (SUCCEEDED(hr) && mappedLength) {
+                if (nfcMapped == 0u) {
+                    *mappedLength = 0u;
+                } else {
+                    const size_t idx = std::min<size_t>(nfcMapped, nfdProxyRes.nfcText.size()) - 1u;
+                    const UINT32 mappedOrig = nfdProxyRes.nfcOrigStart[idx] + nfdProxyRes.nfcOrigLen[idx];
+                    *mappedLength = std::min<UINT32>(mappedOrig, textLength);
+                }
+            }
+        } else {
+            hr = orig(self, analysisSource, textPosition, textLength,
+                      baseFontCollection, effBaseFamilyName, effAxes, effAxisCount,
+                      mappedLength, scale, mappedFontFace);
+        }
         if (FAILED(hr) || !mappedLength || *mappedLength == 0 || !mappedFontFace || !analysisSource) {
             return hr;
         }
@@ -5965,7 +6319,15 @@ struct TagTextAnalyzerGetGlyphs {
         UINT16* glyphIndices, DWRITE_SHAPING_GLYPH_PROPERTIES* glyphProps,
         UINT32* actualGlyphCount)
     {
-        if (features && featureRanges > 0u && fontFace && GetHookState().IsDWriteActive()) {
+        DWRITE_TYPOGRAPHIC_FEATURES const** effFeatures = features;
+        UINT32 const* effFeatureRangeLengths = featureRangeLengths;
+        UINT32 effFeatureRanges = featureRanges;
+        std::vector<DWRITE_FONT_FEATURE> modFeats;
+        std::vector<DWRITE_TYPOGRAPHIC_FEATURES> modRanges;
+        std::vector<DWRITE_TYPOGRAPHIC_FEATURES const*> modPtrs;
+
+        const bool dwActive = GetHookState().IsDWriteActive();
+        if (features && featureRanges > 0u && fontFace && dwActive) {
             bool hasActiveDlig = false;
             size_t totalFeats = 0;
             for (UINT32 r = 0; r < featureRanges; ++r) {
@@ -5983,10 +6345,9 @@ struct TagTextAnalyzerGetGlyphs {
                 }
             }
             if (hasActiveDlig && totalFeats <= 4096u && FontFaceHasCjkSquareUnitDlig(fontFace)) {
-                std::vector<DWRITE_FONT_FEATURE> modFeats;
                 modFeats.reserve(totalFeats);
-                std::vector<DWRITE_TYPOGRAPHIC_FEATURES> modRanges(featureRanges);
-                std::vector<DWRITE_TYPOGRAPHIC_FEATURES const*> modPtrs(featureRanges, nullptr);
+                modRanges.resize(featureRanges);
+                modPtrs.assign(featureRanges, nullptr);
                 for (UINT32 r = 0; r < featureRanges; ++r) {
                     const DWRITE_TYPOGRAPHIC_FEATURES* rf = features[r];
                     if (!rf) continue;
@@ -6007,17 +6368,154 @@ struct TagTextAnalyzerGetGlyphs {
                     }
                     modPtrs[r] = &modRanges[r];
                 }
-                return orig(
-                    self, textString, textLength, fontFace, isSideways, isRightToLeft,
-                    scriptAnalysis, localeName, numberSubstitution,
-                    modPtrs.data(), featureRangeLengths, featureRanges,
-                    maxGlyphCount, clusterMap, textProps, glyphIndices, glyphProps, actualGlyphCount);
+                effFeatures = modPtrs.data();
             }
         }
+
+        // Transparent NFD -> NFC shaping composition (non-English Hangul Jamo, Kana Dakuten,
+        // Vietnamese/European combining marks) preserving exact 1:N clusterMap & textProps!
+        const SaeotNfdRenderMode nfdMode = dwActive ? GetHookState().GetNfdRenderMode() : kNfdRenderOff;
+        if (nfdMode != kNfdRenderOff && textString && textLength >= 2u && textLength <= 16384u &&
+            fontFace && MightContainNfdSequence(textString, textLength))
+        {
+            NfdComposeResult rawRes{};
+            if (ComposeNfdToNfcWithClusters(textString, textLength, rawRes) && rawRes.changed) {
+                // Verify target fontFace actually contains each composed NFC glyph; revert any
+                // unsupported cluster back to its original NFD units so we never produce .notdef tofu!
+                std::wstring effText;
+                effText.reserve(rawRes.nfcText.size());
+                std::vector<uint32_t> origToEff(textLength, 0u);
+                std::vector<uint32_t> effOrigStart;
+                std::vector<uint8_t>  effWasNfd;
+                effOrigStart.reserve(rawRes.nfcText.size());
+                effWasNfd.reserve(rawRes.nfcText.size());
+                bool anySupportedComposed = false;
+
+                size_t j = 0u;
+                while (j < rawRes.nfcText.size()) {
+                    const uint32_t oStart = rawRes.nfcOrigStart[j];
+                    const uint32_t oLen   = rawRes.nfcOrigLen[j];
+                    const bool isComp     = (rawRes.nfcWasComposedFromNfd[j] != 0u);
+                    // Group contiguous nfc units belonging to the same original cluster
+                    size_t jEnd = j + 1u;
+                    while (jEnd < rawRes.nfcText.size() && rawRes.nfcOrigStart[jEnd] == oStart) {
+                        ++jEnd;
+                    }
+                    bool keepComposed = isComp;
+                    if (keepComposed) {
+                        for (size_t k = j; k < jEnd; ++k) {
+                            UINT32 cp = static_cast<UINT32>(rawRes.nfcText[k]);
+                            if (cp >= 0xD800u && cp <= 0xDBFFu && (k + 1u) < jEnd) {
+                                const UINT32 lo = static_cast<UINT32>(rawRes.nfcText[k + 1u]);
+                                if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                                    ++k;
+                                }
+                            }
+                            UINT16 gid = 0u;
+                            if (FAILED(fontFace->GetGlyphIndicesW(&cp, 1u, &gid)) || gid == 0u) {
+                                keepComposed = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (keepComposed) {
+                        const uint32_t baseEff = static_cast<uint32_t>(effText.size());
+                        const size_t nfcSpan = jEnd - j;
+                        for (size_t k = 0u; k < nfcSpan; ++k) {
+                            effText.push_back(rawRes.nfcText[j + k]);
+                            effOrigStart.push_back(oStart);
+                            effWasNfd.push_back(1u);
+                        }
+                        for (uint32_t k = 0u; k < oLen; ++k) {
+                            const uint32_t mapped = (k < nfcSpan)
+                                ? (baseEff + k)
+                                : (baseEff + static_cast<uint32_t>(nfcSpan - 1u));
+                            origToEff[oStart + k] = mapped;
+                        }
+                        anySupportedComposed = true;
+                    } else {
+                        for (uint32_t k = 0u; k < oLen; ++k) {
+                            const uint32_t idx = static_cast<uint32_t>(effText.size());
+                            effText.push_back(textString[oStart + k]);
+                            effOrigStart.push_back(oStart + k);
+                            effWasNfd.push_back(0u);
+                            origToEff[oStart + k] = idx;
+                        }
+                    }
+                    j = jEnd;
+                }
+
+                if (anySupportedComposed && !effText.empty()) {
+                    const UINT32 effLen = static_cast<UINT32>(effText.size());
+                    std::vector<UINT32> adjRangeLens;
+                    if (effFeatureRanges > 0u && effFeatureRangeLengths) {
+                        adjRangeLens.assign(effFeatureRanges, 0u);
+                        UINT32 origPos = 0u;
+                        UINT32 prevEffEnd = 0u;
+                        for (UINT32 r = 0u; r < effFeatureRanges; ++r) {
+                            const UINT32 rLen = effFeatureRangeLengths[r];
+                            const UINT32 origEnd = std::min<UINT32>(textLength, origPos + rLen);
+                            UINT32 effEnd = prevEffEnd;
+                            if (origEnd >= textLength) {
+                                effEnd = effLen;
+                            } else if (origEnd > origPos) {
+                                effEnd = std::min<UINT32>(effLen, origToEff[origEnd - 1u] + 1u);
+                            }
+                            adjRangeLens[r] = (effEnd > prevEffEnd) ? (effEnd - prevEffEnd) : 0u;
+                            prevEffEnd = effEnd;
+                            origPos = origEnd;
+                        }
+                        effFeatureRangeLengths = adjRangeLens.data();
+                    }
+
+                    std::vector<UINT16> tmpClusterMap(effLen, 0u);
+                    std::vector<DWRITE_SHAPING_TEXT_PROPERTIES> tmpTextProps(effLen);
+                    HRESULT hr = orig(
+                        self, effText.data(), effLen, fontFace, isSideways, isRightToLeft,
+                        scriptAnalysis, localeName, numberSubstitution,
+                        effFeatures, effFeatureRangeLengths, effFeatureRanges,
+                        maxGlyphCount, tmpClusterMap.data(), tmpTextProps.data(),
+                        glyphIndices, glyphProps, actualGlyphCount);
+                    if (SUCCEEDED(hr) && actualGlyphCount) {
+                        for (UINT32 i = 0u; i < textLength; ++i) {
+                            const uint32_t ej = origToEff[i];
+                            if (clusterMap) clusterMap[i] = tmpClusterMap[ej];
+                            if (textProps) {
+                                textProps[i] = tmpTextProps[ej];
+                                if (i > effOrigStart[ej]) {
+                                    textProps[i].isShapedAlone = 0;
+                                }
+                            }
+                        }
+                        if (nfdMode == kNfdRenderNfcDotted && *actualGlyphCount > 0u && glyphIndices) {
+                            const UINT32 gCnt = *actualGlyphCount;
+                            std::vector<uint8_t> glyphIsNfd(gCnt, 0u);
+                            for (UINT32 ej = 0u; ej < effLen; ++ej) {
+                                if (effWasNfd[ej] == 0u) continue;
+                                const UINT16 g0 = tmpClusterMap[ej];
+                                if (g0 < gCnt) {
+                                    glyphIsNfd[g0] = 1u;
+                                    // Also mark continuation glyphs belonging to the same shaped cluster
+                                    if (!isRightToLeft && glyphProps) {
+                                        for (UINT32 gk = g0 + 1u; gk < gCnt && !glyphProps[gk].isClusterStart; ++gk) {
+                                            glyphIsNfd[gk] = 1u;
+                                        }
+                                    }
+                                }
+                            }
+                            RecordDwNfdGlyphRun(fontFace, glyphIndices, gCnt, glyphIsNfd);
+                        }
+                    }
+                    return hr;
+                }
+            }
+        }
+
         return orig(
             self, textString, textLength, fontFace, isSideways, isRightToLeft,
             scriptAnalysis, localeName, numberSubstitution,
-            features, featureRangeLengths, featureRanges,
+            effFeatures, effFeatureRangeLengths, effFeatureRanges,
             maxGlyphCount, clusterMap, textProps, glyphIndices, glyphProps, actualGlyphCount);
     }
 };

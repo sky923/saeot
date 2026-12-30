@@ -20,6 +20,7 @@ struct HookRuntimeState {
     std::atomic<uint32_t> faultCount{0};
     std::atomic<bool> standaloneEnabled{false}; // Used in unit tests without service
     std::atomic<LONG> standaloneGen{1};
+    std::atomic<uint32_t> standaloneNfdRenderMode{ static_cast<uint32_t>(kNfdRenderNfcDotted) };
     SaeotConfig standaloneConfig{};
 
     // Batched local telemetry counters (flushed every 64 calls -> eliminates cross-core cache-line bouncing!)
@@ -40,6 +41,7 @@ struct HookRuntimeState {
     bool IsPsReadLineCompatActive() noexcept;
 
     SaeotConfig GetEffectiveConfig() noexcept;
+    SaeotNfdRenderMode GetNfdRenderMode() noexcept;
     LONG GetCurrentGeneration() noexcept;
     void SyncEngineConfig() noexcept;
     void TryReconnectSharedIfNeeded() noexcept;

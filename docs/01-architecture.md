@@ -94,15 +94,15 @@ sequenceDiagram
 
 | 디렉터리 | 산출물 | 책임 |
 |---|---|---|
-| `src/common/` | `saeot_common.lib` | 공유 메모리 IPC v2, INI 저장(`saeot.ini`·`font_sub.ini`·`mac_input.ini`), 3단계 폰트 교체·순환/누락 영역 엔진, 셸 아이콘 오버레이(`saeot_system_icons`), macOS 키 입력(94종·서브워드), JSONL 진단 로거 및 5개 언어 해설, EBDT/무힌팅 미러, 커널 샌드박스 탐지, `Avalon.Graphics` 백업/복원 |
+| `src/common/` | `saeot_common.lib` | 공유 메모리 IPC v2, INI 저장(`saeot.ini`·`font_sub.ini`·`mac_input.ini`), 투명 NFD→NFC 조합·매핑 엔진(`saeot_nfd`), 3단계 폰트 교체·순환/누락 영역 엔진, 셸 아이콘 오버레이(`saeot_system_icons`), macOS 키 입력(94종·서브워드), 새옷 전용 성능 텔레메트리 IPC(`saeot_perf_ipc`), JSONL 진단 로거 및 5개 언어 해설, EBDT/무힌팅 미러, 커널 샌드박스 탐지, `Avalon.Graphics` 백업/복원 |
 | `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 엔진, 제로카피 매핑, 스템 다크닝, 분수 서브픽셀 캐시, 감마 LUT 블렌더, 컬러 이모지(`COLRv1`/`COLRv0`/`sbix`/`CBDT`), `FT_ENCODING_MS_SYMBOL`, 8슬롯 다국어 폴백 |
 | `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 0개(`/MT`). GDI/Uniscribe, DirectWrite(`dwrite`/`DWriteCore`/Typographic), Direct2D 1.1+, GDI+(`PARGB`), 조기 APC, `LastErrorGuard`, `LoadLibraryExW`+`LdrRegisterDllNotification`, 레거시 타이틀바 오버레이 |
 | `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | 이벤트 기반 인젝터, BFS 트리·가시 `conhost.exe`/인터랙티브 MSI 선별 주입, 샌드박스·안티치트 필터, `Avalon.Graphics`/EBDT 동기화, 실험적 `macOS 키 입력 지원`(`WH_KEYBOARD_LL` + STA UIA) |
-| `src/ui/` | `saeot_tray.exe` | WinUI 3(C++/WinRT) 설정 창·트레이. 다크/라이트 자동 테마, 실시간 FreeType 미리보기·호환성 예외 리스트(코멘트), 3탭 폰트 교체, 시스템 디자인 설정(셸 아이콘), 2탭 `macOS 키 입력 지원(실험적)`, EBDT·진단·업데이트, `Ctrl+Alt+Shift+F12` |
+| `src/ui/` | `saeot_tray.exe` | WinUI 3(C++/WinRT) 설정 창·트레이. 시스템 테마 컬러·상시 깊이 그림자, 실시간 FreeType 미리보기·NFD→NFC 및 클립보드 NFD 감시(`AddClipboardFormatListener`)·호환성 예외 리스트(코멘트), 3탭 폰트 교체(`*` 교체 배지), 시스템 디자인 설정(셸 아이콘), 3탭 `macOS 키 입력 지원(실험적)`, 3탭 통합 스크롤 `진단 · 로그`(로그·새옷 전용 성능 모니터·EBDT 미러 캐시), `일반`(업데이트 통합·자동 확인 배지·개발자 링크), 트레이 오류 붉은 `!` 배지, `Ctrl+Alt+Shift+F12` |
 | `src/setup/` | `saeot_setup.exe` | UAC 자체 압축 해제(LZMS) 설치·제거 패키지. 약관 동의(`/S`), 경로 지정, AppContainer/LPAC ACL, 설치 메타데이터·`PATH`·시작 메뉴 등록 및 완전 제거 |
-| `src/cli/` | `saeot_cli.exe` | `status [--brief\|--font]`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
+| `src/cli/` | `saeot_cli.exe` | `status [--brief\|--font]`, `nfd-render`, `nfd-clipboard`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
 | `scripts/` | `build.ps1`, `setup-build-env.ps1` | x64/x86/ARM64 빌드·핫스왑(ACL 유지) 및 `*-setup.exe`/ZIP/SHA256 패키징 |
-| `tests/` | `saeot_tests.exe` | **224항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/Uniscribe 메트릭·DirectWrite/WinUI 3/D2D/GDI+/EBDT, 타이틀바·`conhost.exe`, 폰트 교체·`dlig` 가드·고정폭 보호·전 3단계 순환 차단, 셸 아이콘, 예외 목록·7-Zip APC·Office Click-to-Run 호환, macOS 키 입력, UAC 없는 UI/진단 검증) |
+| `tests/` | `saeot_tests.exe` | **269항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/Uniscribe/DirectWrite/D2D/GDI+/EBDT, 투명 NFD→NFC·미세 점선 밑줄·클립보드 NFD 감지, 타이틀바·`conhost.exe`·`wt.exe`, 폰트 교체·`dlig` 가드·고정폭 보호·순환 차단, 셸 아이콘, 멀티 모니터·혼합 DPI·언인스톨러, 7-Zip APC·Office/Excel·JetBrains JBR 외부 FreeType 호환, 성능 모니터·오류 알림·설정 창 통합, macOS 키 입력) |
 
 ---
 

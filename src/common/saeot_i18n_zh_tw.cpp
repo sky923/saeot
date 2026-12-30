@@ -878,6 +878,33 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.footnote.saved_instant"]     = L"標記項目已儲存並生效 (%zu 項 · 部分 Shell 需重新登入更新)";
     m["gui.fontsub.footnote.none"]              = L"目前無生效的字型取代";
 
+    // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
+    m["nfd.render.off"]              = L"關閉（依原始 NFD 顯示）";
+    m["nfd.render.nfc_only"]         = L"開啟 · 顯示為 NFC（無標記）";
+    m["nfd.render.nfc_dotted"]       = L"開啟 · 顯示為 NFC + 微細虛下底線（預設）";
+    m["nfd.clip.off"]                = L"關閉";
+    m["nfd.clip.notify"]             = L"偵測到時通知 · 點擊轉為 NFC（預設）";
+    m["nfd.clip.auto"]               = L"自動將剪貼簿 NFD 轉為 NFC";
+    m["gui.sec.nfd"]                 = L"NFD 分解字元 NFC 顯示與剪貼簿偵測";
+    m["gui.nfd.desc"]                = L"將韓文字母分解、日文組合濁音/半濁音、越南語及歐洲語言組合變音符號等 NFD 字串以 NFC 形態自然顯示，不修改原始檔案名稱或文字資料。";
+    m["gui.lbl.nfd_render"]          = L"NFD → NFC 顯示方式";
+    m["gui.footnote.nfd_render"]     = L"※ 即時生效。僅在算繪層合成顯示，不改動實際檔名與文字內容。";
+    m["gui.lbl.nfd_clip"]            = L"剪貼簿 NFD 偵測與轉換";
+    m["gui.footnote.nfd_clip"]       = L"※ 僅對文字複製生效，安全忽略檔案總管檔案複製（CF_HDROP）。";
+    m["gui.nfd.preview.caption"]     = L"NFD 來源標記預覽（原始 NFD vs 一般 NFC）";
+    m["gui.nfd.preview.badge_nfd"]   = L"原始 NFD";
+    m["gui.nfd.preview.badge_nfc"]   = L"一般 NFC";
+    m["gui.nfd.preview.note_off"]    = L"關閉：依分解後的原始 NFD 形態顯示。";
+    m["gui.nfd.preview.note_nfc_only"] = L"無標記：NFD 文字與一般 NFC 視覺一致。";
+    m["gui.nfd.preview.note_dotted"] = L"微細虛下底線：僅在 NFD 來源字元下方顯示與文字同色的淡 1px 虛線，自然區分一般 NFC。";
+    m["menu.nfd_clip_normalize"]     = L"轉換剪貼簿 NFD → NFC（%zu 處 · \"%s\"）";
+    m["balloon.nfd_clip.title"]      = L"剪貼簿偵測到 NFD 字串";
+    m["balloon.nfd_clip.msg"]        = L"偵測到 %zu 處 NFD 分解字元（\"%s\"）。點擊此通知或從系統匣選單即可一鍵轉為 NFC。";
+    m["balloon.nfd_clip_auto.title"] = L"剪貼簿 NFD → NFC 已自動轉換";
+    m["balloon.nfd_clip_auto.msg"]   = L"已自動將 %zu 處 NFD 分解字元轉換為標準 NFC（\"%s\"）。";
+    m["balloon.nfd_clip_done.title"] = L"剪貼簿已轉換為 NFC";
+    m["balloon.nfd_clip_done.msg"]   = L"已將 %zu 處 NFD 分解字元轉為標準 NFC 並寫入剪貼簿（\"%s\"）。";
+
     // System Settings Tab
     m["gui.nav.system"]                  = L"系統設計設定";
     m["gui.sys.banner.title"]            = L"Windows 殼層圖示重疊設定";

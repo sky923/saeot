@@ -72,6 +72,27 @@ enum SaeotChromiumBoostMode : uint32_t {
     kChromiumBoostAll       = 2
 };
 
+// Controls how NFD (decomposed non-English strings such as macOS Hangul Jamo / Kana Dakuten /
+// Latin combining marks) are transparently rendered as NFC without mutating underlying text/paths:
+//  - Off (0): Native Windows rendering (no NFD->NFC composition).
+//  - NfcOnly (1): Compose NFD -> NFC cleanly at shaping/rendering time with no visual indicator.
+//  - NfcDotted (2, default): Compose NFD -> NFC + draw a subtle 1px dotted underline under NFD-origin glyphs.
+enum SaeotNfdRenderMode : uint32_t {
+    kNfdRenderOff       = 0,
+    kNfdRenderNfcOnly   = 1,
+    kNfdRenderNfcDotted = 2
+};
+
+// Controls clipboard NFD detection & NFC normalization inside saeot_tray.exe:
+//  - Off (0): Disabled.
+//  - Notify (1, default): Detect NFD on copy -> show tray notice + 1-click normalize (never touches CF_HDROP).
+//  - Auto (2): Automatically normalize copied NFD plain text to NFC (never touches CF_HDROP).
+enum SaeotClipboardNfdMode : uint32_t {
+    kClipboardNfdOff    = 0,
+    kClipboardNfdNotify = 1,
+    kClipboardNfdAuto   = 2
+};
+
 // Update delivery channel:
 //  - Release (default): Stable releases published from the master branch only (never pre-releases/beta).
 //  - Beta: Latest revision across both release (stable) and beta (unstable/develop) builds.
@@ -153,6 +174,10 @@ struct SaeotSharedControl {
     wchar_t          macInputBlocker[64];      // Process name pausing macOS input when macInputState == kMacInputStateSuspendedAc
     // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (0 = enabled [default], 1 = disabled)
     volatile LONG    disableAutoGdiScaling;
+    // NFD-to-NFC transparent rendering mode stored as (mode + 1) inside former 4-byte tail padding
+    // so sizeof(SaeotSharedControl) stays 904B and zero-initialized memory defaults to kNfdRenderNfcDotted!
+    //   0 -> default (kNfdRenderNfcDotted), 1 -> Off, 2 -> NfcOnly, 3 -> NfcDotted.
+    volatile LONG    nfdRenderModeEncoded;
 };
 #pragma pack(pop)
 
@@ -163,6 +188,7 @@ static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedC
 static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
 static_assert(offsetof(SaeotSharedControl, macInputState) == 760, "SaeotSharedControl macInputState offset must match across x86/x64/arm64");
 static_assert(offsetof(SaeotSharedControl, disableAutoGdiScaling) == 896, "SaeotSharedControl disableAutoGdiScaling offset must match across x86/x64/arm64");
+static_assert(offsetof(SaeotSharedControl, nfdRenderModeEncoded) == 900, "SaeotSharedControl nfdRenderModeEncoded occupies tail padding cleanly");
 static_assert(sizeof(SaeotSharedControl) == 904, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
@@ -477,6 +503,23 @@ public:
     inline void SetAutoGdiScalingEnabled(bool enable) noexcept {
         if (!m_view || m_readOnly) return;
         InterlockedExchange(&m_view->disableAutoGdiScaling, enable ? 0 : 1);
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline SaeotNfdRenderMode GetNfdRenderMode() const noexcept {
+        if (!m_view) return kNfdRenderNfcDotted;
+        const LONG raw = m_view->nfdRenderModeEncoded;
+        if (raw == 1) return kNfdRenderOff;
+        if (raw == 2) return kNfdRenderNfcOnly;
+        return kNfdRenderNfcDotted; // 0 (zero-init default) or 3 -> NfcDotted
+    }
+
+    inline void SetNfdRenderMode(SaeotNfdRenderMode mode) noexcept {
+        if (!m_view || m_readOnly) return;
+        const LONG enc = (mode <= kNfdRenderNfcDotted)
+            ? static_cast<LONG>(mode) + 1
+            : static_cast<LONG>(kNfdRenderNfcDotted) + 1;
+        InterlockedExchange(&m_view->nfdRenderModeEncoded, enc);
         InterlockedIncrement(&m_view->generation);
     }
 

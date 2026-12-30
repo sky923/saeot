@@ -1549,6 +1549,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(PanelQuickEbdt(), 3);      Grid::SetColumn(PanelQuickEbdt(), 0);
         Grid::SetRow(PanelAutoGdiScaling(), 4); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 1);
 
+        if (ColNfdRight() && GridNfdOptions()) {
+            ColNfdRight().Width(zeroLen);
+            GridNfdOptions().ColumnSpacing(0);
+            Grid::SetRow(FieldNfdRenderMode(), 0);    Grid::SetColumn(FieldNfdRenderMode(), 0);
+            Grid::SetRow(FieldClipboardNfdMode(), 1); Grid::SetColumn(FieldClipboardNfdMode(), 0);
+        }
+
         ColGenRight().Width(zeroLen);
         GridGenLangTheme().ColumnSpacing(0);
         Grid::SetRow(FieldLang(), 0);  Grid::SetColumn(FieldLang(), 0);
@@ -1561,6 +1568,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(ToggleIgnoreEbdt(), 1);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
         Grid::SetRow(PanelQuickEbdt(), 1);      Grid::SetColumn(PanelQuickEbdt(), 1);
         Grid::SetRow(PanelAutoGdiScaling(), 2); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 2);
+
+        if (ColNfdRight() && GridNfdOptions()) {
+            ColNfdRight().Width(starLen);
+            GridNfdOptions().ColumnSpacing(20);
+            Grid::SetRow(FieldNfdRenderMode(), 0);    Grid::SetColumn(FieldNfdRenderMode(), 0);
+            Grid::SetRow(FieldClipboardNfdMode(), 0); Grid::SetColumn(FieldClipboardNfdMode(), 1);
+        }
 
         ColGenRight().Width(starLen);
         GridGenLangTheme().ColumnSpacing(20);
@@ -1669,6 +1683,8 @@ void MainWindow::InstallDropdownDismissGuards() {
     RegisterManagedComboBox(ComboSubpixel());
     RegisterManagedComboBox(ComboLcdFilter());
     RegisterManagedComboBox(ComboChromiumBoost());
+    RegisterManagedComboBox(ComboNfdRenderMode());
+    RegisterManagedComboBox(ComboClipboardNfdMode());
     RegisterManagedComboBox(ComboMacCharsTrigger());
     RegisterManagedComboBox(ComboMacGoogleDocsPngSize());
     RegisterManagedComboBox(ComboMacSubwordTrigger());
@@ -1981,6 +1997,7 @@ void MainWindow::ApplyTheme(bool isDark) {
         }
     }
     UpdateOpticalTuningLockUi();
+    UpdateNfdPreviewUi();
     UpdateRenderingTabChrome();
     UpdateDiagTabChrome();
     UpdateDiagSplitterVisual();
@@ -2385,6 +2402,16 @@ void MainWindow::RefreshLocalization() {
     if (LblFootnoteAutoGdiScaling()) LblFootnoteAutoGdiScaling().Text(W2H(i18n::Tr("gui.footnote.auto_gdi_scaling")));
     SetHyperlinkLabel(LinkOpenEbdt(),      i18n::Tr("gui.ebdt.btn_status"));
 
+    if (LblSectionNfd())           LblSectionNfd().Text(W2H(i18n::Tr("gui.sec.nfd")));
+    if (LblNfdDesc())              LblNfdDesc().Text(W2H(i18n::Tr("gui.nfd.desc")));
+    if (LblNfdRenderMode())        LblNfdRenderMode().Text(W2H(i18n::Tr("gui.lbl.nfd_render")));
+    if (LblFootnoteNfdRender())    LblFootnoteNfdRender().Text(W2H(i18n::Tr("gui.footnote.nfd_render")));
+    if (LblClipboardNfdMode())     LblClipboardNfdMode().Text(W2H(i18n::Tr("gui.lbl.nfd_clip")));
+    if (LblFootnoteClipboardNfd()) LblFootnoteClipboardNfd().Text(W2H(i18n::Tr("gui.footnote.nfd_clip")));
+    if (LblNfdPreviewCaption())    LblNfdPreviewCaption().Text(W2H(i18n::Tr("gui.nfd.preview.caption")));
+    if (LblNfdPreviewBadgeNfd())   LblNfdPreviewBadgeNfd().Text(W2H(i18n::Tr("gui.nfd.preview.badge_nfd")));
+    if (LblNfdPreviewBadgeNfc())   LblNfdPreviewBadgeNfc().Text(W2H(i18n::Tr("gui.nfd.preview.badge_nfc")));
+
     SetButtonLabel(BtnApply(),     i18n::Tr("gui.btn.apply"));
     SetButtonLabel(BtnReset(),     i18n::Tr("gui.btn.reset"));
     SetButtonLabel(BtnEmergency(), i18n::Tr("gui.btn.revert"));
@@ -2432,6 +2459,20 @@ void MainWindow::RefreshLocalization() {
         i18n::Tr("chromium_boost.hanja"),
         i18n::Tr("chromium_boost.all")
     });
+    if (ComboNfdRenderMode()) {
+        refillCombo(ComboNfdRenderMode(), {
+            i18n::Tr("nfd.render.off"),
+            i18n::Tr("nfd.render.nfc_only"),
+            i18n::Tr("nfd.render.nfc_dotted")
+        });
+    }
+    if (ComboClipboardNfdMode()) {
+        refillCombo(ComboClipboardNfdMode(), {
+            i18n::Tr("nfd.clip.off"),
+            i18n::Tr("nfd.clip.notify"),
+            i18n::Tr("nfd.clip.auto")
+        });
+    }
     refillCombo(ComboUpdateChannel(), {
         i18n::Tr("channel.release"),
         i18n::Tr("channel.beta")
@@ -2993,6 +3034,12 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboSubpixel().SelectedIndex(SubpixelPhasesToComboIndex(cfg.subpixelPhases));
     ComboLcdFilter().SelectedIndex(static_cast<int>(std::min<uint32_t>(cfg.lcdFilterMode, 2u)));
     ComboChromiumBoost().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.chromiumBoostMode), 2u)));
+    if (ComboNfdRenderMode()) {
+        ComboNfdRenderMode().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.nfdRenderMode), 2u)));
+    }
+    if (ComboClipboardNfdMode()) {
+        ComboClipboardNfdMode().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.clipboardNfdMode), 2u)));
+    }
     ComboUpdateChannel().SelectedIndex(gen.updateChannel == kUpdateChannelBeta ? 1 : 0);
 
     if (!m_diagLayoutLoadedFromBe) {
@@ -3022,6 +3069,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     LblDarkContrastVal().Text(W2H(FormatTwoDecimals(cfg.lightTextContrast)));
 
     UpdateOpticalTuningLockUi();
+    UpdateNfdPreviewUi();
 
     ToggleColorEmoji().IsOn(cfg.enableColorEmoji != 0);
     ToggleTitlebarEmoji().IsOn(cfg.enableTitlebarEmoji != 0);
@@ -3121,7 +3169,7 @@ void MainWindow::RefreshHeroAndBadges() {
 
     // Titlebar Outline-Only Administrator Shield Indicator (colored with Windows system Accent Color)
     {
-        const bool isAdmin = IsCurrentProcessElevated();
+        const bool isAdmin = IsCurrentProcessElevated() || GetLaunchConfig().demoShowcase;
         if (isAdmin) {
             const Color accent = QueryWindowsSystemAccentForSurface(dark);
             if (TitlePrivShieldOutline()) {
@@ -3436,6 +3484,58 @@ void MainWindow::OnIgnoreEbdtToggled(IInspectable const&, RoutedEventArgs const&
 void MainWindow::OnAutoGdiScalingToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     ActionChangeAutoGdiScaling(ToggleAutoGdiScaling().IsOn());
+}
+
+void MainWindow::UpdateNfdPreviewUi() {
+    if (!LblNfdPreviewSampleText() || !LineNfdPreviewDots() || !LblNfdPreviewNote()) return;
+
+    const SaeotNfdRenderMode mode = Backend().generalSettings.nfdRenderMode;
+    const bool dark = Backend().uiDarkMode;
+
+    const ToneBrushes origTb = GetToneBrushes(mode == kNfdRenderOff ? L"Amber" : L"Blue", dark);
+    const ToneBrushes nfcTb  = GetToneBrushes(L"Slate", dark);
+    if (BadgeNfdPreviewOrig() && LblNfdPreviewBadgeNfd()) {
+        BadgeNfdPreviewOrig().Background(origTb.bg);
+        BadgeNfdPreviewOrig().BorderBrush(origTb.border);
+        LblNfdPreviewBadgeNfd().Foreground(origTb.title);
+    }
+    if (BadgeNfdPreviewNfc() && LblNfdPreviewBadgeNfc()) {
+        BadgeNfdPreviewNfc().Background(nfcTb.bg);
+        BadgeNfdPreviewNfc().BorderBrush(nfcTb.border);
+        LblNfdPreviewBadgeNfc().Foreground(nfcTb.title);
+    }
+
+    LineNfdPreviewDots().Stroke(SolidColorBrush(dark ? Color{ 255, 240, 242, 245 } : Color{ 255, 24, 24, 27 }));
+
+    if (mode == kNfdRenderOff) {
+        // Show genuine decomposed NFD Hangul Jamo + combining marks when feature is off
+        LblNfdPreviewSampleText().Text(L"\x1112\x1161\x11AB\x1100\x1173\x11AF \x00B7 \x304B\x3099 \x00B7 e\x0301 \x00B7 a\x0302\x0323");
+        LineNfdPreviewDots().Visibility(Visibility::Collapsed);
+        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_off")));
+    } else if (mode == kNfdRenderNfcOnly) {
+        LblNfdPreviewSampleText().Text(L"\xD55C\xAE00 \x00B7 \x304C \x00B7 \x00E9 \x00B7 \x1EAD");
+        LineNfdPreviewDots().Visibility(Visibility::Collapsed);
+        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_nfc_only")));
+    } else {
+        LblNfdPreviewSampleText().Text(L"\xD55C\xAE00 \x00B7 \x304C \x00B7 \x00E9 \x00B7 \x1EAD");
+        LineNfdPreviewDots().Visibility(Visibility::Visible);
+        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_dotted")));
+    }
+}
+
+void MainWindow::OnNfdRenderModeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    int idx = ComboNfdRenderMode().SelectedIndex();
+    if (idx < 0 || idx > 2) return;
+    ActionChangeNfdRenderMode(static_cast<SaeotNfdRenderMode>(idx));
+    UpdateNfdPreviewUi();
+}
+
+void MainWindow::OnClipboardNfdModeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    int idx = ComboClipboardNfdMode().SelectedIndex();
+    if (idx < 0 || idx > 2) return;
+    ActionChangeClipboardNfdMode(static_cast<SaeotClipboardNfdMode>(idx));
 }
 
 void MainWindow::OnToggleActiveClick(IInspectable const&, RoutedEventArgs const&) {

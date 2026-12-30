@@ -224,6 +224,7 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
             cmd == L"style" || cmd == L"preset" ||
             cmd == L"pixel" || cmd == L"hinting" || cmd == L"subpixel" || cmd == L"lcdfilter" ||
             cmd == L"chromium-boost" || cmd == L"cjk-boost" || cmd == L"hanja-boost" || cmd == L"hanja" ||
+            cmd == L"nfd-render" || cmd == L"nfd" || cmd == L"nfd-clipboard" || cmd == L"clipboard-nfd" ||
             cmd == L"channel" || cmd == L"update-channel" || cmd == L"ch") {
             return true;
         }
@@ -1480,6 +1481,15 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
                 ChromiumBoostModeToName(effBoost).c_str(),
                 ChromiumBoostModeToKey(effBoost).c_str()));
+            {
+                const SaeotNfdRenderMode effNfd = (s && daemonRunning) ? sh.GetNfdRenderMode() : savedGen.nfdRenderMode;
+                PrintW(ko ? L"  NFD→NFC 표시:   %s (%s)\n" : L"  NFD->NFC Render:%s (%s)\n",
+                       NfdRenderModeToName(effNfd).c_str(),
+                       NfdRenderModeToKey(effNfd).c_str());
+                PrintW(ko ? L"  클립보드 NFD:   %s (%s)\n" : L"  Clipboard NFD:  %s (%s)\n",
+                       ClipboardNfdModeToName(savedGen.clipboardNfdMode).c_str(),
+                       ClipboardNfdModeToKey(savedGen.clipboardNfdMode).c_str());
+            }
             if (!briefMode) {
                 PrintLiveDesktopRegistrySummary(ko);
                 std::wstring rebootReason;
@@ -1755,6 +1765,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             sh.UpdateConfig(def);
             sh.SetChromiumBoostMode(kChromiumBoostOff);
             sh.SetAutoGdiScalingEnabled(true);
+            sh.SetNfdRenderMode(kNfdRenderNfcDotted);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
             }
@@ -1951,6 +1962,65 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_ok",
             ChromiumBoostModeToName(mode).c_str(),
             ChromiumBoostModeToKey(mode).c_str()));
+        return 0;
+    }
+
+    if (cmd == L"nfd-render" || cmd == L"nfd") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        if (argc < 3) {
+            SaeotNfdRenderMode cur = LoadNfdRenderModeFromIni();
+            SharedControlHandle sh;
+            if (sh.OpenExisting(true) && sh.IsValid()) {
+                cur = sh.GetNfdRenderMode();
+            }
+            PrintW(ko ? L"  NFD→NFC 표시 방식: %s (%s)\n" : L"  NFD->NFC Rendering: %s (%s)\n",
+                   NfdRenderModeToName(cur).c_str(), NfdRenderModeToKey(cur).c_str());
+            PrintW(L"  Available: off | nfc | nfc_dotted (default)\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        SaeotNfdRenderMode mode = kNfdRenderNfcDotted;
+        if (!ParseNfdRenderMode(req, mode)) {
+            PrintW(ko ? L"[오류] 지원하지 않는 NFD 표시 모드: '%s' (off | nfc | nfc_dotted)\n"
+                      : L"[Error] Unsupported NFD render mode: '%s' (off | nfc | nfc_dotted)\n", req.c_str());
+            return 1;
+        }
+        SaveNfdRenderModeToIni(mode);
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            sh.SetNfdRenderMode(mode);
+        }
+        BroadcastSystemFontRefresh();
+        PrintW(ko ? L"[saeot] NFD→NFC 표시 방식을 변경했습니다: %s (%s)\n"
+                  : L"[saeot] Updated NFD->NFC rendering mode: %s (%s)\n",
+               NfdRenderModeToName(mode).c_str(), NfdRenderModeToKey(mode).c_str());
+        return 0;
+    }
+
+    if (cmd == L"nfd-clipboard" || cmd == L"clipboard-nfd") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        if (argc < 3) {
+            const SaeotClipboardNfdMode cur = LoadClipboardNfdModeFromIni();
+            PrintW(ko ? L"  클립보드 NFD 감지: %s (%s)\n" : L"  Clipboard NFD Detection: %s (%s)\n",
+                   ClipboardNfdModeToName(cur).c_str(), ClipboardNfdModeToKey(cur).c_str());
+            PrintW(L"  Available: off | notify (default) | auto\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        SaeotClipboardNfdMode mode = kClipboardNfdNotify;
+        if (!ParseClipboardNfdMode(req, mode)) {
+            PrintW(ko ? L"[오류] 지원하지 않는 클립보드 NFD 모드: '%s' (off | notify | auto)\n"
+                      : L"[Error] Unsupported clipboard NFD mode: '%s' (off | notify | auto)\n", req.c_str());
+            return 1;
+        }
+        SaveClipboardNfdModeToIni(mode);
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            InterlockedIncrement(&sh.Get()->generation);
+        }
+        PrintW(ko ? L"[saeot] 클립보드 NFD 감지 모드를 변경했습니다: %s (%s)\n"
+                  : L"[saeot] Updated clipboard NFD detection mode: %s (%s)\n",
+               ClipboardNfdModeToName(mode).c_str(), ClipboardNfdModeToKey(mode).c_str());
         return 0;
     }
 

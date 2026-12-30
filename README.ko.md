@@ -58,18 +58,22 @@ flowchart LR
 | 영역 | 핵심 기능 |
 |---|---|
 | **무의존 네이티브 빌드** | Windows 10 (1809+/22H2) · Windows 11(`x64`·`x86`·`ARM64`) 정적 `/MT` — **외부 DLL 0개 · OS 파일 무수정**. |
-| **전 계층 폰트 렌더링** | GDI(8K `16384×2048`)·Uniscribe·DirectWrite(`dwrite`/`DWriteCore`)·Direct2D·GDI+(`PARGB`)·가시 `conhost.exe`·인터랙티브 MSI·레거시 타이틀바. |
-| **3단계 시스템 폰트 교체** | **폰트군 규칙 > 윈도우 UI(크기 포함) > 공통 스타일**을 Win32와 WinUI 3/XAML에 적용. 누락 영역 보완·인앱 복사/붙여넣기·순환 차단. |
+| **전 계층 폰트 렌더링** | GDI(8K `16384×2048`)·Uniscribe·DirectWrite(`dwrite`/`DWriteCore`)·Direct2D·GDI+(`PARGB`)·Java Swing/JBR(`freetype.dll`)·가시 `conhost.exe`·인터랙티브 MSI·레거시 타이틀바. |
+| **투명 NFD → NFC · 클립보드 감지** | 원본 파일명·문자열 수정 없이 한글 자모·일본어 탁점·베트남어/유럽어 NFD를 NFC로 렌더링. NFD 기원 글자에만 **미세 점선 밑줄**(기본 켜짐) 및 **클립보드 NFD 알림·변환**(기본 알림, `CF_HDROP` 제외). |
+| **3단계 시스템 폰트 교체** | **폰트군 규칙 > 윈도우 UI(크기 포함) > 공통 스타일**을 Win32와 WinUI 3/XAML에 적용. `*` 교체 배지·누락 영역 보완·인앱 복사/붙여넣기·순환 차단. |
 | **컬러 이모지 & 전용 기호** | `COLRv1`/`sbix`/`CBDT` 풀컬러 이모지(ZWJ·피부색·키캡)와 **Saeot Symbols**(``, `⌘⌥⌃⇧`, 닌텐도, Tux)를 활성 중에만 제공(폰트 교체 중 유지). |
 | **HiDPI 타이틀바 & 셸 아이콘** | `100%~600%` DPI · 11종 창 스타일 0px 정렬, 1:1 드래그 추적, 애니메이션 연동 DWM 인계, 크기별 바로가기 화살표·UAC 방패 아이콘 변경. |
 | **macOS 키 입력 지원 *(실험적)*** | **특수문자 단축키** · **서브워드 커서 이동** · **호환성** 3탭 통합: 94종 Option(`⌥`/`⌥+⇧`) 단축키(데드키 1타·Google Docs PNG 붙여넣기 기본 꺼짐), 서브워드 이동·삭제, 예외 토글·코멘트·내장 안티치트/게임 보호 목록. |
-| **세밀한 제어 · 업데이터** | 시스템 테마 컬러 배경·스크롤 깊이 구분 WinUI 3 설정 창, 그레이스케일/LCD/1-bit, 힌팅, 서브픽셀, EBDT/`gasp`·한자 `glyf` 미러(`chromium-boost`), 5개 언어, SHA-256 `release`/`beta` 업데이터. |
+| **세밀한 제어 · 성능 모니터 · 업데이터** | 시스템 테마 컬러·상시 깊이 그림자 WinUI 3 설정 창, 통합 **진단 · 로그**(로그·새옷 전용 성능 모니터·EBDT), **일반** 자동 업데이트 확인(`release`/`beta` SHA-256), 트레이 붉은 `!` 오류 배지, 5개 언어. |
 | **7단계 안전장치 · 0.001초 복구** | `LastErrorGuard`, 커널 샌드박스·안티치트 3중 격리, SEH 서킷 브레이커, 오류 해설, **`Ctrl+Alt+Shift+F12`** 즉시 복원. |
 
 ### WinUI 3 실시간 설정 창
 
 <p align="center">
   <img src="docs-site/assets/settings-ko.png" alt="새옷 WinUI 3 설정 창 — 렌더링 및 실시간 미리보기" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/nfd-ko.png" alt="새옷 WinUI 3 — NFD → NFC 투명 렌더링 및 클립보드 NFD 감지" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/macinput-ko.png" alt="새옷 WinUI 3 — macOS 키 입력 지원 (실험적 기능)" width="840" />
@@ -84,7 +88,7 @@ flowchart LR
 
 ### 1) 관리자 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.12.3-win11-<arch>-setup.exe`를 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.15.0-win11-<arch>-setup.exe`를 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(SAC):** 미서명 빌드이므로 SAC가 *켜기*면 설치·실행이 차단됩니다(*추가 정보 → 실행* 없음). **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*로 전환하세요(구형 빌드는 화면 안내 확인 · Defender/SmartScreen 유지). 자세히: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)
@@ -94,7 +98,7 @@ flowchart LR
 | **대화형 설치** | `saeot-*-setup.exe` | UAC → 약관 동의 → 경로 지정(기본 `C:\Program Files\saeot`) → 자동 시작 |
 | **조용한 설치** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | 클릭 없이 설치(약관 표시 및 자동 동의) |
 | **잔여물 없는 제거** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | `.ini` 삭제/보존 선택, 플래그 지정 시 질문 생략 |
-| **CLI 제어** | `saeot_cli status [--brief \| --font <폰트>]` · `fontsub` · `system` · `macinput` · `upgrade` | 통합 진단, 폰트 추적, 셸 아이콘, 채널(`release`/`beta`), SHA-256 업그레이드 |
+| **CLI 제어** | `saeot_cli status [--brief \| --font <폰트>]` · `nfd-render` · `nfd-clipboard` · `fontsub` · `system` · `macinput` · `upgrade` | 통합 진단, NFD→NFC·클립보드 설정, 폰트 추적, 셸 아이콘, 채널(`release`/`beta`), SHA-256 업그레이드 |
 | **긴급 복구** | `Ctrl + Alt + Shift + F12` | `0.001초` 만에 Windows 기본 ClearType 복원 |
 | **수동 제거** | [수동 제거 가이드](docs/04-safety-and-recovery.md#manual-uninstall) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 언인스톨러 없이 작업 스케줄러·레지스트리 복원 및 파일 삭제 |
 
@@ -111,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 설치 패키지 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 224항목 자동화 테스트 [일반 권한]
+# 4. 269항목 자동화 테스트 [일반 권한]
 .\dist\x64\saeot_tests.exe
 
 # 5. 자동 시작 등록 / 완전 제거 [관리자 권장]

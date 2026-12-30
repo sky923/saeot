@@ -879,6 +879,33 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.footnote.saved_instant"]     = L"印の項目を保存・適用済み (%zu件・一部シェル UI は再サインインで反映)";
     m["gui.fontsub.footnote.none"]              = L"適用中のフォント置換はありません";
 
+    // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
+    m["nfd.render.off"]              = L"オフ（元の NFD のまま表示）";
+    m["nfd.render.nfc_only"]         = L"オン・NFC として表示（印なし）";
+    m["nfd.render.nfc_dotted"]       = L"オン・NFC 表示＋微細点線下線（既定）";
+    m["nfd.clip.off"]                = L"オフ";
+    m["nfd.clip.notify"]             = L"検出時に通知・クリックで NFC 変換（既定）";
+    m["nfd.clip.auto"]               = L"クリップボードを自動で NFC 変換";
+    m["gui.sec.nfd"]                 = L"NFD 結合文字の NFC 表示およびクリップボード検出";
+    m["gui.nfd.desc"]                = L"ハングル字母分解、日本語の結合濁点・半濁点、ベトナム語・欧州言語の結合記号などの NFD 文字列を、ファイル名や元データを変更せずに NFC として自然に表示します。";
+    m["gui.lbl.nfd_render"]          = L"NFD → NFC 表示方式";
+    m["gui.footnote.nfd_render"]     = L"※ 即時反映されます。実際のファイル名やテキスト本体は変更せず、表示のみ合成します。";
+    m["gui.lbl.nfd_clip"]            = L"クリップボード NFD 検出・変換";
+    m["gui.footnote.nfd_clip"]       = L"※ テキストコピー時のみ動作し、ファイルコピー（エクスプローラー）は安全に無視します。";
+    m["gui.nfd.preview.caption"]     = L"NFD 由来インジケータープレビュー（NFD 原文 vs 通常 NFC）";
+    m["gui.nfd.preview.badge_nfd"]   = L"NFD 原文";
+    m["gui.nfd.preview.badge_nfc"]   = L"通常 NFC";
+    m["gui.nfd.preview.note_off"]    = L"オフ：分解された NFD 文字列がそのまま表示されます。";
+    m["gui.nfd.preview.note_nfc_only"] = L"印なし：NFD 文字列が通常の NFC と同じ見た目で表示されます。";
+    m["gui.nfd.preview.note_dotted"] = L"微細点線下線：NFD 由来の文字の下にのみ淡い 1px 点線を表示し、通常の NFC と自然に見分けられます。";
+    m["menu.nfd_clip_normalize"]     = L"クリップボード NFD → NFC 変換 (%zu文字・\"%s\")";
+    m["balloon.nfd_clip.title"]      = L"クリップボードで NFD 文字列を検出";
+    m["balloon.nfd_clip.msg"]        = L"%zu個の分解文字を検出しました (\"%s\")。この通知をクリックするかトレイメニューから NFC へ変換できます。";
+    m["balloon.nfd_clip_auto.title"] = L"クリップボード NFD → NFC 自動変換完了";
+    m["balloon.nfd_clip_auto.msg"]   = L"%zu個の NFD 分解文字を標準 NFC に自動変換しました (\"%s\")。";
+    m["balloon.nfd_clip_done.title"] = L"クリップボードを NFC に変換しました";
+    m["balloon.nfd_clip_done.msg"]   = L"%zu個の NFD 分解文字を標準 NFC に変換して反映しました (\"%s\")。";
+
     // System Settings Tab
     m["gui.nav.system"]                  = L"システムデザイン設定";
     m["gui.sys.banner.title"]            = L"Windows シェルアイコンオーバーレイ設定";

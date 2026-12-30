@@ -66,6 +66,10 @@ struct MainWindow : MainWindowT<MainWindow> {
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnAutoGdiScalingToggled(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnNfdRenderModeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnClipboardNfdModeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -322,6 +326,7 @@ private:
     void ApplyResponsiveLayout(double contentWidth);
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
+    void UpdateNfdPreviewUi();
     void SetOpticalTuningEditUnlocked(bool unlocked);
     void UpdateOpticalTuningLockUi();
     void SelectRenderingSubTab(int tabIdx);

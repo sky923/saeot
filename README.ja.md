@@ -58,18 +58,22 @@ flowchart LR
 | 分野 | 概要 |
 |---|---|
 | **依存ゼロのネイティブ構成** | Windows 10 (1809+/22H2)・Windows 11（`x64`・`x86`・`ARM64`）静的 `/MT` — **外部 DLL 0 個・OS ファイル無改変**。 |
-| **全レイヤーのフォント描画** | GDI（8K `16384×2048`）・Uniscribe・DirectWrite（`dwrite`/`DWriteCore`）・Direct2D・GDI+（`PARGB`）・表示 `conhost.exe`・対話型 MSI・レガシータイトルバー。 |
-| **3階層フォント置換** | **フォント群ルール > Windows UI（サイズ指定含む）> 共通スタイル** を Win32 と WinUI 3/XAML に適用。欠落領域フォールバック・アプリ内コピー/貼付・循環遮断。 |
+| **全レイヤーのフォント描画** | GDI（8K `16384×2048`）・Uniscribe・DirectWrite（`dwrite`/`DWriteCore`）・Direct2D・GDI+（`PARGB`）・Java Swing/JBR（`freetype.dll`）・表示 `conhost.exe`・対話型 MSI・レガシータイトルバー。 |
+| **透過 NFD → NFC・クリップボード検知** | 元テキスト・ファイル名を変更せずハングル字母・仮名濁点/半濁点・ベトナム語/欧州結合文字を NFC 表示。NFD 由来文字のみ **微細点線下線**（既定オン）と **クリップボード NFD 通知/変換**（既定通知、`CF_HDROP` 除外）。 |
+| **3階層フォント置換** | **フォント群ルール > Windows UI（サイズ指定含む）> 共通スタイル** を Win32 と WinUI 3/XAML に適用。`*` 置換バッジ・欠落領域フォールバック・アプリ内コピー/貼付・循環遮断。 |
 | **カラー絵文字 & 専用記号** | `COLRv1`/`sbix`/`CBDT` カラー絵文字（ZWJ・肌色・キーキャップ）と **Saeot Symbols**（``, `⌘⌥⌃⇧`, 任天堂, Tux）を有効中のみ提供（フォント置換時も維持）。 |
 | **HiDPI タイトルバー & シェルアイコン** | `100%~600%` DPI・11種ウィンドウ枠の 0px 整列、1:1 ドラッグ追従、サイズ別のショートカット矢印・UAC 盾アイコン変更。 |
 | **macOS キー入力支援 *(実験的)*** | **特殊文字ショートカット**・**サブワード移動**・**互換性** の3タブ統合：94種 Option（`⌥`/`⌥+⇧`）入力（デッドキー1打・Google Docs PNG 自動貼付は既定オフ）、サブワード移動/削除、例外トグル・メモ・標準アンチチート/ゲーム保護一覧。 |
-| **詳細制御 & 自動アップデーター** | システムテーマカラー連動の WinUI 3 設定画面とスクロール深度シャドウ、グレースケール/LCD/1-bit、EBDT/`gasp`・漢字 `glyf` ミラー（`chromium-boost`）、5言語内蔵、SHA-256 `release`/`beta` 更新。 |
+| **詳細制御・性能モニター・自動更新** | システムテーマ連動・常時深度シャドウ WinUI 3 設定画面、統合 **診断・ログ**（ログ・saeot 専用性能モニター・EBDT）、**一般** 自動更新確認（`release`/`beta` SHA-256）、トレイ赤 `!` 未読エラーバッジ、5言語内蔵。 |
 | **7段階安全装置 & 0.001秒復帰** | `LastErrorGuard`、カーネルサンドボックス・アンチチート3重隔離、SEH サーキットブレーカー、**`Ctrl+Alt+Shift+F12`** 即時復旧。 |
 
 ### WinUI 3 リアルタイム設定画面
 
 <p align="center">
   <img src="docs-site/assets/settings-en.png" alt="saeot WinUI 3 設定画面 — レンダリングとリアルタイムプレビュー" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/nfd-en.png" alt="saeot WinUI 3 — 透過 NFD → NFC 描画・クリップボード NFD 検知" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS キー入力支援（実験的機能）" width="840" />
@@ -84,7 +88,7 @@ flowchart LR
 
 ### 1) システムインストーラー（推奨）
 
-[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.12.3-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
+[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.15.0-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** 未署名ビルドのため SAC が *オン* の環境ではブロックされます。**Windows セキュリティ → アプリとブラウザー コントロール → スマート アプリ コントロールの設定** を *オフ* にしてください（Defender・SmartScreen は維持されます）。詳細: [FAQ.md](FAQ.md)
@@ -94,7 +98,7 @@ flowchart LR
 | **対話インストール** | `saeot-*-setup.exe` | UAC → 利用規約 → 導入先（既定 `C:\Program Files\saeot`）→ 自動起動 |
 | **サイレント導入** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | 無人インストール（規約表示・自動同意） |
 | **完全アンインストール** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | `.ini` 削除/保持を選択（フラグで質問省略） |
-| **CLI 制御** | `saeot_cli status [--brief \| --font <名>]` · `fontsub` · `system` · `macinput` · `upgrade` | 状態診断、フォント追跡、シェルアイコン、更新チャンネル切替、SHA-256 更新 |
+| **CLI 制御** | `saeot_cli status [--brief \| --font <名>]` · `nfd-render` · `nfd-clipboard` · `fontsub` · `system` · `macinput` · `upgrade` | 状態診断、NFD→NFC・クリップボード設定、フォント追跡、シェルアイコン、更新チャンネル切替、SHA-256 更新 |
 | **即時ロールバック** | `Ctrl + Alt + Shift + F12` | `0.001秒` で標準 ClearType に復元 |
 | **手動アンインストール** | [手順ガイド](docs/04-safety-and-recovery.md#manual-uninstall) · [Web ガイド ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | Windows 標準機能のみでタスク・レジストリ・ファイルを完全削除 |
 
@@ -111,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Release ビルド + インストーラー・ZIP 生成 [一般ユーザー]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 224項目自動テスト実行 [一般ユーザー]
+# 4. 269項目自動テスト実行 [一般ユーザー]
 .\dist\x64\saeot_tests.exe
 
 # 5. 自動起動登録 / 完全削除 [管理者推奨]

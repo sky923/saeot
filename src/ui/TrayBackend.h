@@ -148,6 +148,15 @@ struct TrayBackendState {
     bool              uiDarkMode       = false;
     bool              trayMenuDarkMode = false;
 
+    // Clipboard NFD detection & one-click/auto NFC normalization state
+    bool              clipboardListenerAdded       = false;
+    DWORD             lastSelfClipboardSeq         = 0;
+    bool              clipboardHasNfd              = false;
+    size_t            clipboardNfdComposedCount    = 0;
+    std::wstring      clipboardNfdPreview;
+    uint64_t          lastNotifiedClipboardNfdHash = 0;
+    bool              lastBalloonIsNfdClipboard    = false;
+
     TrayUiCallbacks   callbacks{};
 };
 
@@ -230,6 +239,9 @@ void ActionChangeLanguage(const std::wstring& langCode);
 void ActionChangeUiTheme(const std::wstring& themeKey);
 void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
 void ActionChangeAutoGdiScaling(bool enabled);
+void ActionChangeNfdRenderMode(SaeotNfdRenderMode mode);
+void ActionChangeClipboardNfdMode(SaeotClipboardNfdMode mode);
+bool ActionNormalizeClipboardNfdNow(bool showFeedbackBalloon = true);
 void ActionChangeApplyToTray(bool enabled);
 void ActionChangeTraceLog(bool enabled);
 void ActionChangeErrorNotifications(bool enabled);

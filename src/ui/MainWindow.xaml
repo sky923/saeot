@@ -658,6 +658,76 @@
                                     </Grid>
                                 </StackPanel>
                             </Border>
+
+                            <!-- Transparent NFD -> NFC Rendering & Clipboard Detection Card -->
+                            <Border x:Name="CardNfdSettings" Style="{StaticResource SaeotCardStyle}">
+                                <StackPanel Spacing="12">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="LblSectionNfd" Text="NFD 자모·결합문자 NFC 표시 및 클립보드 감지"
+                                                   FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LblNfdDesc" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+
+                                    <Grid x:Name="GridNfdOptions" ColumnSpacing="20" RowSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition x:Name="ColNfdRight" Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <StackPanel x:Name="FieldNfdRenderMode" Grid.Row="0" Grid.Column="0" Spacing="5">
+                                            <TextBlock x:Name="LblNfdRenderMode" Text="NFD → NFC 표시 방식" FontSize="12.5" TextWrapping="Wrap" />
+                                            <ComboBox x:Name="ComboNfdRenderMode" HorizontalAlignment="Stretch" SelectionChanged="OnNfdRenderModeChanged" />
+                                            <TextBlock x:Name="LblFootnoteNfdRender" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="FieldClipboardNfdMode" Grid.Row="0" Grid.Column="1" Spacing="5">
+                                            <TextBlock x:Name="LblClipboardNfdMode" Text="클립보드 NFD 감지 및 변환" FontSize="12.5" TextWrapping="Wrap" />
+                                            <ComboBox x:Name="ComboClipboardNfdMode" HorizontalAlignment="Stretch" SelectionChanged="OnClipboardNfdModeChanged" />
+                                            <TextBlock x:Name="LblFootnoteClipboardNfd" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Live Visual Indicator Comparison (NFD-origin vs Native NFC) -->
+                                    <Border x:Name="BorderNfdVisualPreview" CornerRadius="8" Padding="12,10" BorderThickness="1"
+                                            Background="{ThemeResource SaeotSubtleSurface}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock x:Name="LblNfdPreviewCaption" FontSize="11.5" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                            <local:WrapPanel HorizontalSpacing="18" VerticalSpacing="8">
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <Border x:Name="BadgeNfdPreviewOrig" CornerRadius="4" Padding="6,1" BorderThickness="1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblNfdPreviewBadgeNfd" Text="NFD" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Border>
+                                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblNfdPreviewSampleText" Text="한글 · が · é · ậ"
+                                                                   FontSize="13.5" />
+                                                        <Line x:Name="LineNfdPreviewDots" X1="0" Y1="0.5" X2="1" Y2="0.5"
+                                                              StrokeThickness="1.2" StrokeDashArray="1,1.6" Opacity="0.45"
+                                                              Stretch="Fill" HorizontalAlignment="Stretch" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <Border x:Name="BadgeNfdPreviewNfc" CornerRadius="4" Padding="6,1" BorderThickness="1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblNfdPreviewBadgeNfc" Text="NFC" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Border>
+                                                    <TextBlock x:Name="LblNfdPreviewNfcText" Text="한글 · が · é · ậ"
+                                                               FontSize="13.5" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </local:WrapPanel>
+                                            <TextBlock x:Name="LblNfdPreviewNote" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
                                         </StackPanel>
 
                                         <!-- ============================================================ -->
