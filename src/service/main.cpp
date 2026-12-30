@@ -200,6 +200,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     shared.SetTraceLogEnabled(genSettings.enableTraceLog);
     shared.SetChromiumBoostMode(genSettings.chromiumBoostMode);
     shared.SetAutoGdiScalingEnabled(genSettings.autoGdiScaling);
+    shared.SetNfdRenderMode(genSettings.nfdRenderMode);
     InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
     InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
 

@@ -254,6 +254,14 @@ SaeotConfig HookRuntimeState::GetEffectiveConfig() noexcept {
     return standaloneConfig;
 }
 
+SaeotNfdRenderMode HookRuntimeState::GetNfdRenderMode() noexcept {
+    if (shared.IsValid()) {
+        return shared.GetNfdRenderMode();
+    }
+    const uint32_t raw = standaloneNfdRenderMode.load(std::memory_order_acquire);
+    return (raw <= kNfdRenderNfcDotted) ? static_cast<SaeotNfdRenderMode>(raw) : kNfdRenderNfcDotted;
+}
+
 LONG HookRuntimeState::GetCurrentGeneration() noexcept {
     const LONG localGen = standaloneGen.load(std::memory_order_acquire);
     if (shared.IsValid()) {

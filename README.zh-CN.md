@@ -58,18 +58,22 @@ flowchart LR
 | 领域 | 亮点 |
 |---|---|
 | **零依赖原生构建** | 支持 Windows 10 (1809+/22H2) 与 Windows 11（`x64` / `x86` / `ARM64`），静态 `/MT` CRT — **0 外部 DLL、0 系统文件修改**。 |
-| **全栈字体渲染** | 覆盖 GDI（支持 8K `16384×2048`）、Uniscribe、DirectWrite（`dwrite`/`DWriteCore`）、Direct2D、GDI+（`PARGB`）、可见 `conhost.exe`、交互式 MSI 与传统 Win32 标题栏。 |
-| **三级全局字体替换** | 按 **自定义字体规则 > Windows UI（含字号）> 通用样式** 优先级作用于 Win32 与 WinUI 3/XAML，支持缺失字符区补全、应用内复制/粘贴与循环拦截。 |
+| **全栈字体渲染** | 覆盖 GDI（支持 8K `16384×2048`）、Uniscribe、DirectWrite（`dwrite`/`DWriteCore`）、Direct2D、GDI+（`PARGB`）、Java Swing/JBR（`freetype.dll`）、可见 `conhost.exe`、交互式 MSI 与传统 Win32 标题栏。 |
+| **透明 NFD → NFC 与剪贴板检测** | 不修改原文本与文件名，透明将韩文字母、日文浊音/半浊音及越南/欧洲组合字符按 NFC 渲染；仅在 NFD 字符下显示 **微细点状下划线**（默认开启），并支持 **剪贴板 NFD 通知/转换**（默认通知，跳过 `CF_HDROP` 文件复制）。 |
+| **三级全局字体替换** | 按 **自定义字体规则 > Windows UI（含字号）> 通用样式** 优先级作用于 Win32 与 WinUI 3/XAML，支持 `*` 替换角标、缺失字符区补全、应用内复制/粘贴与循环拦截。 |
 | **全彩 Emoji 与专属符号** | 支持 `COLRv1`/`sbix`/`CBDT` 全彩 Emoji（ZWJ、肤色、键帽）及运行期生效的 **Saeot Symbols**（``、`⌘⌥⌃⇧`、Nintendo、Tux），字体替换下完整保留。 |
 | **HiDPI 标题栏与 Shell 图标** | `100%–600%` DPI 与 11 种边框 0px 对齐、1:1 拖拽跟随，支持按图标尺寸自定义快捷方式箭头与 UAC 盾牌图标。 |
 | **macOS 键盘输入 *(实验性)*** | **特殊字符快捷键** · **子词光标移动** · **兼容性** 三标签集成：94 种 Option（`⌥`/`⌥+⇧`）快捷键（死键一击直出，Google Docs PNG 自动粘贴默认关闭）、子词移动/删除、例外开关/备注与只读内置反作弊/游戏保护清单。 |
-| **精细控制与自动更新** | 跟随系统主题色背景与滚动景深阴影的 WinUI 3 设置窗口，灰度/LCD/1-bit、微调、子像素、EBDT/`gasp` 与可选汉字 `glyf` 镜像（`chromium-boost`），内置 5 种语言与 SHA-256 `release`/`beta` 更新器。 |
+| **精细控制、性能监视与自动更新** | 跟随系统主题色与常驻景深阴影的 WinUI 3 设置窗口，整合 **诊断与日志**（日志·saeot 专用性能监视·EBDT）、**常规** 自动更新检查（`release`/`beta` SHA-256）、托盘红色 `!` 未读错误角标与 5 种内置语言。 |
 | **7 层安全防护与 0.001s 还原** | `LastErrorGuard`、内核沙箱与三层反作弊隔离、SEH 熔断器、直白错误面板，按 **`Ctrl+Alt+Shift+F12`** 即刻复原。 |
 
 ### WinUI 3 实时设置窗口
 
 <p align="center">
   <img src="docs-site/assets/settings-en.png" alt="saeot WinUI 3 设置窗口 — 渲染与实时 FreeType 预览" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/nfd-en.png" alt="saeot WinUI 3 — 透明 NFD → NFC 渲染与剪贴板 NFD 检测" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS 键盘输入（实验性功能）" width="840" />
@@ -84,7 +88,7 @@ flowchart LR
 
 ### 1) 系统安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.12.3-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
+前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.15.0-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
 
 > [!NOTE]
 > **Windows 11 智能应用控制 (SAC):** 开启 SAC 时会拦截未签名程序（无“仍要运行”按钮）。请在 **Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置** 中设为 *关闭*（Defender 与 SmartScreen 保持启用）。详情见 [FAQ.md](FAQ.md)。
@@ -94,7 +98,7 @@ flowchart LR
 | **交互安装** | `saeot-*-setup.exe` | UAC → 用户条款 → 目标路径（默认 `C:\Program Files\saeot`）→ 自动启动 |
 | **静默安装** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | 无人值守安装（展示并自动同意条款） |
 | **彻底卸载** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | 询问是否删除 `.ini` 设置，传入参数可跳过提示 |
-| **CLI 控制** | `saeot_cli status [--brief \| --font <名>]` · `fontsub` · `system` · `macinput` · `upgrade` | 诊断报告、字体追踪、Shell 图标、通道切换（`release`/`beta`）与 SHA-256 升级 |
+| **CLI 控制** | `saeot_cli status [--brief \| --font <名>]` · `nfd-render` · `nfd-clipboard` · `fontsub` · `system` · `macinput` · `upgrade` | 诊断报告、NFD→NFC 与剪贴板设置、字体追踪、Shell 图标、通道切换（`release`/`beta`）与 SHA-256 升级 |
 | **即时恢复** | `Ctrl + Alt + Shift + F12` | `0.001 秒` 恢复 Windows 原生 ClearType |
 | **手动卸载** | [分步指南](docs/04-safety-and-recovery.md#manual-uninstall) · [网页指南 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 仅用系统自带工具清理计划任务、注册表与文件 |
 
@@ -111,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 编译 Release + 生成安装包与 ZIP [普通用户]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 运行 224 项自动化测试 [普通用户]
+# 4. 运行 269 项自动化测试 [普通用户]
 .\dist\x64\saeot_tests.exe
 
 # 5. 注册自启动 / 完全卸载 [建议管理员]

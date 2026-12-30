@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "TrayBackend.h"
+#include "../common/saeot_nfd.h"
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_tray_icon.h"
 
@@ -45,7 +46,8 @@ enum MenuCmd : UINT {
     kCmdCheckUpdate      = 1047,
     kCmdOpenDiagLogs     = 1048,
     kCmdToggleMacChars   = 1051,
-    kCmdToggleMacSubword = 1052
+    kCmdToggleMacSubword = 1052,
+    kCmdNormalizeClipNfd = 1053
 };
 
 enum class PreferredAppMode : int {
@@ -319,6 +321,7 @@ void EnableMacOSRenderingInternal() {
         g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
+        g_be.shared.SetNfdRenderMode(g_be.generalSettings.nfdRenderMode);
         g_be.shared.SetEnabled(true);
     }
     if (g_be.editingCfg.forceDisableClearType) {
@@ -367,6 +370,11 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
+    if (g_be.clipboardHasNfd && g_be.clipboardNfdComposedCount > 0) {
+        std::wstring clipMenuStr = i18n::TrFmt("menu.nfd_clip_normalize",
+            g_be.clipboardNfdComposedCount, g_be.clipboardNfdPreview.c_str());
+        AppendMenuW(menu, MF_STRING, kCmdNormalizeClipNfd, clipMenuStr.c_str());
+    }
     if (g_be.diagFailureCount > 0) {
         std::wstring errMenuStr = i18n::TrFmt("menu.diag_errors", g_be.diagFailureCount);
         AppendMenuW(menu, MF_STRING, kCmdOpenDiagLogs, errMenuStr.c_str());
@@ -424,6 +432,172 @@ bool LoadPreviewFont() {
         }
     }
     return false;
+}
+
+uint64_t HashWideTextFnv1a(const std::wstring& s) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    for (wchar_t ch : s) {
+        h ^= static_cast<uint64_t>(static_cast<uint16_t>(ch));
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
+void ClearClipboardNfdPendingState() noexcept {
+    g_be.clipboardHasNfd           = false;
+    g_be.clipboardNfdComposedCount = 0;
+    g_be.clipboardNfdPreview.clear();
+    g_be.lastBalloonIsNfdClipboard = false;
+}
+
+bool ReadClipboardUnicodeTextSafe(HWND owner, std::wstring& outText, bool& outIsFileDrop) {
+    outText.clear();
+    outIsFileDrop = false;
+
+    // Strictly never inspect or normalize Explorer file copies (CF_HDROP)!
+    if (IsClipboardFormatAvailable(CF_HDROP)) {
+        outIsFileDrop = true;
+        return false;
+    }
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        return false;
+    }
+
+    bool opened = false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (OpenClipboard(owner)) {
+            opened = true;
+            break;
+        }
+        Sleep(15);
+    }
+    if (!opened) return false;
+
+    bool ok = false;
+    if (!IsClipboardFormatAvailable(CF_HDROP)) {
+        HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+        if (hData) {
+            const SIZE_T maxBytes = GlobalSize(hData);
+            const size_t maxWchars = std::min<size_t>(maxBytes / sizeof(wchar_t), 262144u);
+            if (maxWchars > 0) {
+                const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(hData));
+                if (ptr) {
+                    const size_t len = wcsnlen(ptr, maxWchars);
+                    if (len > 0 && len < 262144u) {
+                        outText.assign(ptr, len);
+                        ok = true;
+                    }
+                    GlobalUnlock(hData);
+                }
+            }
+        }
+    } else {
+        outIsFileDrop = true;
+    }
+    CloseClipboard();
+    return ok;
+}
+
+bool WriteClipboardUnicodeTextSelfSafe(HWND owner, const std::wstring& text) {
+    if (text.empty()) return false;
+    bool opened = false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (OpenClipboard(owner)) {
+            opened = true;
+            break;
+        }
+        Sleep(15);
+    }
+    if (!opened) return false;
+
+    bool ok = false;
+    if (EmptyClipboard()) {
+        const size_t bytes = (text.size() + 1u) * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (hMem) {
+            void* p = GlobalLock(hMem);
+            if (p) {
+                std::memcpy(p, text.c_str(), bytes);
+                GlobalUnlock(hMem);
+                if (SetClipboardData(CF_UNICODETEXT, hMem)) {
+                    ok = true;
+                } else {
+                    GlobalFree(hMem);
+                }
+            } else {
+                GlobalFree(hMem);
+            }
+        }
+    }
+    CloseClipboard();
+    if (ok) {
+        g_be.lastSelfClipboardSeq = GetClipboardSequenceNumber();
+    }
+    return ok;
+}
+
+void HandleClipboardUpdateForNfd(HWND hwnd, bool fromUserModeChange) {
+    if (g_be.shuttingDownTray || g_be.osSessionEnding) return;
+
+    const SaeotClipboardNfdMode mode = g_be.generalSettings.clipboardNfdMode;
+    if (mode == kClipboardNfdOff) {
+        ClearClipboardNfdPendingState();
+        return;
+    }
+    if (QueryVisualState() != kVisualActive) {
+        ClearClipboardNfdPendingState();
+        return;
+    }
+
+    const DWORD seq = GetClipboardSequenceNumber();
+    if (!fromUserModeChange && g_be.lastSelfClipboardSeq != 0 && seq == g_be.lastSelfClipboardSeq) {
+        return;
+    }
+
+    std::wstring clipText;
+    bool isFileDrop = false;
+    if (!ReadClipboardUnicodeTextSafe(hwnd, clipText, isFileDrop) || isFileDrop ||
+        !MightContainNfdSequence(clipText.c_str(), clipText.size())) {
+        ClearClipboardNfdPendingState();
+        return;
+    }
+
+    std::wstring nfcText;
+    size_t composedCount = 0;
+    if (!NormalizeStringNfdToNfc(clipText, nfcText, &composedCount) || composedCount == 0) {
+        ClearClipboardNfdPendingState();
+        return;
+    }
+
+    const uint64_t hash = HashWideTextFnv1a(clipText);
+    const std::wstring preview = FormatNfdPreviewSnippet(nfcText, 34u);
+
+    if (mode == kClipboardNfdAuto) {
+        if (WriteClipboardUnicodeTextSelfSafe(hwnd, nfcText)) {
+            ClearClipboardNfdPendingState();
+            if (hash != g_be.lastNotifiedClipboardNfdHash || fromUserModeChange) {
+                g_be.lastNotifiedClipboardNfdHash = hash;
+                ShowTrayBalloon(
+                    i18n::Tr("balloon.nfd_clip_auto.title"),
+                    i18n::TrFmt("balloon.nfd_clip_auto.msg", composedCount, preview.c_str()),
+                    NIIF_INFO);
+            }
+        }
+        return;
+    }
+
+    // kClipboardNfdNotify (default): expose 1-click tray menu action + clickable notification balloon
+    g_be.clipboardHasNfd           = true;
+    g_be.clipboardNfdComposedCount = composedCount;
+    g_be.clipboardNfdPreview       = preview;
+    if (hash != g_be.lastNotifiedClipboardNfdHash || fromUserModeChange) {
+        g_be.lastNotifiedClipboardNfdHash = hash;
+        ShowTrayBalloon(
+            i18n::Tr("balloon.nfd_clip.title"),
+            i18n::TrFmt("balloon.nfd_clip.msg", composedCount, preview.c_str()),
+            NIIF_INFO);
+        g_be.lastBalloonIsNfdClipboard = true;
+    }
 }
 
 LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -515,6 +689,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         g_be.editingCfg = g_be.shared.Get()->config;
                         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
                         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
+                        g_be.generalSettings.nfdRenderMode     = g_be.shared.GetNfdRenderMode();
                         const uint32_t newTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
                         if (newTier != oldTier) g_be.ebdtSummaryLoaded = false;
                     }
@@ -559,6 +734,14 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 const bool diskErrNotif = LoadErrorNotificationsFromIni();
                 if (diskErrNotif != g_be.generalSettings.enableErrorNotifications) {
                     g_be.generalSettings.enableErrorNotifications = diskErrNotif;
+                    notifyUi = true;
+                }
+                const SaeotClipboardNfdMode diskClipNfd = LoadClipboardNfdModeFromIni();
+                if (diskClipNfd != g_be.generalSettings.clipboardNfdMode) {
+                    g_be.generalSettings.clipboardNfdMode = diskClipNfd;
+                    if (diskClipNfd == kClipboardNfdOff) {
+                        ClearClipboardNfdPendingState();
+                    }
                     notifyUi = true;
                 }
 
@@ -689,6 +872,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             SetTimer(hwnd, kDisplayChangeTimerId, kDisplayChangeDebounceMs, nullptr);
             return 0;
         }
+        case WM_CLIPBOARDUPDATE:
+            HandleClipboardUpdateForNfd(hwnd, false);
+            return 0;
         case WM_HOTKEY:
             if (wParam == kHotkeyEmergency) {
                 ActionEmergencyRevert();
@@ -700,6 +886,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 ShowContextMenu(hwnd);
             } else if (lParam == WM_LBUTTONDBLCLK) {
                 if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+            } else if (lParam == NIN_BALLOONUSERCLICK) {
+                if (g_be.lastBalloonIsNfdClipboard && g_be.clipboardHasNfd) {
+                    g_be.lastBalloonIsNfdClipboard = false;
+                    ActionNormalizeClipboardNfdNow(true);
+                }
             }
             return 0;
         case WM_COMMAND:
@@ -707,6 +898,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             switch (LOWORD(wParam)) {
                 case kCmdOpenPreview:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+                    break;
+                case kCmdNormalizeClipNfd:
+                    ActionNormalizeClipboardNfdNow(true);
                     break;
                 case kCmdCheckUpdate:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Updates);
@@ -740,6 +934,10 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            if (g_be.clipboardListenerAdded) {
+                RemoveClipboardFormatListener(hwnd);
+                g_be.clipboardListenerAdded = false;
+            }
             UnregisterHotKey(hwnd, kHotkeyEmergency);
             KillTimer(hwnd, kSyncTimerId);
             KillTimer(hwnd, kTrayRetryTimerId);
@@ -1166,6 +1364,7 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
         g_be.editingCfg = g_be.shared.Get()->config;
         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
+        g_be.generalSettings.nfdRenderMode     = g_be.shared.GetNfdRenderMode();
         g_be.lastObservedGen = g_be.shared.Get()->generation;
     }
 
@@ -1198,6 +1397,9 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
     ChangeWindowMessageFilterEx(g_be.hwndTray, WM_OPEN_PREVIEW_FROM_CLI, MSGFLT_ALLOW, nullptr);
 
     if (!standaloneMode) {
+        if (AddClipboardFormatListener(g_be.hwndTray)) {
+            g_be.clipboardListenerAdded = true;
+        }
         RegisterHotKey(g_be.hwndTray, kHotkeyEmergency, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F12);
         SetTimer(g_be.hwndTray, kSyncTimerId, 1500, nullptr);
         SetTimer(g_be.hwndTray, kBgUpdateTimerId, 4000, nullptr);
@@ -1346,6 +1548,7 @@ void StopBackgroundServiceCleanly() {
 
 void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags) {
     if (!g_be.hwndTray || !IsWindow(g_be.hwndTray)) return;
+    g_be.lastBalloonIsNfdClipboard = false;
     NOTIFYICONDATAW nid = g_be.nid;
     nid.uFlags = NIF_INFO;
     wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
@@ -1804,6 +2007,7 @@ bool ActionToggleActive() {
                 localShared.SetTraceLogEnabled(genEnabled.enableTraceLog);
                 localShared.SetChromiumBoostMode(genEnabled.chromiumBoostMode);
                 localShared.SetAutoGdiScalingEnabled(genEnabled.autoGdiScaling);
+                localShared.SetNfdRenderMode(genEnabled.nfdRenderMode);
                 localShared.SetEnabled(true);
             }
             if (cfgCopy.forceDisableClearType) {
@@ -1861,6 +2065,7 @@ bool ActionApplySettings() {
         g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
+        g_be.shared.SetNfdRenderMode(g_be.generalSettings.nfdRenderMode);
         g_be.shared.SetEnabled(true);
     }
     if (g_be.editingCfg.forceDisableClearType) {
@@ -1883,10 +2088,13 @@ bool ActionResetDefaults() {
     g_be.editingCfg = ResetConfigToDefaults(true);
     g_be.generalSettings.chromiumBoostMode = kChromiumBoostOff;
     g_be.generalSettings.autoGdiScaling    = true;
+    g_be.generalSettings.nfdRenderMode     = kNfdRenderNfcDotted;
+    g_be.generalSettings.clipboardNfdMode  = kClipboardNfdNotify;
     if (g_be.shared.IsValid()) {
         g_be.shared.UpdateConfig(g_be.editingCfg);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(true);
+        g_be.shared.SetNfdRenderMode(kNfdRenderNfcDotted);
     }
     if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
         NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
@@ -2284,6 +2492,60 @@ void ActionChangeAutoGdiScaling(bool enabled) {
         g_be.shared.SetAutoGdiScalingEnabled(enabled);
     }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void ActionChangeNfdRenderMode(SaeotNfdRenderMode mode) {
+    g_be.generalSettings.nfdRenderMode = mode;
+    SaveNfdRenderModeToIni(mode);
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        g_be.shared.SetNfdRenderMode(mode);
+    }
+    BroadcastSystemFontRefresh();
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void ActionChangeClipboardNfdMode(SaeotClipboardNfdMode mode) {
+    g_be.generalSettings.clipboardNfdMode = mode;
+    SaveClipboardNfdModeToIni(mode);
+    if (mode == kClipboardNfdOff) {
+        ClearClipboardNfdPendingState();
+    } else if (g_be.hwndTray && IsWindow(g_be.hwndTray)) {
+        g_be.lastNotifiedClipboardNfdHash = 0;
+        HandleClipboardUpdateForNfd(g_be.hwndTray, /*fromUserModeChange=*/true);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+bool ActionNormalizeClipboardNfdNow(bool showFeedbackBalloon) {
+    HWND owner = g_be.hwndTray;
+    std::wstring clipText;
+    bool isFileDrop = false;
+    if (!ReadClipboardUnicodeTextSafe(owner, clipText, isFileDrop) || isFileDrop) {
+        ClearClipboardNfdPendingState();
+        return false;
+    }
+
+    std::wstring nfcText;
+    size_t composedCount = 0;
+    if (!NormalizeStringNfdToNfc(clipText, nfcText, &composedCount) || composedCount == 0) {
+        ClearClipboardNfdPendingState();
+        return false;
+    }
+
+    if (!WriteClipboardUnicodeTextSelfSafe(owner, nfcText)) {
+        return false;
+    }
+
+    const std::wstring preview = FormatNfdPreviewSnippet(nfcText, 34u);
+    ClearClipboardNfdPendingState();
+    g_be.lastNotifiedClipboardNfdHash = 0;
+    if (showFeedbackBalloon) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.nfd_clip_done.title"),
+            i18n::TrFmt("balloon.nfd_clip_done.msg", composedCount, preview.c_str()),
+            NIIF_INFO);
+    }
+    return true;
 }
 
 void ActionChangeApplyToTray(bool enabled) {

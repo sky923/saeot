@@ -947,6 +947,33 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.footnote.saved_instant"]     = L"표시 항목 저장·적용됨 (%zu개 · 일부 셸 UI는 재로그인 시 반영)";
     m["gui.fontsub.footnote.none"]              = L"적용 중인 폰트 교체 없음";
 
+    // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
+    m["nfd.render.off"]              = L"끄기 (원본 NFD 그대로 표시)";
+    m["nfd.render.nfc_only"]         = L"켜기 · NFC처럼 표시 (표식 없음)";
+    m["nfd.render.nfc_dotted"]       = L"켜기 · NFC처럼 표시 + 미세 점선 밑줄 (기본값)";
+    m["nfd.clip.off"]                = L"끄기";
+    m["nfd.clip.notify"]             = L"감지 시 알림 · 클릭으로 NFC 변환 (기본값)";
+    m["nfd.clip.auto"]               = L"자동으로 클립보드를 NFC로 변환";
+    m["gui.sec.nfd"]                 = L"NFD 자모·결합문자 NFC 표시 및 클립보드 감지";
+    m["gui.nfd.desc"]                = L"한글 자모 분리(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어 결합 부호 등 NFD 문자열을 원본 파일명이나 데이터 변경 없이 NFC처럼 자연스럽게 표시합니다.";
+    m["gui.lbl.nfd_render"]          = L"NFD → NFC 표시 방식";
+    m["gui.footnote.nfd_render"]     = L"※ 즉시 반영됩니다. 실제 파일명·텍스트 원본은 변경하지 않고 화면 표시만 NFC로 조합합니다.";
+    m["gui.lbl.nfd_clip"]            = L"클립보드 NFD 감지 및 변환";
+    m["gui.footnote.nfd_clip"]       = L"※ 텍스트 복사 시에만 동작하며, 파일 복사(탐색기 파일 경로)는 안전하게 무시합니다.";
+    m["gui.nfd.preview.caption"]     = L"원본 NFD 표식 미리보기 (NFD 원본 vs 일반 NFC 비교)";
+    m["gui.nfd.preview.badge_nfd"]   = L"NFD 원본";
+    m["gui.nfd.preview.badge_nfc"]   = L"일반 NFC";
+    m["gui.nfd.preview.note_off"]    = L"꺼짐: 자모·결합문자가 분리된 NFD 원본 형태 그대로 표시됩니다.";
+    m["gui.nfd.preview.note_nfc_only"] = L"표식 없음: NFD 문자열이 일반 NFC와 동일하게 조합되어 표시됩니다.";
+    m["gui.nfd.preview.note_dotted"] = L"미세 점선 밑줄: 원본이 NFD인 글자 아래에만 텍스트 색상의 옅은 1px 점선이 표시되어 일반 NFC와 자연스럽게 구분됩니다.";
+    m["menu.nfd_clip_normalize"]     = L"클립보드 NFD → NFC 변환 (%zu자 · \"%s\")";
+    m["balloon.nfd_clip.title"]      = L"클립보드에서 NFD 문자열 감지됨";
+    m["balloon.nfd_clip.msg"]        = L"%zu개 분해 문자가 감지되었습니다 (\"%s\"). 이 알림을 클릭하거나 트레이 메뉴에서 즉시 NFC로 변환할 수 있습니다.";
+    m["balloon.nfd_clip_auto.title"] = L"클립보드 NFD → NFC 자동 변환됨";
+    m["balloon.nfd_clip_auto.msg"]   = L"%zu개 NFD 분해 문자를 표준 NFC로 자동 변환했습니다 (\"%s\").";
+    m["balloon.nfd_clip_done.title"] = L"클립보드 NFC 변환 완료";
+    m["balloon.nfd_clip_done.msg"]   = L"%zu개 NFD 분해 문자를 표준 NFC로 변환해 클립보드에 반영했습니다 (\"%s\").";
+
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
     m["gui.nav.system"]                  = L"시스템 디자인 설정";
     m["gui.sys.banner.title"]            = L"Windows 셸 아이콘 오버레이 설정";
@@ -2032,6 +2059,33 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.footnote.active"]            = L"Marked replacements active (%zu · relaunch apps if needed)";
     m["gui.fontsub.footnote.saved_instant"]     = L"Marked items saved & applied (%zu · some shell UI updates on sign-out/in)";
     m["gui.fontsub.footnote.none"]              = L"No font replacements active";
+
+    // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
+    m["nfd.render.off"]              = L"Off (render raw NFD)";
+    m["nfd.render.nfc_only"]         = L"On · Render as NFC (no indicator)";
+    m["nfd.render.nfc_dotted"]       = L"On · NFC + Micro-Dotted Underline (Default)";
+    m["nfd.clip.off"]                = L"Off";
+    m["nfd.clip.notify"]             = L"Notify on copy · Click to convert to NFC (Default)";
+    m["nfd.clip.auto"]               = L"Auto-convert copied NFD text to NFC";
+    m["gui.sec.nfd"]                 = L"Transparent NFD → NFC Rendering & Clipboard Detection";
+    m["gui.nfd.desc"]                = L"Renders decomposed NFD non-English text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European diacritics) as composed NFC without mutating filenames or text data.";
+    m["gui.lbl.nfd_render"]          = L"NFD → NFC Display Mode";
+    m["gui.footnote.nfd_render"]     = L"* Applies immediately. Underlying files and text buffers remain untouched.";
+    m["gui.lbl.nfd_clip"]            = L"Clipboard NFD Detection & Conversion";
+    m["gui.footnote.nfd_clip"]       = L"* Applies to copied text only; Explorer file copies (CF_HDROP) are strictly ignored.";
+    m["gui.nfd.preview.caption"]     = L"NFD Origin Indicator Preview (NFD Source vs Native NFC)";
+    m["gui.nfd.preview.badge_nfd"]   = L"NFD Source";
+    m["gui.nfd.preview.badge_nfc"]   = L"Native NFC";
+    m["gui.nfd.preview.note_off"]    = L"Off: Decomposed NFD Jamo and combining marks are rendered as-is.";
+    m["gui.nfd.preview.note_nfc_only"] = L"No indicator: NFD text renders identically to precomposed NFC.";
+    m["gui.nfd.preview.note_dotted"] = L"Micro-Dotted Underline: A subtle 1px dotted underline inheriting text color appears only beneath NFD-origin glyphs, leaving native NFC untouched.";
+    m["menu.nfd_clip_normalize"]     = L"Convert Clipboard NFD → NFC (%zu char(s) · \"%s\")";
+    m["balloon.nfd_clip.title"]      = L"NFD Text Detected in Clipboard";
+    m["balloon.nfd_clip.msg"]        = L"Detected %zu decomposed NFD sequence(s) (\"%s\"). Click this notification or use the tray menu to convert to NFC.";
+    m["balloon.nfd_clip_auto.title"] = L"Clipboard NFD → NFC Auto-Converted";
+    m["balloon.nfd_clip_auto.msg"]   = L"Automatically converted %zu NFD sequence(s) to standard NFC (\"%s\").";
+    m["balloon.nfd_clip_done.title"] = L"Clipboard Converted to NFC";
+    m["balloon.nfd_clip_done.msg"]   = L"Converted %zu NFD sequence(s) to standard NFC on the clipboard (\"%s\").";
 
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
     m["gui.nav.system"]                  = L"System Design Settings";

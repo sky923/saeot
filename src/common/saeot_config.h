@@ -16,6 +16,8 @@ struct SaeotGeneralSettings {
     SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
     SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
     bool                   autoGdiScaling    = true;                  // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (default true)
+    SaeotNfdRenderMode     nfdRenderMode     = kNfdRenderNfcDotted;   // Transparent NFD->NFC rendering: off | nfc | nfc_dotted (default)
+    SaeotClipboardNfdMode  clipboardNfdMode  = kClipboardNfdNotify;   // Clipboard NFD detection/conversion: off | notify (default) | auto
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
 };
@@ -81,6 +83,16 @@ std::wstring UpdateChannelToName(SaeotUpdateChannel ch);
 bool SaveUpdateChannelToIni(SaeotUpdateChannel ch);
 SaeotUpdateChannel LoadUpdateChannelFromIni();
 bool SaveAutoGdiScalingToIni(bool enabled);
+bool ParseNfdRenderMode(const std::wstring& raw, SaeotNfdRenderMode& outMode);
+std::wstring NfdRenderModeToKey(SaeotNfdRenderMode mode);
+std::wstring NfdRenderModeToName(SaeotNfdRenderMode mode);
+bool SaveNfdRenderModeToIni(SaeotNfdRenderMode mode);
+SaeotNfdRenderMode LoadNfdRenderModeFromIni();
+bool ParseClipboardNfdMode(const std::wstring& raw, SaeotClipboardNfdMode& outMode);
+std::wstring ClipboardNfdModeToKey(SaeotClipboardNfdMode mode);
+std::wstring ClipboardNfdModeToName(SaeotClipboardNfdMode mode);
+bool SaveClipboardNfdModeToIni(SaeotClipboardNfdMode mode);
+SaeotClipboardNfdMode LoadClipboardNfdModeFromIni();
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
 bool SaveErrorNotificationsToIni(bool enabled);
 bool LoadErrorNotificationsFromIni();

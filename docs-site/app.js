@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.12.3";
-  const CACHE_KEY = "saeot_gh_cache_v30";
+  const FALLBACK_TAG = "v2.15.0";
+  const CACHE_KEY = "saeot_gh_cache_v31";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -19,7 +19,7 @@
 
       // Home
       "home.title": "색 번짐 없는 선명한 글꼴과<br /><span class=\"hero-accent\">풀컬러 이모지 · 전역 폰트 교체</span>",
-      "home.sub": "<strong>새옷(saeot)</strong>은 FreeType 2.13.3으로 ClearType RGB 색 번짐을 제거하고 무힌팅 그레이스케일·광학 획 보정과 풀컬러 이모지를 적용하는 초경량 엔진입니다. 탐색기·브라우저·IDE·<code>conhost.exe</code>·레거시 타이틀바까지 OS 파일 수정 없이 동작합니다.",
+      "home.sub": "<strong>새옷(saeot)</strong>은 FreeType 2.13.3으로 ClearType RGB 색 번짐을 제거하고 무힌팅 그레이스케일·광학 획 보정, 풀컬러 이모지, 원본 비변경 NFD→NFC 렌더링을 적용하는 초경량 엔진입니다. 탐색기·브라우저·IDE·<code>conhost.exe</code>·레거시 타이틀바까지 OS 파일 수정 없이 동작합니다.",
       "home.cta.dl": "최신 버전 다운로드",
       "home.cta.feat": "기능 · 설정 창 보기",
       "home.cta.terms": "사용자 약관",
@@ -43,12 +43,12 @@
       "home.proof.c2.cap": "왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + 풀컬러 이모지)",
       "home.proof.c3.b": "WinUI 3 네이티브 설정 창",
       "home.proof.c3.t": "라이트 · 다크 모드 &amp; 실시간 FreeType 미리보기",
-      "home.proof.c3.d": "타이틀바 즉시 토글, 라이트·다크 동시 미리보기(전용 기호 포함), 프리셋, 업데이트 채널을 한 창에서 제어합니다.",
-      "home.proof.c3.cap": "WinUI 3 설정 창 — 실시간 FreeType 미리보기 · 기본 그레이스케일 프리셋 · 다크/라이트 자동 전환",
+      "home.proof.c3.d": "타이틀바 즉시 토글, 라이트·다크 동시 미리보기(전용 기호 포함), 통합 진단·성능 모니터, 일반 탭 자동 업데이트 확인을 한 창에서 제어합니다.",
+      "home.proof.c3.cap": "WinUI 3 설정 창 — 실시간 FreeType 미리보기 · 렌더링/호환성 탭 · 다크/라이트 자동 전환",
       "home.proof.c4.b": "시스템 전역 폰트 교체",
-      "home.proof.c4.t": "우선순위 3탭 · 누락 영역 보완 · 무한 순환 차단",
-      "home.proof.c4.d": "폰트군 규칙 › 윈도우 UI(크기 포함) › 공통 스타일을 독립 제어하고, 누락 언어 영역 보완과 순환 차단을 지원합니다.",
-      "home.proof.c4.cap": "WinUI 3 폰트 교체 — 연결형 3탭 · 누락 영역 보완 · 등록(초록)/미등록·순환 차단(붉은색) 표시",
+      "home.proof.c4.t": "우선순위 3탭 · `*` 교체 배지 · 무한 순환 차단",
+      "home.proof.c4.d": "폰트군 규칙 › 윈도우 UI(크기 포함) › 공통 스타일을 독립 제어하고, 활성 교체 `*` 배지, 누락 언어 영역 보완, 순환 차단을 지원합니다.",
+      "home.proof.c4.cap": "WinUI 3 폰트 교체 — 연결형 3탭 · `*` 교체 배지 · 누락 영역 보완 · 등록(초록)/미등록·순환 차단(붉은색)",
       "home.proof.c5.b": "macOS 키 입력 지원 · 실험적",
       "home.proof.c5.t": "Option(⌥) 94종 특수문자 단축키 (데드키 1타)",
       "home.proof.c5.d": "한/영 무관 물리 키 위치로 94종 특수문자(·⌘·∞·€)를 입력합니다. 데드키 5종 1타 출력, 항목별 해제, 키보드 자동 감지를 지원합니다.",
@@ -57,6 +57,11 @@
       "home.proof.c6.t": "CamelCase · 기호 이동·삭제 &amp; 안티치트 자동 보호",
       "home.proof.c6.d": "트리거+←/→(Shift 선택) 이동과 트리거+Backspace/Delete 삭제를 지원합니다(기본 꺼짐). 게임·안티치트 시 키보드 훅을 즉시 해제합니다.",
       "home.proof.c6.cap": "WinUI 3 서브워드 이동·삭제 (실험적) — ←/→/BS/Del · UIA 폴백 · 테스트란 · 안티치트 훅 해제",
+      "home.nfd.b": "NEW IN v2.15 · 투명 NFD → NFC",
+      "home.nfd.t": "자모 분리(NFD)를 원본 변경 없이 NFC처럼 표시",
+      "home.nfd.d": "타 OS에서 전달된 한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 앱 데이터 변경 없이 DirectWrite·Uniscribe·GDI·GDI+ 전 계층에서 완성형(NFC)으로 렌더링합니다. 원본 NFD 글자 아래에만 미세 점선 밑줄을 표시하고(기본 켜짐), 클립보드 NFD 텍스트 복사 시 클릭 한 번으로 변환할 수 있습니다(파일 복사 제외).",
+      "home.nfd.cta": "NFD → NFC 자세히 보기 →",
+      "home.nfd.cap": "WinUI 3 렌더링 탭 — NFD → NFC 표시(미세 점선 밑줄) · 클립보드 NFD 감지 및 원클릭 변환",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "페이지별 안내",
@@ -82,6 +87,7 @@
       "feat.ui.title": "WinUI 3 실시간 설정 창",
       "feat.ui.sub": "Windows 시스템 테마 컬러를 자동 추적하고 스크롤 깊이 구분으로 렌더링, 폰트 교체, 셸 아이콘, 진단, 업데이트를 한 창에서 관리합니다.",
       "feat.ui.viewRendering": "렌더링 · 미리보기",
+      "feat.ui.viewNfd": "NFD → NFC",
       "feat.ui.viewFontSub": "폰트 교체",
       "feat.ui.viewMacChars": "macOS 특수문자 (실험적)",
       "feat.ui.viewMacSubword": "macOS 서브워드 (실험적)",
@@ -90,6 +96,8 @@
       "feat.ui.zoom": "🔍 클릭 시 1:1 원본 픽셀 확대 (다크/라이트 연동)",
       "feat.ui.capKo": "한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 토글, 라이트·다크 동시 FreeType 미리보기, 프리셋 제어",
       "feat.ui.capEn": "English UI · Rendering &amp; Preview — 재시작 없는 언어 전환과 실시간 FreeType 미리보기",
+      "feat.ui.capNfdKo": "한국어 UI · NFD → NFC 투명 렌더링 — 원본 NFD 미세 점선 밑줄 비교 미리보기 및 클립보드 NFD 감지",
+      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — NFD micro-dotted underline preview &amp; clipboard NFD detection",
       "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 연결형 3탭, 누락 영역 보완 폰트, 인앱 복사·붙여넣기, 순환 차단",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — 연결형 3탭, 다국어 누락 영역 보완, 등록(초록)/미등록·순환(붉은색) 표시",
       "feat.ui.capMacCharsKo": "한국어 UI · macOS 키 입력 (실험적) — 94종 ⌥/⌥+⇧ 단축키, 데드키 1타, 예외 앱",
@@ -102,12 +110,12 @@
       "feat.c2.d": "한글·영문·코드·컬러 이모지·전용 기호( ⌘ ⌥ ⌃ ⇧ · 닌텐도 · Tux)를 두 배경에서 동시에 비교합니다.",
       "feat.c3.t": "전역 폰트 교체 &amp; 설치 여부 표시",
       "feat.c3.d": "OS 파일 수정 없이 3단계 우선순위로 폰트와 UI 크기를 바꿉니다. 설치됨은 초록, 미설치·순환 차단은 붉은색으로 표시합니다.",
-      "feat.c4.t": "채널별 업데이트 &amp; 0.001초 복구",
-      "feat.c4.d": "Release(정식 최신 전용) / Beta(전 채널 최고 버전) 업그레이드와 Ctrl+Alt+Shift+F12 즉시 복귀를 지원합니다.",
+      "feat.c4.t": "진단·성능 모니터 · 자동 업데이트 확인",
+      "feat.c4.d": "진단·로그 3탭(로그·새옷 전용 성능 모니터·EBDT)과 일반 탭 자동 업데이트 확인, Ctrl+Alt+Shift+F12 즉시 복귀를 지원합니다.",
 
       "feat.icon.eyebrow": "WINDOWS 11 ICON FAMILY",
       "feat.icon.title": "앱 · 트레이 아이콘 디자인",
-      "feat.icon.sub": "앱 아이콘은 ClearType(좌)과 선명한 벡터(우)의 대비를, 트레이 아이콘은 활성(단색)·비활성(RGB 색번짐)·중지(앰버 !) 상태를 표시합니다.",
+      "feat.icon.sub": "앱 아이콘은 ClearType(좌)과 선명한 벡터(우)의 대비를, 트레이 아이콘은 활성(단색)·오류(선명한 활성 아이콘 위 붉은 !)·비활성(RGB 색번짐)·중지(앰버 !) 상태를 표시합니다.",
       "feat.icon.cap": "왼쪽: 앱 아이콘(16~256px) / 오른쪽: 3상태 트레이 아이콘(활성 초선명 · 비활성 ClearType · 중지 앰버 !)",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
@@ -166,12 +174,22 @@
       "feat.br.r3.k": "Windows 11 최신 앱 (WinUI 2 · 3)",
       "feat.br.r3.a": "비-CIG 앱 FreeType 직접 적용 (탐색기·메모장·터미널·설정 · 서명 잠금 앱은 OS 보정)",
       "feat.br.r3.b": "DirectWrite(dwrite·DWriteCore) FreeType + Direct2D 그레이스케일·컬러 이모지 (서명 잠금·WebView2는 OS 보정)",
-      "feat.br.r3b.k": "Electron · Qt · CEF · Win32",
-      "feat.br.r3b.a": "GDI·DirectWrite 기반 UI FreeType 직접 적용 (자체 래스터라이저·CIG/ACG 제외)",
-      "feat.br.r3b.b": "조기 APC 주입, DirectWrite·GDI·GDI+·GetGlyphOutline (CEF/GPU 오버레이는 안전 폰트 전용 모드, Qt 96 DPI 클리핑 방지)",
+      "feat.br.r3b.k": "Electron · Qt · CEF · Java · Win32",
+      "feat.br.r3b.a": "GDI·DirectWrite·Java 번들 FreeType 직접 적용 (자체 래스터라이저·CIG/ACG 제외)",
+      "feat.br.r3b.b": "조기 APC 주입, DirectWrite·GDI·GDI+·외부 freetype.dll(Java Swing/JBR)·GetGlyphOutline (CEF 안전 폰트 전용, Qt 96 DPI 클리핑 방지)",
       "feat.br.r4.k": "Windows 콘솔 (conhost.exe)",
       "feat.br.r4.a": "가시 창만 FreeType 직접 적용 (타이틀바 포함 · ConPTY 제외)",
       "feat.br.r4.b": "GDI·Uniscribe 가변 폰트 wght + 셀 맞춤 풀컬러·ZWJ·피부색·키캡 이모지 + Raster Fonts 하이브리드",
+
+      "feat.nfd.badge": "NEW IN v2.15 · DEFAULT ON",
+      "feat.nfd.title": "투명 NFD → NFC 렌더링 및 클립보드 NFD 감지",
+      "feat.nfd.sub": "원본 파일명이나 앱 텍스트 데이터를 변경하지 않고 분리된 NFD 비영어권 문자열을 NFC 완성형처럼 자연스럽게 표시합니다.",
+      "feat.nfd.c1.t": "원본 비변경 전 계층 NFC 렌더링",
+      "feat.nfd.c1.d": "한글 자모(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어·그리스어·키릴 NFD를 DirectWrite·Uniscribe·GDI·GDI+에서 투명 조합합니다.",
+      "feat.nfd.c2.t": "미세 점선 밑줄 원본 구분 (기본 켜짐)",
+      "feat.nfd.c2.d": "원본이 NFD인 글자 아래에만 글자색을 따르는 1px(HiDPI 2px) 미세 점선을 그려 순정 NFC와 자연스럽게 구분합니다(<code>nfc</code>/<code>off</code> 전환 가능).",
+      "feat.nfd.c3.t": "클립보드 NFD 감지 &amp; 원클릭 변환",
+      "feat.nfd.c3.d": "NFD 텍스트 복사 시 트레이 알림 클릭 한 번으로 NFC 변환(기본값)하거나 즉시 자동 변환할 수 있습니다. 탐색기 파일 복사(<code>CF_HDROP</code>)는 안전하게 제외합니다.",
 
       "feat.mac.badge": "EXPERIMENTAL · 실험적 기능",
       "feat.mac.title": "macOS 키 입력 지원 (특수문자 94종 · 서브워드 이동·삭제)",
@@ -287,10 +305,10 @@
       "diag.f1.d": "기본 비활성화이며 설정에서 켠 경우에만 서비스·주입·로드 이력을 JSONL로 기록합니다.",
       "diag.f2.b": "오류 전용 로그 (기본 켜짐)",
       "diag.f2.t": "WARN · ERROR · FAULT 전용",
-      "diag.f2.d": "문제 발생 시에만 별도 기록하고 IPC v2로 설정 창과 트레이에 즉시 알립니다.",
+      "diag.f2.d": "문제 발생 시에만 기록하고 프로세스별 1회 중복 억제 알림·트레이 붉은 `!` 배지·설정 창 빠른 조치(원클릭 예외 추가)로 안내합니다.",
       "diag.ex.eyebrow": "PLAIN-LANGUAGE ERROR INSPECTOR",
       "diag.ex.title": "OS 오류 코드 쉬운 해설",
-      "diag.ex.sub": "설정 창 [진단 로그...]가 Win32·HRESULT·SEH 코드를 원인과 조치로 풀이합니다.",
+      "diag.ex.sub": "설정 창 <strong>진단 · 로그</strong>(로그 · 새옷 전용 성능 모니터 · EBDT 미러 캐시)가 Win32·HRESULT·SEH 코드를 원인과 원클릭 조치로 풀이합니다.",
       "diag.ex.1.t": "SEH 0xC0000005 (ACCESS_VIOLATION)",
       "diag.ex.1.d": "SEH 서킷 브레이커가 앱 종료를 차단하고 해당 프로세스만 Windows 기본 폰트로 전환합니다.",
       "diag.ex.2.t": "HRESULT 0x88985004 (DWRITE_E_FILEACCESS)",
@@ -302,7 +320,7 @@
       "diag.sb.1.t": "CIG · ACG · Win32kLockdown · PPL · 안티치트 감지",
       "diag.sb.1.d": "MicrosoftSignedOnly, ProhibitDynamicCode(ACG), DisallowWin32kSystemCalls, PPL, ObRegisterCallbacks 보호 프로세스는 건너뜁니다.",
       "diag.sb.2.t": "외부 전송 없음 (100% 로컬)",
-      "diag.sb.2.d": "로그는 로컬에만 저장되며 설정 [진단 로그...]에서 언제든 초기화할 수 있습니다.",
+      "diag.sb.2.d": "로그는 로컬에만 저장되며 설정 <strong>진단 · 로그 → 로그</strong>에서 언제든 초기화할 수 있습니다.",
       "diag.sb.3.t": "GetLastError() 무결성 보존",
       "diag.sb.3.d": "LastErrorGuard로 OS·UWP 앱의 에러 코드 폴백 분기를 보존합니다.",
 
@@ -373,12 +391,14 @@
       "faq.q8.a": "네. 7-bit ASCII는 원본 <code>Terminal</code> 비트맵을 유지하고, 한글·CJK·박스 드로잉·컬러 이모지만 FreeType 폴백으로 콘솔 셀에 맞춰 합성합니다.",
       "faq.q9.q": "Windows 11 ARM64에서도 동작하나요?",
       "faq.q9.a": "ARM64 인라인 훅을 포함해 CI에서 자동 빌드·배포되지만, <strong>실기기 검증은 진행 중</strong>입니다. 테스트 피드백을 환영합니다.",
+      "faq.q9b.q": "NFD → NFC 투명 렌더링과 미세 점선 밑줄, 클립보드 감지는 어떻게 동작하나요?",
+      "faq.q9b.a": "한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 문서 수정 없이 DirectWrite·Uniscribe·GDI·GDI+에서 NFC로 렌더링합니다. 원본이 NFD인 글자 아래에만 글자색을 따르는 1px 미세 점선이 표시되며(기본 켜짐, 설정 <strong>렌더링</strong> 탭에서 변경 가능), NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 클립보드 알림(기본 켜짐·파일 복사 <code>CF_HDROP</code> 제외)을 제공합니다.",
       "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
       "faq.cat3.title": "성능 · 문제 해결 · 완전 복구",
       "faq.q10.q": "CPU와 메모리 사용량은?",
-      "faq.q10.a": "유휴 CPU <strong>0.1% 미만</strong>(<code>SetWinEventHook</code> + 500ms 스윕), 서비스·트레이 수 MB입니다. 프로세스별 LRU 캐시(<code>4,096</code>개)와 제로카피 파일 매핑을 사용합니다.",
+      "faq.q10.a": "유휴 CPU <strong>0.1% 미만</strong>(<code>SetWinEventHook</code> + 500ms 스윕), 서비스·트레이 수 MB입니다. 설정 <strong>진단 · 로그 → 성능</strong>에서 새옷 전용 실시간 CPU·GPU·메모리·I/O 그래프와 <code>saeot 프로세스</code>를 확인할 수 있습니다.",
       "faq.q11.q": "특정 앱에서 글자가 깨지거나 오류가 나면?",
-      "faq.q11.a": "설정 <strong>[진단 로그...]</strong>에서 오류 해설을 확인하고, <strong>렌더링·미리보기 → 호환성</strong> 탭에서 예외 목록에 추가하세요(토글·선택 코멘트 지원, <code>saeot.ini</code> <code>[ExcludeProcesses]</code> 저장). 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 크래시를 막고 순정 폰트로 전환합니다.",
+      "faq.q11.a": "설정 <strong>진단 · 로그 → 로그</strong>에서 오류 해설과 원클릭 예외 추가(빠른 조치)를 확인하거나, <strong>렌더링·미리보기 → 호환성</strong>에서 직접 추가하세요(<code>saeot.ini</code> <code>[ExcludeProcesses]</code> 저장). 미확인 오류는 트레이 아이콘 위 붉은 <code>!</code>로 표시되며, 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 순정 폰트로 전환합니다.",
       "faq.q12.q": "즉시 끄거나 완전히 제거하려면?",
       "faq.q12.a": "<p><strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 복귀합니다(Windows 10 1809+ · 11 지원).</p><ul><li><strong>제거:</strong> Windows 설정 → 앱 → 새옷 제거(<code>saeot_setup.exe /UNINSTALL</code>) 또는 <code>saeot_cli uninstall</code></li><li><strong>설정 선택:</strong> 대화형에서 <code>.ini</code> 삭제 여부 선택, <code>/DELETE-SETTINGS</code>·<code>/KEEP-SETTINGS</code>로 질문 생략</li></ul>",
       "faq.q14.q": "실험적 'macOS 키 입력 지원'은 게임·안티치트에서 안전한가요?",
@@ -401,7 +421,7 @@
 
       // Home
       "home.title": "Fringe-Free Grayscale Typography,<br /><span class=\"hero-accent\">Color Emoji &amp; Font Substitution</span>",
-      "home.sub": "<strong>saeot</strong> replaces ClearType RGB fringing with FreeType 2.13.3 unhinted grayscale rendering, optical stem darkening, and full-color emoji. Works across Explorer, browsers, IDEs, <code>conhost.exe</code>, and legacy titlebars without altering OS files.",
+      "home.sub": "<strong>saeot</strong> replaces ClearType RGB fringing with FreeType 2.13.3 unhinted grayscale rendering, optical stem darkening, full-color emoji, and non-destructive NFD→NFC display. Works across Explorer, browsers, IDEs, <code>conhost.exe</code>, and legacy titlebars without altering OS files.",
       "home.cta.dl": "Download Latest",
       "home.cta.feat": "Features &amp; UI",
       "home.cta.terms": "User Terms",
@@ -425,12 +445,12 @@
       "home.proof.c2.cap": "Left: Windows conhost.exe / Right: saeot (variable Cascadia Mono + full-color emoji)",
       "home.proof.c3.b": "Native WinUI 3 Settings",
       "home.proof.c3.t": "Light/Dark Theme &amp; Live FreeType Preview",
-      "home.proof.c3.d": "Control instant titlebar toggle, dual Light/Dark previews (incl. cross-OS symbols), presets, and update channels in one window.",
-      "home.proof.c3.cap": "WinUI 3 Settings — Live FreeType preview, default Grayscale preset &amp; auto Light/Dark theme",
+      "home.proof.c3.d": "Control instant titlebar toggle, dual Light/Dark previews (incl. cross-OS symbols), unified Diagnostics &amp; Performance monitor, and General auto-check updates in one window.",
+      "home.proof.c3.cap": "WinUI 3 Settings — Live FreeType preview, Rendering/Compatibility tabs &amp; auto Light/Dark theme",
       "home.proof.c4.b": "System-Wide Font Substitution",
-      "home.proof.c4.t": "3-Tier Priority Tabs, Missing-Region Fallbacks &amp; Loop Guard",
-      "home.proof.c4.d": "Control Font Group Rules › Windows UI (with font sizes) › Common Styles independently, with missing-region fallbacks and cycle blocking.",
-      "home.proof.c4.cap": "WinUI 3 Font Substitution — connected 3 tabs, missing-region fallbacks &amp; green (installed) / red (missing or blocked) indicators",
+      "home.proof.c4.t": "3-Tier Priority Tabs, `*` Replacement Badges &amp; Loop Guard",
+      "home.proof.c4.d": "Control Font Group Rules › Windows UI (with font sizes) › Common Styles independently, with `*` active badges, missing-region fallbacks, and cycle blocking.",
+      "home.proof.c4.cap": "WinUI 3 Font Substitution — connected 3 tabs, `*` replacement badges, missing-region fallbacks &amp; green/red indicators",
       "home.proof.c5.b": "macOS Keyboard Input · Experimental",
       "home.proof.c5.t": "94 Option (⌥) Special Character Shortcuts (1-Tap Dead Keys)",
       "home.proof.c5.d": "Type 94 symbols (, ⌘, ∞, €) by physical scan code regardless of IME, with 5 1-tap dead keys, per-item toggles, and keyboard auto-detect.",
@@ -439,6 +459,11 @@
       "home.proof.c6.t": "CamelCase &amp; Symbol Move/Delete + Anti-Cheat Guard",
       "home.proof.c6.d": "Move/select via Trigger+←/→ (+Shift) and erase via Trigger+Backspace/Delete (default OFF). Auto-unhooks WH_KEYBOARD_LL during games/anti-cheat.",
       "home.proof.c6.cap": "WinUI 3 Subword Nav &amp; Delete (Experimental) — ←/→/BS/Del, UIA fallback, test box &amp; anti-cheat unhook",
+      "home.nfd.b": "NEW IN v2.15 · TRANSPARENT NFD → NFC",
+      "home.nfd.t": "Display Decomposed NFD Text as NFC Without Mutating Data",
+      "home.nfd.d": "Transparently renders decomposed Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, and European NFD text as composed NFC across DirectWrite, Uniscribe, GDI, and GDI+ without altering filenames or buffers. Highlights NFD-origin glyphs with a subtle micro-dotted underline (default ON) and offers one-click clipboard NFD conversion (ignoring file copies).",
+      "home.nfd.cta": "Explore NFD → NFC →",
+      "home.nfd.cap": "WinUI 3 Rendering Tab — Transparent NFD → NFC (micro-dotted underline) &amp; clipboard NFD detection",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "Explore by Topic",
@@ -464,6 +489,7 @@
       "feat.ui.title": "WinUI 3 Live Settings Window",
       "feat.ui.sub": "Follows Windows system theme color and Light/Dark mode with layered scroll depth, unifying rendering, Font Substitution, shell icons, diagnostics, and updates.",
       "feat.ui.viewRendering": "Rendering &amp; Preview",
+      "feat.ui.viewNfd": "NFD → NFC",
       "feat.ui.viewFontSub": "Font Substitution",
       "feat.ui.viewMacChars": "macOS Shortcuts (Exp)",
       "feat.ui.viewMacSubword": "macOS Subword (Exp)",
@@ -472,6 +498,8 @@
       "feat.ui.zoom": "🔍 Click image for 1:1 pixels (syncs with site theme)",
       "feat.ui.capKo": "Korean UI · Rendering &amp; Preview — titlebar toggle, dual Light/Dark FreeType preview &amp; presets",
       "feat.ui.capEn": "English UI · Rendering &amp; Preview — instant language switching and live FreeType preview",
+      "feat.ui.capNfdKo": "Korean UI · Transparent NFD → NFC — micro-dotted underline preview &amp; clipboard NFD detection",
+      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — micro-dotted underline preview &amp; clipboard NFD detection",
       "feat.ui.capFontSubKo": "Korean UI · Font Substitution — connected 3 tabs, missing-region fallbacks, in-app copy/paste &amp; loop guard",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — connected 3 tabs, missing-region pickers &amp; green/red status",
       "feat.ui.capMacCharsKo": "Korean UI · macOS Shortcuts (Exp) — 94 ⌥/⌥+⇧ toggles, 1-tap dead keys &amp; excluded apps",
@@ -484,12 +512,12 @@
       "feat.c2.d": "Compare Hangul, Latin, code, color emoji, and cross-OS symbols ( ⌘ ⌥ ⌃ ⇧, Nintendo, Tux) on both backgrounds.",
       "feat.c3.t": "System Font Substitution &amp; Status",
       "feat.c3.d": "Replace fonts and UI sizes across 3 priority tiers with zero OS edits. Installed fonts show green; missing/blocked show red.",
-      "feat.c4.t": "Channel Updates &amp; 0.001s Rollback",
-      "feat.c4.d": "Upgrade on Release (latest stable only) or Beta (highest overall), or press Ctrl+Alt+Shift+F12 to revert immediately.",
+      "feat.c4.t": "Diagnostics, Performance &amp; Auto-Check Updates",
+      "feat.c4.d": "Unified 3-tab Diagnostics &amp; Logs (Logs, saeot-only Performance Monitor, EBDT), General auto-check updates, and Ctrl+Alt+Shift+F12 rollback.",
 
       "feat.icon.eyebrow": "WINDOWS 11 ICON FAMILY",
       "feat.icon.title": "App &amp; Tray Icon Design",
-      "feat.icon.sub": "The app icon splits ClearType (left) and crisp vector (right); the tray icon reflects Active (crisp), Paused (RGB fringe), and Stopped (amber '!').",
+      "feat.icon.sub": "The app icon splits ClearType (left) and crisp vector (right); the tray icon reflects Active (crisp), Error (red '!' on crisp active icon), Paused (RGB fringe), and Stopped (amber '!').",
       "feat.icon.cap": "Left: App icon (16–256px) / Right: 3-state tray icon (Active · Paused · Stopped)",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
@@ -548,12 +576,22 @@
       "feat.br.r3.k": "Windows 11 Apps (WinUI 2 · 3)",
       "feat.br.r3.a": "Direct FreeType on non-CIG apps (Explorer, Notepad, Terminal, Settings; signature-locked apps use OS calibration)",
       "feat.br.r3.b": "DirectWrite (dwrite/DWriteCore) FreeType + Direct2D grayscale &amp; color emoji (signature-locked apps &amp; WebView2 use OS calibration)",
-      "feat.br.r3b.k": "Electron · Qt · CEF · Win32",
-      "feat.br.r3b.a": "Direct FreeType on GDI/DirectWrite UI (excludes self-rasterizers &amp; CIG/ACG apps)",
-      "feat.br.r3b.b": "Early APC injection, DirectWrite, GDI, GDI+ &amp; GetGlyphOutline (Safe Font-Only Mode for CEF/GPU overlays, Qt 96 DPI zero-clipping)",
+      "feat.br.r3b.k": "Electron · Qt · CEF · Java · Win32",
+      "feat.br.r3b.a": "Direct FreeType on GDI/DirectWrite/Java bundled FreeType (excludes self-rasterizers &amp; CIG/ACG)",
+      "feat.br.r3b.b": "Early APC injection, DirectWrite, GDI, GDI+, external freetype.dll (Java Swing/JBR) &amp; GetGlyphOutline (Safe Font-Only Mode for CEF, Qt 96 DPI zero-clipping)",
       "feat.br.r4.k": "Windows Console (conhost.exe)",
       "feat.br.r4.a": "Direct FreeType on visible windows only (incl. titlebar; ConPTY skipped)",
       "feat.br.r4.b": "GDI/Uniscribe variable wght + cell-fitted color, ZWJ, skin-tone &amp; keycap emoji + hybrid Raster Fonts",
+
+      "feat.nfd.badge": "NEW IN v2.15 · DEFAULT ON",
+      "feat.nfd.title": "Transparent NFD → NFC Rendering &amp; Clipboard NFD Detection",
+      "feat.nfd.sub": "Displays decomposed non-English NFD strings as composed NFC cleanly without mutating filenames or document buffers.",
+      "feat.nfd.c1.t": "Non-Destructive Full-Stack NFC Display",
+      "feat.nfd.c1.d": "Transparently composes Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, European, Greek, and Cyrillic NFD across DirectWrite, Uniscribe, GDI, and GDI+.",
+      "feat.nfd.c2.t": "Micro-Dotted Underline Indicator (Default ON)",
+      "feat.nfd.c2.d": "Draws a subtle 1px (2px HiDPI) text-colored dotted underline beneath NFD-origin glyphs only, distinguishing them from native NFC (switchable to <code>nfc</code>/<code>off</code>).",
+      "feat.nfd.c3.t": "Clipboard NFD Detection &amp; One-Click Convert",
+      "feat.nfd.c3.d": "Alerts on copied NFD text so you can convert to NFC with one click (default) or auto-convert immediately. Explorer file copies (<code>CF_HDROP</code>) are strictly ignored.",
 
       "feat.mac.badge": "EXPERIMENTAL",
       "feat.mac.title": "macOS Keyboard Input (94 ⌥ Shortcuts · Subword Move &amp; Delete)",
@@ -669,10 +707,10 @@
       "diag.f1.d": "Disabled by default; when enabled in Settings, logs startup, attachment, and load events as JSONL.",
       "diag.f2.b": "Error Log (ON BY DEFAULT)",
       "diag.f2.t": "WARN · ERROR · FAULT Only",
-      "diag.f2.d": "Records failures separately and notifies Settings and Tray via IPC v2.",
+      "diag.f2.d": "Records failures separately with per-process deduped alerts, a red '!' tray badge, and one-click Quick Actions in Settings.",
       "diag.ex.eyebrow": "PLAIN-LANGUAGE ERROR INSPECTOR",
       "diag.ex.title": "Plain-Language OS Error Explanations",
-      "diag.ex.sub": "Settings → Diagnostic Logs translates Win32, HRESULT, and SEH codes into causes and actions.",
+      "diag.ex.sub": "Settings → <strong>Diagnostics &amp; Logs</strong> (Logs · saeot-only Performance Monitor · EBDT) translates Win32, HRESULT, and SEH codes into causes and one-click actions.",
       "diag.ex.1.t": "SEH 0xC0000005 (ACCESS_VIOLATION)",
       "diag.ex.1.d": "Caught by the SEH circuit breaker to prevent crashes and revert that process to native rendering.",
       "diag.ex.2.t": "HRESULT 0x88985004 (DWRITE_E_FILEACCESS)",
@@ -684,7 +722,7 @@
       "diag.sb.1.t": "CIG · ACG · Win32kLockdown · PPL · Anti-Cheat Detection",
       "diag.sb.1.d": "Skips MicrosoftSignedOnly, ProhibitDynamicCode (ACG), DisallowWin32kSystemCalls, PPL, and ObRegisterCallbacks protected processes.",
       "diag.sb.2.t": "Zero Telemetry (100% Local)",
-      "diag.sb.2.d": "Logs stay strictly on disk and can be cleared anytime in Settings.",
+      "diag.sb.2.d": "Logs stay strictly on disk and can be cleared anytime in Settings → <strong>Diagnostics &amp; Logs → Logs</strong>.",
       "diag.sb.3.t": "Global GetLastError() Preservation",
       "diag.sb.3.d": "LastErrorGuard preserves error codes across OS and UWP fallback paths.",
 
@@ -755,12 +793,14 @@
       "faq.q8.a": "Yes. 7-bit ASCII stays native <code>Terminal</code> bitmap while CJK, box-drawing, and color emoji composite via FreeType fitted to each cell.",
       "faq.q9.q": "Does it run on Windows 11 ARM64?",
       "faq.q9.a": "CI builds native <code>ARM64</code> inline-hook packages, but <strong>physical ARM64 verification is still pending</strong>. Field reports are welcome.",
+      "faq.q9b.q": "How does Transparent NFD → NFC rendering, micro-dotted underline, and clipboard detection work?",
+      "faq.q9b.a": "Decomposed NFD text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European combining marks) renders visually as composed NFC across DirectWrite, Uniscribe, GDI, and GDI+ without altering filenames or text buffers. A subtle 1px text-colored dotted underline appears only under NFD-origin glyphs (default ON, configurable in <strong>Settings → Rendering</strong>), alongside one-click clipboard NFD conversion alerts (default ON, strictly ignoring <code>CF_HDROP</code> file copies).",
       "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
       "faq.cat3.title": "Performance, Troubleshooting &amp; Removal",
       "faq.q10.q": "How much CPU and RAM does saeot use?",
-      "faq.q10.a": "Idle CPU stays <strong>below 0.1%</strong> (<code>SetWinEventHook</code> + 500ms sweep); service/tray use a few MB with per-process LRU caches (<code>4,096</code> glyphs) and zero-copy font mapping.",
+      "faq.q10.a": "Idle CPU stays <strong>below 0.1%</strong> (<code>SetWinEventHook</code> + 500ms sweep); service/tray use a few MB. Inspect live saeot-only CPU, GPU, memory, I/O graphs and <code>saeot processes</code> under <strong>Settings → Diagnostics &amp; Logs → Performance</strong>.",
       "faq.q11.q": "What if an app looks wrong or errors?",
-      "faq.q11.a": "Check <strong>Settings → Diagnostic Logs...</strong> and add the app under <strong>Rendering &amp; Preview → Compatibility</strong> (toggle + optional note, saved to <code>[ExcludeProcesses]</code> in <code>saeot.ini</code>). Hook faults trigger the <strong>SEH circuit breaker</strong> and revert that app to native rendering.",
+      "faq.q11.a": "Open <strong>Settings → Diagnostics &amp; Logs → Logs</strong> for error details and one-click Quick Actions, or add the app under <strong>Rendering &amp; Preview → Compatibility</strong> (saved to <code>[ExcludeProcesses]</code> in <code>saeot.ini</code>). Unread errors overlay a red <code>!</code> on the tray icon; hook faults trigger the <strong>SEH circuit breaker</strong>.",
       "faq.q12.q": "How do I turn it off or uninstall completely?",
       "faq.q12.a": "<p>Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> to revert in 0.001s (Windows 10 1809+ &amp; 11).</p><ul><li><strong>Uninstall:</strong> Windows Settings → Apps → Uninstall (<code>saeot_setup.exe /UNINSTALL</code>) or <code>saeot_cli uninstall</code></li><li><strong>Settings choice:</strong> Choose in the dialog or pass <code>/DELETE-SETTINGS</code> / <code>/KEEP-SETTINGS</code> to skip the prompt</li></ul>",
       "faq.q14.q": "Is experimental 'macOS Keyboard Input' safe with games / anti-cheat?",
@@ -851,7 +891,7 @@
 
   function updateSettingsScreenshot(shotLang, shotView) {
     if (shotLang === "en" || shotLang === "ko") currentShotLang = shotLang;
-    if (shotView === "rendering" || shotView === "fontsub" || shotView === "macchars" || shotView === "macsubword") {
+    if (shotView === "rendering" || shotView === "nfd" || shotView === "fontsub" || shotView === "macchars" || shotView === "macsubword") {
       currentShotView = shotView;
     }
 
@@ -861,16 +901,18 @@
     const tabKo = document.getElementById("shotTabKo");
     const tabEn = document.getElementById("shotTabEn");
     const viewRen = document.getElementById("shotViewRendering");
+    const viewNfd = document.getElementById("shotViewNfd");
     const viewFs = document.getElementById("shotViewFontSub");
     const viewMc = document.getElementById("shotViewMacChars");
     const viewMs = document.getElementById("shotViewMacSubword");
     const dict = I18N[currentLang] || I18N.en;
 
     const viewMeta = {
-      rendering:  { prefix: "settings",         w: 1782, h: 1461, capKo: "feat.ui.capKo",           capEn: "feat.ui.capEn",           altKo: "새옷 Windows 11 WinUI 3 렌더링 설정 창 (한국어 UI)",                     altEn: "saeot Windows 11 WinUI 3 Rendering settings window (English UI)" },
-      fontsub:    { prefix: "fontsub",          w: 1842, h: 1611, capKo: "feat.ui.capFontSubKo",    capEn: "feat.ui.capFontSubEn",    altKo: "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)",                       altEn: "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)" },
-      macchars:   { prefix: "macinput",         w: 1842, h: 1611, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
-      macsubword: { prefix: "macinput-subword", w: 1842, h: 1551, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 서브워드 이동·삭제 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation & Delete (English UI)" }
+      rendering:  { prefix: "settings",         w: 1764, h: 1452, capKo: "feat.ui.capKo",           capEn: "feat.ui.capEn",           altKo: "새옷 Windows 11 WinUI 3 렌더링 설정 창 (한국어 UI)",                     altEn: "saeot Windows 11 WinUI 3 Rendering settings window (English UI)" },
+      nfd:        { prefix: "nfd",              w: 1764, h: 1452, capKo: "feat.ui.capNfdKo",        capEn: "feat.ui.capNfdEn",        altKo: "새옷 Windows 11 WinUI 3 NFD → NFC 투명 렌더링 및 클립보드 감지 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 Transparent NFD to NFC & Clipboard Detection (English UI)" },
+      fontsub:    { prefix: "fontsub",          w: 1824, h: 1536, capKo: "feat.ui.capFontSubKo",    capEn: "feat.ui.capFontSubEn",    altKo: "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)",                       altEn: "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)" },
+      macchars:   { prefix: "macinput",         w: 1824, h: 1536, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
+      macsubword: { prefix: "macinput-subword", w: 1824, h: 1536, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 서브워드 이동·삭제 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation & Delete (English UI)" }
     };
     const meta = viewMeta[currentShotView] || viewMeta.rendering;
 
@@ -897,6 +939,10 @@
       viewRen.classList.toggle("active", currentShotView === "rendering");
       viewRen.setAttribute("aria-selected", currentShotView === "rendering" ? "true" : "false");
     }
+    if (viewNfd) {
+      viewNfd.classList.toggle("active", currentShotView === "nfd");
+      viewNfd.setAttribute("aria-selected", currentShotView === "nfd" ? "true" : "false");
+    }
     if (viewFs) {
       viewFs.classList.toggle("active", currentShotView === "fontsub");
       viewFs.setAttribute("aria-selected", currentShotView === "fontsub" ? "true" : "false");
@@ -914,6 +960,10 @@
     const homeSettingsImg = document.getElementById("homeSettingsImg");
     if (homeSettingsImg) {
       homeSettingsImg.src = `./assets/settings-${homeAssetLang}${themeSuffix}.png`;
+    }
+    const homeNfdImg = document.getElementById("homeNfdImg");
+    if (homeNfdImg) {
+      homeNfdImg.src = `./assets/nfd-${homeAssetLang}${themeSuffix}.png`;
     }
     const homeFontSubImg = document.getElementById("homeFontSubImg");
     if (homeFontSubImg) {
@@ -1182,12 +1232,14 @@
     const tabKo = document.getElementById("shotTabKo");
     const tabEn = document.getElementById("shotTabEn");
     const viewRen = document.getElementById("shotViewRendering");
+    const viewNfd = document.getElementById("shotViewNfd");
     const viewFs = document.getElementById("shotViewFontSub");
     const viewMc = document.getElementById("shotViewMacChars");
     const viewMs = document.getElementById("shotViewMacSubword");
     if (tabKo) tabKo.addEventListener("click", () => updateSettingsScreenshot("ko", currentShotView));
     if (tabEn) tabEn.addEventListener("click", () => updateSettingsScreenshot("en", currentShotView));
     if (viewRen) viewRen.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "rendering"));
+    if (viewNfd) viewNfd.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "nfd"));
     if (viewFs) viewFs.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "fontsub"));
     if (viewMc) viewMc.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "macchars"));
     if (viewMs) viewMs.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "macsubword"));

@@ -54,7 +54,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.12.3</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.15.0</span>
         </div>
         <h1 data-i18n="feat.hero.t">핵심 기능과 실시간 설정</h1>
         <p data-i18n="feat.hero.d">라이트·다크 실시간 미리보기를 보며 프리셋, 픽셀 모드, 폰트 교체, EBDT 미러와 진단을 제어합니다.</p>
@@ -75,6 +75,7 @@
             <div class="showcase-tab-groups">
               <div class="showcase-tabs" role="tablist" aria-label="Settings UI Section">
                 <button id="shotViewRendering" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.viewRendering">렌더링 · 미리보기</button>
+                <button id="shotViewNfd" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewNfd">NFD → NFC</button>
                 <button id="shotViewFontSub" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewFontSub">폰트 교체</button>
                 <button id="shotViewMacChars" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewMacChars">macOS 특수문자 (실험적)</button>
                 <button id="shotViewMacSubword" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewMacSubword">macOS 서브워드 (실험적)</button>
@@ -93,8 +94,8 @@
               class="zoomable-img"
               src="./assets/settings-ko.png"
               alt="새옷 WinUI 3 설정 창 스크린샷"
-              width="1782"
-              height="1461"
+              width="1764"
+              height="1452"
             />
             <figcaption id="settingsShotCaption" data-i18n="feat.ui.capKo">
               한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 토글, 라이트·다크 동시 FreeType 미리보기, 프리셋 제어
@@ -126,8 +127,8 @@
             <div class="callout-item">
               <div class="callout-num">04</div>
               <div>
-                <h3 data-i18n="feat.c4.t">채널별 업데이트 &amp; 0.001초 복구</h3>
-                <p data-i18n="feat.c4.d">Release(정식 최신 전용) / Beta(전 채널 최고 버전) 업그레이드와 Ctrl+Alt+Shift+F12 즉시 복귀를 지원합니다.</p>
+                <h3 data-i18n="feat.c4.t">진단·성능 모니터 · 자동 업데이트 확인</h3>
+                <p data-i18n="feat.c4.d">진단·로그 3탭(로그·새옷 전용 성능 모니터·EBDT)과 일반 탭 자동 업데이트 확인, Ctrl+Alt+Shift+F12 즉시 복귀를 지원합니다.</p>
               </div>
             </div>
           </div>
@@ -141,7 +142,7 @@
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.icon.eyebrow">WINDOWS 11 ICON FAMILY</span>
           <h2 data-i18n="feat.icon.title">앱 · 트레이 아이콘 디자인</h2>
-          <p data-i18n="feat.icon.sub">앱 아이콘은 ClearType(좌)과 선명한 벡터(우)의 대비를, 트레이 아이콘은 활성(단색)·비활성(RGB 색번짐)·중지(앰버 !) 상태를 표시합니다.</p>
+          <p data-i18n="feat.icon.sub">앱 아이콘은 ClearType(좌)과 선명한 벡터(우)의 대비를, 트레이 아이콘은 활성(단색)·오류(선명한 활성 아이콘 위 붉은 !)·비활성(RGB 색번짐)·중지(앰버 !) 상태를 표시합니다.</p>
         </div>
         <figure class="shot-frame">
           <img
@@ -291,9 +292,9 @@
                 <td class="col-saeot" data-i18n="feat.br.r3.b">DirectWrite(dwrite·DWriteCore) FreeType + Direct2D 그레이스케일·컬러 이모지 (서명 잠금·WebView2는 OS 보정)</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · Win32</strong></td>
-                <td data-i18n="feat.br.r3b.a">GDI·DirectWrite 기반 UI FreeType 직접 적용 (자체 래스터라이저·CIG/ACG 제외)</td>
-                <td class="col-saeot" data-i18n="feat.br.r3b.b">조기 APC 주입, DirectWrite·GDI·GDI+·GetGlyphOutline (CEF/GPU 오버레이는 안전 폰트 전용 모드, Qt 96 DPI 클리핑 방지)</td>
+                <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · Java · Win32</strong></td>
+                <td data-i18n="feat.br.r3b.a">GDI·DirectWrite·Java 번들 FreeType 직접 적용 (자체 래스터라이저·CIG/ACG 제외)</td>
+                <td class="col-saeot" data-i18n="feat.br.r3b.b">조기 APC 주입, DirectWrite·GDI·GDI+·외부 freetype.dll(Java Swing/JBR)·GetGlyphOutline (CEF 안전 폰트 전용, Qt 96 DPI 클리핑 방지)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r4.k">Windows 콘솔 (conhost.exe)</strong></td>
@@ -302,6 +303,35 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Transparent NFD -> NFC Rendering & Clipboard Detection -->
+    <section class="section section-alt" id="nfd-nfc">
+      <div class="container">
+        <div class="section-head">
+          <span class="badge badge-green" style="margin-bottom: 10px;" data-i18n="feat.nfd.badge">NEW IN v2.15 · DEFAULT ON</span>
+          <h2 data-i18n="feat.nfd.title">투명 NFD → NFC 렌더링 및 클립보드 NFD 감지</h2>
+          <p data-i18n="feat.nfd.sub">원본 파일명이나 앱 텍스트 데이터를 변경하지 않고 분리된 NFD 비영어권 문자열을 NFC 완성형처럼 자연스럽게 표시합니다.</p>
+        </div>
+
+        <div class="feat-grid">
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">가</div>
+            <h3 data-i18n="feat.nfd.c1.t">원본 비변경 전 계층 NFC 렌더링</h3>
+            <p data-i18n="feat.nfd.c1.d">한글 자모(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어·그리스어·키릴 NFD를 DirectWrite·Uniscribe·GDI·GDI+에서 투명 조합합니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">┈</div>
+            <h3 data-i18n="feat.nfd.c2.t">미세 점선 밑줄 원본 구분 (기본 켜짐)</h3>
+            <p data-i18n="feat.nfd.c2.d">원본이 NFD인 글자 아래에만 글자색을 따르는 1px(HiDPI 2px) 미세 점선을 그려 순정 NFC와 자연스럽게 구분합니다(<code>nfc</code>/<code>off</code> 전환 가능).</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⎘</div>
+            <h3 data-i18n="feat.nfd.c3.t">클립보드 NFD 감지 &amp; 원클릭 변환</h3>
+            <p data-i18n="feat.nfd.c3.d">NFD 텍스트 복사 시 트레이 알림 클릭 한 번으로 NFC 변환(기본값)하거나 즉시 자동 변환할 수 있습니다. 탐색기 파일 복사(<code>CF_HDROP</code>)는 안전하게 제외합니다.</p>
+          </article>
         </div>
       </div>
     </section>

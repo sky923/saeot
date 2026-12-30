@@ -19,6 +19,7 @@
 
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
+#include "../src/common/saeot_nfd.h"
 #include "../src/common/saeot_font_sub.h"
 #include "../src/common/saeot_gsub_dlig_guard.h"
 #include "../src/common/saeot_mac_input.h"
@@ -15449,9 +15450,32 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                                 DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                 &lenProp, &mfProp, &scProp);
 
+                            // Compute exact expected 1-cell scale from the actual mapped font's U+2325 advance
+                            // (whether Windows FontCache returned Saeot Symbols [0.880 em] or an active HKCU
+                            // Segoe UI shadow face when live saeot_tray is running).
+                            float effExpectOptSc = expectOptSc;
+                            if (mf1) {
+                                IDWriteFontFace* mf1Face = nullptr;
+                                if (SUCCEEDED(mf1->CreateFontFace(&mf1Face)) && mf1Face) {
+                                    DWRITE_FONT_METRICS fm1{};
+                                    mf1Face->GetMetrics(&fm1);
+                                    const UINT32 cpOpt = 0x2325u;
+                                    UINT16 gidOpt = 0;
+                                    DWRITE_GLYPH_METRICS gmOpt{};
+                                    if (fm1.designUnitsPerEm > 0 &&
+                                        SUCCEEDED(mf1Face->GetGlyphIndicesW(&cpOpt, 1, &gidOpt)) && gidOpt != 0 &&
+                                        SUCCEEDED(mf1Face->GetDesignGlyphMetrics(&gidOpt, 1, &gmOpt, FALSE)) &&
+                                        gmOpt.advanceWidth > 0) {
+                                        const float actualOptEm = static_cast<float>(gmOpt.advanceWidth) / static_cast<float>(fm1.designUnitsPerEm);
+                                        effExpectOptSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, actualOptEm);
+                                    }
+                                    mf1Face->Release();
+                                }
+                            }
+
                             bool v0Ok =
                                 SUCCEEDED(hr0) && mf0 != nullptr && len0 == 2u && std::fabs(sc0 - expectAppleSc) < 0.015f &&
-                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && std::fabs(sc1 - expectOptSc)   < 0.015f &&
+                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && std::fabs(sc1 - effExpectOptSc) < 0.015f &&
                                 SUCCEEDED(hrP) && mfProp != nullptr && std::fabs(scProp - 1.0f) < 0.01f;
 
                             // MapCharacters1 (v1): same exact 1-cell scale on IDWriteFontFallback1
@@ -15471,41 +15495,8 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                             }
 
                             if (!v0Ok) {
-                                auto getFontFam = [](IDWriteFont* f) -> std::wstring {
-                                    std::wstring out = L"<null>";
-                                    if (!f) return out;
-                                    IDWriteFontFamily* fFam = nullptr;
-                                    if (SUCCEEDED(f->GetFontFamily(&fFam)) && fFam) {
-                                        IDWriteLocalizedStrings* fNm = nullptr;
-                                        if (SUCCEEDED(fFam->GetFamilyNames(&fNm)) && fNm && fNm->GetCount() > 0) {
-                                            UINT32 nl = 0;
-                                            if (SUCCEEDED(fNm->GetStringLength(0, &nl)) && nl < 128) {
-                                                out.resize(nl + 1, L'\0');
-                                                fNm->GetString(0, out.data(), nl + 1);
-                                                out.resize(wcslen(out.c_str()));
-                                            }
-                                            fNm->Release();
-                                        }
-                                        fFam->Release();
-                                    }
-                                    return out;
-                                };
-                                std::wstring mf0Fam = getFontFam(mf0);
-                                std::wstring mf1Fam = getFontFam(mf1);
-                                BOOL conHasF8FF = FALSE;
-                                UINT32 ci = 0; BOOL cex = FALSE;
-                                if (SUCCEEDED(stockCol->FindFamilyName(L"Consolas", &ci, &cex)) && cex) {
-                                    IDWriteFontFamily* cf = nullptr; IDWriteFont* cfn = nullptr;
-                                    if (SUCCEEDED(stockCol->GetFontFamily(ci, &cf)) && cf) {
-                                        if (SUCCEEDED(cf->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &cfn)) && cfn) {
-                                            cfn->HasCharacter(0xF8FFu, &conHasF8FF);
-                                            cfn->Release();
-                                        }
-                                        cf->Release();
-                                    }
-                                }
-                                printf("  [DBG] MapChars0 mono: mf0Fam='%ls' mf1Fam='%ls' conHasF8FF=%d r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f) prop(len=%u sc=%.4f)\n",
-                                       mf0Fam.c_str(), mf1Fam.c_str(), conHasF8FF ? 1 : 0, len0, sc0, expectAppleSc, len1, sc1, expectOptSc, lenProp, scProp);
+                                printf("  [DBG] MapChars0 mono: r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f effExp=%.4f) prop(len=%u sc=%.4f)\n",
+                                       len0, sc0, expectAppleSc, len1, sc1, expectOptSc, effExpectOptSc, lenProp, scProp);
                             }
                             fbMonoOk = v0Ok && v1Ok;
 
@@ -16892,6 +16883,472 @@ void TestSettingsUiConsolidationSoftRestartAndAutoUpdate() {
     }
 }
 
+// ============================================================================
+// Test 31: Transparent NFD -> NFC Rendering, Micro-Dotted Underline & Clipboard
+// ============================================================================
+static void TestTransparentNfdToNfcRenderingAndClipboard() {
+    printf("\n[Test 31] Transparent NFD -> NFC Rendering, Micro-Dotted Indicator & Clipboard Detection\n");
+
+    // 1. Fast-path trigger filter & multi-script NFD -> NFC cluster composition
+    {
+        CHECK(!MightContainNfdSequence(L"Hello World 12345", 17) &&
+              !MightContainNfdSequence(L"\xD55C\xAE00 \x6F22\x5B57", 5),
+              "MightContainNfdSequence fast-path skips pure ASCII and precomposed NFC Hangul/CJK");
+
+        // Korean Hangul Jamo: "한글" = U+1112 U+1161 U+11AB U+1100 U+1173 U+11AF
+        const wchar_t nfdHangul[] = L"\x1112\x1161\x11AB\x1100\x1173\x11AF";
+        NfdComposeResult resKr{};
+        const bool krChanged = ComposeNfdToNfcWithClusters(nfdHangul, 6, resKr);
+        const bool krOk = krChanged &&
+                          resKr.nfcText == L"\xD55C\xAE00" &&
+                          resKr.composedClusterCount == 2u &&
+                          resKr.origToNfcIdx.size() == 6u &&
+                          resKr.origToNfcIdx[0] == 0 && resKr.origToNfcIdx[1] == 0 && resKr.origToNfcIdx[2] == 0 &&
+                          resKr.origToNfcIdx[3] == 1 && resKr.origToNfcIdx[4] == 1 && resKr.origToNfcIdx[5] == 1 &&
+                          resKr.nfcWasComposedFromNfd.size() == 2u &&
+                          resKr.nfcWasComposedFromNfd[0] == 1u && resKr.nfcWasComposedFromNfd[1] == 1u;
+        CHECK(krOk, "Korean Hangul Jamo NFD (L+V+T) composes to NFC with exact 1:N cluster map");
+
+        // Hangul LV + T ("가" + U+11AB -> "간") & L + V ("ㄱ" + "ㅏ" -> "가")
+        const wchar_t nfdLvT[] = L"\xAC00\x11AB\x1100\x1161";
+        NfdComposeResult resLvT{};
+        const bool lvtOk = ComposeNfdToNfcWithClusters(nfdLvT, 4, resLvT) &&
+                           resLvT.nfcText == L"\xAC04\xAC00" &&
+                           resLvT.composedClusterCount == 2u &&
+                           resLvT.origToNfcIdx[0] == 0 && resLvT.origToNfcIdx[1] == 0 &&
+                           resLvT.origToNfcIdx[2] == 1 && resLvT.origToNfcIdx[3] == 1;
+        CHECK(lvtOk, "Korean Hangul LV+T and L+V NFD sequences compose accurately");
+
+        // Japanese Kana Dakuten / Handakuten: が ぱ ヴ パ
+        const wchar_t nfdJp[] = L"\x304B\x3099\x306F\x309A\x30A6\x3099\x30CF\x309A";
+        NfdComposeResult resJp{};
+        const bool jpOk = ComposeNfdToNfcWithClusters(nfdJp, 8, resJp) &&
+                          resJp.nfcText == L"\x304C\x3071\x30F4\x30D1" &&
+                          resJp.composedClusterCount == 4u &&
+                          resJp.nfcWasComposedFromNfd.size() == 4u &&
+                          resJp.nfcWasComposedFromNfd[0] == 1u && resJp.nfcWasComposedFromNfd[3] == 1u;
+        CHECK(jpOk, "Japanese Kana combining Dakuten/Handakuten (U+3099/U+309A) compose to NFC");
+
+        // Vietnamese & European combining marks: a+^+. -> ậ, e+' -> é, u+¨ -> ü, n+~ -> ñ
+        const wchar_t nfdLat[] = L"a\x0302\x0323" L"e\x0301" L"u\x0308" L"n\x0303";
+        NfdComposeResult resLat{};
+        const bool latOk = ComposeNfdToNfcWithClusters(nfdLat, 9, resLat) &&
+                           resLat.nfcText == L"\x1EAD\x00E9\x00FC\x00F1" &&
+                           resLat.composedClusterCount == 4u &&
+                           resLat.origToNfcIdx[0] == 0 && resLat.origToNfcIdx[1] == 0 && resLat.origToNfcIdx[2] == 0 &&
+                           resLat.origToNfcIdx[3] == 1 && resLat.origToNfcIdx[4] == 1;
+        CHECK(latOk, "Vietnamese multi-mark & European combining diacritics compose to NFC with exact clusters");
+
+        // Mixed native NFC + NFD + ASCII: ONLY NFD-origin glyph gets nfcWasComposedFromNfd == 1!
+        const wchar_t mixed[] = L"\xD55C\x1100\x1173\x11AF" L"A";
+        NfdComposeResult resMix{};
+        const bool mixOk = ComposeNfdToNfcWithClusters(mixed, 5, resMix) &&
+                           resMix.nfcText == L"\xD55C\xAE00" L"A" &&
+                           resMix.composedClusterCount == 1u &&
+                           resMix.nfcWasComposedFromNfd.size() == 3u &&
+                           resMix.nfcWasComposedFromNfd[0] == 0u &&
+                           resMix.nfcWasComposedFromNfd[1] == 1u &&
+                           resMix.nfcWasComposedFromNfd[2] == 0u;
+        CHECK(mixOk, "Mixed NFC + NFD string flags ONLY NFD-origin glyphs (native NFC stays unmarked)");
+
+        // Uncomposable combining sequence must NOT false-positive
+        const wchar_t uncomp[] = L"q\x0301";
+        NfdComposeResult resUncomp{};
+        CHECK(!ComposeNfdToNfcWithClusters(uncomp, 2, resUncomp) && resUncomp.composedClusterCount == 0u,
+              "Non-composable combining sequence produces zero false-positive compositions");
+
+        // Clipboard helper & snippet formatter
+        std::wstring clipNfc;
+        size_t clipCnt = 0;
+        const bool clipOk = NormalizeStringNfdToNfc(std::wstring(nfdHangul, 6) + L" \x304B\x3099", clipNfc, &clipCnt) &&
+                            clipNfc == L"\xD55C\xAE00 \x304C" && clipCnt == 3u;
+        const std::wstring snip = FormatNfdPreviewSnippet(L"  line1\r\n\tline2  ", 12);
+        CHECK(clipOk && snip == L"line1 line2",
+              "NormalizeStringNfdToNfc & FormatNfdPreviewSnippet normalize and format clipboard previews cleanly");
+    }
+
+    // 2. SharedControl 904-byte ABI, default-enabled settings & INI persistence round-trip
+    {
+        CHECK(sizeof(SaeotSharedControl) == 904u,
+              "SaeotSharedControl preserves exact 904-byte IPC ABI with nfdRenderModeEncoded");
+
+        SaeotGeneralSettings defGen{};
+        CHECK(defGen.nfdRenderMode == kNfdRenderNfcDotted && defGen.clipboardNfdMode == kClipboardNfdNotify,
+              "NFD->NFC rendering (with micro-dotted underline) and clipboard NFD notification are both enabled by default");
+
+        SaeotNfdRenderMode parsedR = kNfdRenderOff;
+        SaeotClipboardNfdMode parsedC = kClipboardNfdOff;
+        const bool parseOk =
+            ParseNfdRenderMode(L"off", parsedR) && parsedR == kNfdRenderOff &&
+            ParseNfdRenderMode(L"nfc", parsedR) && parsedR == kNfdRenderNfcOnly &&
+            ParseNfdRenderMode(L"nfc_dotted", parsedR) && parsedR == kNfdRenderNfcDotted &&
+            !ParseNfdRenderMode(L"invalid_mode", parsedR) &&
+            ParseClipboardNfdMode(L"off", parsedC) && parsedC == kClipboardNfdOff &&
+            ParseClipboardNfdMode(L"notify", parsedC) && parsedC == kClipboardNfdNotify &&
+            ParseClipboardNfdMode(L"auto", parsedC) && parsedC == kClipboardNfdAuto &&
+            !ParseClipboardNfdMode(L"invalid_clip", parsedC);
+        CHECK(parseOk, "ParseNfdRenderMode & ParseClipboardNfdMode handle all valid tokens and reject invalid ones");
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(_countof(tmpDir), tmpDir);
+        const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test31_nfd_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        DeleteFileW(tmpIni.c_str());
+
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        SaeotGeneralSettings saveGen{};
+        saveGen.nfdRenderMode    = kNfdRenderNfcOnly;
+        saveGen.clipboardNfdMode = kClipboardNfdAuto;
+        SaveConfigToIni(tmpIni, cfg, {}, &saveGen);
+
+        SaeotConfig loadedCfg{};
+        SaeotGeneralSettings loadedGen{};
+        const bool iniOk = LoadConfigFromIni(tmpIni, loadedCfg, nullptr, &loadedGen) &&
+                           loadedGen.nfdRenderMode == kNfdRenderNfcOnly &&
+                           loadedGen.clipboardNfdMode == kClipboardNfdAuto;
+        DeleteFileW(tmpIni.c_str());
+        CHECK(iniOk, "SaveConfigToIni / LoadConfigFromIni round-trips NfdRenderMode & ClipboardNfdMode");
+    }
+
+    // 3. Live Hooked GDI, Uniscribe & DirectWrite NFD->NFC Shaping + Micro-Dotted Underline Verification
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        using FnSetAct   = void(WINAPI*)(BOOL);
+        auto pInit = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pAct  = hHook ? reinterpret_cast<FnSetAct>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        const SaeotNfdRenderMode origNfdMode = sh.IsValid() ? sh.GetNfdRenderMode() : kNfdRenderNfcDotted;
+
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetNfdRenderMode(kNfdRenderNfcDotted);
+        sh.SetEnabled(true);
+
+        bool gdiMetricOk    = false;
+        bool gdiDottedOk    = false;
+        bool gdiNfcOnlyOk   = false;
+        bool uniscribeOk    = false;
+        bool dwriteShapeOk  = false;
+        bool dwriteDottedOk = false;
+
+        if (hHook && pInit && pShut && pAct && pInit(TRUE) != FALSE) {
+            pAct(TRUE);
+
+            const wchar_t nfdStr[] = L"\x1112\x1161\x11AB\x1100\x1173\x11AF"; // NFD "한글" (6 code units)
+            const wchar_t nfcStr[] = L"\xD55C\xAE00";                         // NFC "한글" (2 code units)
+
+            // 3a. GDI Measurement & DIB Micro-Dotted Underline
+            {
+                HDC hdc = CreateCompatibleDC(nullptr);
+                HFONT hf = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                    DEFAULT_PITCH | FF_DONTCARE, L"Malgun Gothic");
+                HGDIOBJ oldF = SelectObject(hdc, hf);
+
+                SIZE szNfd{}, szNfc{};
+                int fit = 0;
+                int dxBuf[8]{};
+                SIZE szEx{};
+                if (GetTextExtentPoint32W(hdc, nfdStr, 6, &szNfd) &&
+                    GetTextExtentPoint32W(hdc, nfcStr, 2, &szNfc) &&
+                    GetTextExtentExPointW(hdc, nfdStr, 6, 400, &fit, dxBuf, &szEx)) {
+                    gdiMetricOk = (szNfd.cx == szNfc.cx) && (szNfd.cx > 16) &&
+                                  (fit == 6) && (dxBuf[5] == szNfc.cx) &&
+                                  (dxBuf[2] > 0 && dxBuf[2] < dxBuf[5]);
+                }
+
+                // Render NFD vs NFC onto white 32-bit DIBs and inspect the underline band below baseline
+                auto renderTextToWhiteDib = [&](const wchar_t* txt, int len, int w, int h, std::vector<uint32_t>& outPixels) {
+                    outPixels.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0xFFFFFFFFu);
+                    HDC memDc = CreateCompatibleDC(nullptr);
+                    BITMAPINFO bmi{};
+                    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+                    bmi.bmiHeader.biWidth       = w;
+                    bmi.bmiHeader.biHeight      = -h;
+                    bmi.bmiHeader.biPlanes      = 1;
+                    bmi.bmiHeader.biBitCount    = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
+                    uint32_t* bits = nullptr;
+                    HBITMAP hbm = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+                    if (hbm && bits) {
+                        HGDIOBJ oldBmp = SelectObject(memDc, hbm);
+                        HGDIOBJ oldFont2 = SelectObject(memDc, hf);
+                        std::fill_n(bits, static_cast<size_t>(w) * static_cast<size_t>(h), 0xFFFFFFFFu);
+                        SetBkMode(memDc, TRANSPARENT);
+                        SetTextColor(memDc, RGB(0, 0, 0));
+                        ExtTextOutW(memDc, 8, 8, 0, nullptr, txt, static_cast<UINT>(len), nullptr);
+                        GdiFlush();
+                        std::memcpy(outPixels.data(), bits, outPixels.size() * sizeof(uint32_t));
+                        SelectObject(memDc, oldFont2);
+                        SelectObject(memDc, oldBmp);
+                    }
+                    if (hbm) DeleteObject(hbm);
+                    DeleteDC(memDc);
+                };
+
+                TEXTMETRICW tm{};
+                GetTextMetricsW(hdc, &tm);
+                const int baselineY = 8 + tm.tmAscent;
+                int32_t ulTop = 0, ulThick = 1, ulDotW = 1;
+                ComputeNfdUnderlineGeometry(20.0f, baselineY, ulTop, ulThick, ulDotW);
+
+                std::vector<uint32_t> pixNfdDot, pixNfcDot;
+                renderTextToWhiteDib(nfdStr, 6, 120, 48, pixNfdDot);
+                renderTextToWhiteDib(nfcStr, 2, 120, 48, pixNfcDot);
+
+                int nfdDotRowDark = 0, nfdDotRowWhite = 0, nfcDotRowDark = 0;
+                bool dotShadeIsSubtle = true;
+                if (ulTop >= 0 && ulTop < 48) {
+                    for (int x = 8; x < 8 + szNfc.cx && x < 120; ++x) {
+                        const uint32_t pNfd = pixNfdDot[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
+                        const uint32_t pNfc = pixNfcDot[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
+                        const int lumNfd = static_cast<int>(pNfd & 0xFFu);
+                        const int lumNfc = static_cast<int>(pNfc & 0xFFu);
+                        if (lumNfd < 245) {
+                            ++nfdDotRowDark;
+                            if (lumNfd < 80) dotShadeIsSubtle = false; // Must be subtle (~36% opacity), never harsh solid black
+                        } else {
+                            ++nfdDotRowWhite;
+                        }
+                        if (lumNfc < 245) ++nfcDotRowDark;
+                    }
+                }
+                gdiDottedOk = (nfdDotRowDark >= 6) && (nfdDotRowWhite >= 6) && dotShadeIsSubtle && (nfcDotRowDark == 0);
+
+                // Switch to NFC-only mode -> underline must disappear and DIB must match native NFC
+                sh.SetNfdRenderMode(kNfdRenderNfcOnly);
+                std::vector<uint32_t> pixNfdOnly;
+                renderTextToWhiteDib(nfdStr, 6, 120, 48, pixNfdOnly);
+                int nfdOnlyRowDark = 0;
+                if (ulTop >= 0 && ulTop < 48) {
+                    for (int x = 8; x < 8 + szNfc.cx && x < 120; ++x) {
+                        const uint32_t p = pixNfdOnly[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
+                        if ((p & 0xFFu) < 245) ++nfdOnlyRowDark;
+                    }
+                }
+                gdiNfcOnlyOk = (nfdOnlyRowDark == 0) && (pixNfdOnly == pixNfcDot);
+                sh.SetNfdRenderMode(kNfdRenderNfcDotted);
+
+                // 3b. Uniscribe ScriptShape 1:N cluster mapping
+                {
+                    SCRIPT_ITEM items[8]{};
+                    int cItems = 0;
+                    if (SUCCEEDED(ScriptItemize(nfdStr, 6, 8, nullptr, nullptr, items, &cItems)) && cItems > 0) {
+                        SCRIPT_CACHE sc = nullptr;
+                        WORD glyphsNfd[16]{};
+                        WORD logClustNfd[16]{};
+                        SCRIPT_VISATTR svaNfd[16]{};
+                        int cGlyphsNfd = 0;
+
+                        SCRIPT_ITEM itemsNfc[8]{};
+                        int cItemsNfc = 0;
+                        WORD glyphsNfc[16]{};
+                        WORD logClustNfc[16]{};
+                        SCRIPT_VISATTR svaNfc[16]{};
+                        int cGlyphsNfc = 0;
+
+                        if (SUCCEEDED(ScriptShape(hdc, &sc, nfdStr, 6, 16, &items[0].a, glyphsNfd, logClustNfd, svaNfd, &cGlyphsNfd)) &&
+                            SUCCEEDED(ScriptItemize(nfcStr, 2, 8, nullptr, nullptr, itemsNfc, &cItemsNfc)) && cItemsNfc > 0 &&
+                            SUCCEEDED(ScriptShape(hdc, &sc, nfcStr, 2, 16, &itemsNfc[0].a, glyphsNfc, logClustNfc, svaNfc, &cGlyphsNfc))) {
+                            uniscribeOk = (cGlyphsNfd == 2) && (cGlyphsNfc == 2) &&
+                                          (glyphsNfd[0] == glyphsNfc[0]) && (glyphsNfd[1] == glyphsNfc[1]) &&
+                                          (logClustNfd[0] == 0 && logClustNfd[1] == 0 && logClustNfd[2] == 0) &&
+                                          (logClustNfd[3] == 1 && logClustNfd[4] == 1 && logClustNfd[5] == 1);
+                        }
+                        if (sc) ScriptFreeCache(&sc);
+                    }
+                }
+
+                SelectObject(hdc, oldF);
+                DeleteObject(hf);
+                DeleteDC(hdc);
+            }
+
+            // 3c. DirectWrite IDWriteTextAnalyzer::GetGlyphs & CreateGlyphRunAnalysis micro-dotted alpha texture
+            {
+                IDWriteFactory* dwFac = nullptr;
+                if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwFac))) && dwFac) {
+                    IDWriteFontCollection* col = nullptr;
+                    IDWriteTextAnalyzer* analyzer = nullptr;
+                    if (SUCCEEDED(dwFac->GetSystemFontCollection(&col, FALSE)) && col &&
+                        SUCCEEDED(dwFac->CreateTextAnalyzer(&analyzer)) && analyzer) {
+                        UINT32 fi = 0; BOOL exists = FALSE;
+                        IDWriteFontFamily* fam = nullptr;
+                        IDWriteFont* fnt = nullptr;
+                        IDWriteFontFace* face = nullptr;
+                        if (SUCCEEDED(col->FindFamilyName(L"Malgun Gothic", &fi, &exists)) && exists &&
+                            SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam &&
+                            SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fnt)) && fnt &&
+                            SUCCEEDED(fnt->CreateFontFace(&face)) && face) {
+                            DWRITE_SCRIPT_ANALYSIS sa{};
+                            UINT16 clNfd[8]{}, giNfd[16]{};
+                            DWRITE_SHAPING_TEXT_PROPERTIES tpNfd[8]{};
+                            DWRITE_SHAPING_GLYPH_PROPERTIES gpNfd[16]{};
+                            UINT32 cntNfd = 0;
+
+                            UINT16 clNfc[8]{}, giNfc[16]{};
+                            DWRITE_SHAPING_TEXT_PROPERTIES tpNfc[8]{};
+                            DWRITE_SHAPING_GLYPH_PROPERTIES gpNfc[16]{};
+                            UINT32 cntNfc = 0;
+
+                            if (SUCCEEDED(analyzer->GetGlyphs(nfdStr, 6, face, FALSE, FALSE, &sa, L"ko-KR", nullptr, nullptr, nullptr, 0, 16, clNfd, tpNfd, giNfd, gpNfd, &cntNfd)) &&
+                                SUCCEEDED(analyzer->GetGlyphs(nfcStr, 2, face, FALSE, FALSE, &sa, L"ko-KR", nullptr, nullptr, nullptr, 0, 16, clNfc, tpNfc, giNfc, gpNfc, &cntNfc))) {
+                                dwriteShapeOk = (cntNfd == 2) && (cntNfc == 2) &&
+                                                (giNfd[0] == giNfc[0]) && (giNfd[1] == giNfc[1]) &&
+                                                (clNfd[0] == 0 && clNfd[1] == 0 && clNfd[2] == 0) &&
+                                                (clNfd[3] == 1 && clNfd[4] == 1 && clNfd[5] == 1);
+
+                                if (dwriteShapeOk) {
+                                    FLOAT advs[2] = { 20.0f, 20.0f };
+                                    DWRITE_GLYPH_RUN runNfd{};
+                                    runNfd.fontFace      = face;
+                                    runNfd.fontEmSize    = 20.0f;
+                                    runNfd.glyphCount    = 2;
+                                    runNfd.glyphIndices  = giNfd;
+                                    runNfd.glyphAdvances = advs;
+
+                                    auto inspectBottomDottedRow = [&](const DWRITE_GLYPH_RUN& run, int& outDotPx, int& outGapPx, int& outH) {
+                                        outDotPx = 0; outGapPx = 0; outH = 0;
+                                        IDWriteGlyphRunAnalysis* an = nullptr;
+                                        if (FAILED(dwFac->CreateGlyphRunAnalysis(&run, 1.0f, nullptr, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, 0.0f, 0.0f, &an)) || !an) {
+                                            return;
+                                        }
+                                        DWRITE_TEXTURE_TYPE texType = DWRITE_TEXTURE_CLEARTYPE_3x1;
+                                        RECT rc{};
+                                        if (FAILED(an->GetAlphaTextureBounds(texType, &rc)) || rc.right <= rc.left || rc.bottom <= rc.top) {
+                                            texType = DWRITE_TEXTURE_ALIASED_1x1;
+                                            an->GetAlphaTextureBounds(texType, &rc);
+                                        }
+                                        if (rc.right > rc.left && rc.bottom > rc.top) {
+                                            const int tw = rc.right - rc.left;
+                                            const int th = rc.bottom - rc.top;
+                                            const UINT32 bpp = (texType == DWRITE_TEXTURE_CLEARTYPE_3x1) ? 3u : 1u;
+                                            std::vector<BYTE> tex(static_cast<size_t>(tw) * static_cast<size_t>(th) * bpp, 0);
+                                            if (SUCCEEDED(an->CreateAlphaTexture(texType, &rc, tex.data(), static_cast<UINT32>(tex.size())))) {
+                                                outH = th;
+                                                const int lastRow = th - 1;
+                                                for (int x = 0; x < tw; ++x) {
+                                                    const BYTE a = tex[(static_cast<size_t>(lastRow) * static_cast<size_t>(tw) + static_cast<size_t>(x)) * bpp];
+                                                    if (a == kNfdDotUnderlineAlpha) ++outDotPx;
+                                                    else if (a == 0) ++outGapPx;
+                                                }
+                                            }
+                                        }
+                                        an->Release();
+                                    };
+
+                                    int nfdDotPx = 0, nfdGapPx = 0, nfdH = 0;
+                                    inspectBottomDottedRow(runNfd, nfdDotPx, nfdGapPx, nfdH);
+
+                                    // Also verify a distinct pure-NFC run ("가나") produces ZERO underline dots
+                                    const wchar_t pureNfcStr[] = L"\xAC00\xB098";
+                                    UINT16 clPure[4]{}, giPure[8]{};
+                                    DWRITE_SHAPING_TEXT_PROPERTIES tpPure[4]{};
+                                    DWRITE_SHAPING_GLYPH_PROPERTIES gpPure[8]{};
+                                    UINT32 cntPure = 0;
+                                    int pureDotPx = 0, pureGapPx = 0, pureH = 0;
+                                    if (SUCCEEDED(analyzer->GetGlyphs(pureNfcStr, 2, face, FALSE, FALSE, &sa, L"ko-KR", nullptr, nullptr, nullptr, 0, 8, clPure, tpPure, giPure, gpPure, &cntPure)) && cntPure == 2) {
+                                        DWRITE_GLYPH_RUN runPure = runNfd;
+                                        runPure.glyphIndices = giPure;
+                                        inspectBottomDottedRow(runPure, pureDotPx, pureGapPx, pureH);
+                                    }
+
+                                    dwriteDottedOk = (nfdDotPx >= 8) && (nfdGapPx >= 8) && (pureDotPx == 0) && (nfdH > pureH);
+                                }
+                            }
+                        }
+                        if (face) face->Release();
+                        if (fnt)  fnt->Release();
+                        if (fam)  fam->Release();
+                    }
+                    if (analyzer) analyzer->Release();
+                    if (col)      col->Release();
+                    dwFac->Release();
+                }
+            }
+
+            pAct(FALSE);
+            pShut();
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetNfdRenderMode(origNfdMode);
+            sh.SetEnabled(origEnabled != 0);
+        }
+
+        CHECK(gdiMetricOk,    "Live GDI GetTextExtentPoint32W & GetTextExtentExPointW measure NFD Hangul at exact NFC width");
+        CHECK(gdiDottedOk,    "Live GDI ExtTextOutW renders subtle micro-dotted underline ONLY under NFD glyphs (zero under native NFC)");
+        CHECK(gdiNfcOnlyOk,   "Live GDI ExtTextOutW in nfc_only mode renders NFD pixel-identical to native NFC with no underline");
+        CHECK(uniscribeOk,    "Live Uniscribe ScriptShape shapes NFD Hangul to NFC glyph IDs with exact 1:N pwLogClust");
+        CHECK(dwriteShapeOk,  "Live DirectWrite IDWriteTextAnalyzer::GetGlyphs shapes NFD Hangul to NFC glyphs with exact 1:N clusterMap");
+        CHECK(dwriteDottedOk, "Live DirectWrite CreateGlyphRunAnalysis emits subtle kNfdDotUnderlineAlpha dotted underline beneath NFD glyphs");
+    }
+
+    // 4. 5-language i18n completeness & UI/Tray structural guards
+    {
+        const std::wstring prevLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[5] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        const char* keys[] = {
+            "nfd.render.off", "nfd.render.nfc_only", "nfd.render.nfc_dotted",
+            "nfd.clip.off", "nfd.clip.notify", "nfd.clip.auto",
+            "gui.sec.nfd", "gui.nfd.desc", "gui.lbl.nfd_render", "gui.footnote.nfd_render",
+            "gui.lbl.nfd_clip", "gui.footnote.nfd_clip",
+            "gui.nfd.preview.caption", "gui.nfd.preview.badge_nfd", "gui.nfd.preview.badge_nfc",
+            "gui.nfd.preview.note_off", "gui.nfd.preview.note_nfc_only", "gui.nfd.preview.note_dotted",
+            "menu.nfd_clip_normalize", "balloon.nfd_clip.title", "balloon.nfd_clip.msg",
+            "balloon.nfd_clip_auto.title", "balloon.nfd_clip_auto.msg",
+            "balloon.nfd_clip_done.title", "balloon.nfd_clip_done.msg"
+        };
+        bool i18nOk = true;
+        for (const wchar_t* lc : langs) {
+            i18n::SetLanguage(lc);
+            for (const char* k : keys) {
+                const std::wstring v = i18n::Tr(k);
+                if (v.empty() || v == std::wstring(k, k + std::strlen(k))) {
+                    printf("    [DIAG Test31] missing i18n key %ls:%s\n", lc, k);
+                    i18nOk = false;
+                }
+            }
+        }
+        i18n::SetLanguage(prevLang);
+        CHECK(i18nOk, "All 25 NFD rendering & clipboard i18n keys exist across all 5 languages (ko/en/ja/zh-cn/zh-tw)");
+
+        const std::wstring repoDir = GetExecutableDirectory() + L"\\..";
+        auto readUtf8File = [](const std::wstring& p) -> std::string {
+            std::ifstream f(p, std::ios::binary);
+            if (!f) return {};
+            return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        };
+        const std::string sx = readUtf8File(repoDir + L"\\src\\ui\\MainWindow.xaml");
+        const std::string sb = readUtf8File(repoDir + L"\\src\\ui\\TrayBackend.cpp");
+        const bool wiringOk =
+            sx.find("x:Name=\"CardNfdSettings\"") != std::string::npos &&
+            sx.find("x:Name=\"ComboNfdRenderMode\"") != std::string::npos &&
+            sx.find("x:Name=\"ComboClipboardNfdMode\"") != std::string::npos &&
+            sx.find("x:Name=\"LineNfdPreviewDots\"") != std::string::npos &&
+            sb.find("WM_CLIPBOARDUPDATE") != std::string::npos &&
+            sb.find("IsClipboardFormatAvailable(CF_HDROP)") != std::string::npos &&
+            sb.find("NIN_BALLOONUSERCLICK") != std::string::npos &&
+            sb.find("kCmdNormalizeClipNfd") != std::string::npos;
+        CHECK(wiringOk, "MainWindow Rendering tab NFD card & TrayBackend WM_CLIPBOARDUPDATE (CF_HDROP-safe) wiring verified");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -17165,6 +17622,7 @@ int main(int argc, char** argv) {
     TestInstallRestartDialogAndSaeotPerfMonitor();
     TestErrorNotificationDedupRedBadgeAndQuickExclude();
     TestSettingsUiConsolidationSoftRestartAndAutoUpdate();
+    TestTransparentNfdToNfcRenderingAndClipboard();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

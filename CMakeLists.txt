@@ -128,6 +128,8 @@ add_library(saeot_common STATIC
     src/common/saeot_diag.cpp
     src/common/saeot_diag_layout.h
     src/common/saeot_gdi_scaling.h
+    src/common/saeot_nfd.h
+    src/common/saeot_nfd.cpp
     src/common/saeot_i18n.h
     src/common/saeot_i18n.cpp
     src/common/saeot_i18n_ja.cpp

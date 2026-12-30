@@ -360,6 +360,12 @@ static bool WriteConfigSingleFile(
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
                 boostKey.c_str(), targetPath.c_str()) != FALSE);
             ok &= WriteIniUInt(L"Rendering", L"AutoGdiScaling", general->autoGdiScaling ? 1u : 0u, targetPath);
+            std::wstring nfdKey = NfdRenderModeToKey(general->nfdRenderMode);
+            ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdRenderMode",
+                nfdKey.c_str(), targetPath.c_str()) != FALSE);
+            std::wstring clipNfdKey = ClipboardNfdModeToKey(general->clipboardNfdMode);
+            ok &= (WritePrivateProfileStringW(L"Rendering", L"ClipboardNfdMode",
+                clipNfdKey.c_str(), targetPath.c_str()) != FALSE);
         }
 
         ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, targetPath);
@@ -428,6 +434,8 @@ bool LoadConfigFromIni(
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
         outGeneral->updateChannel     = kUpdateChannelRelease;
         outGeneral->autoGdiScaling    = true;
+        outGeneral->nfdRenderMode     = kNfdRenderNfcDotted;
+        outGeneral->clipboardNfdMode  = kClipboardNfdNotify;
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
         outGeneral->diagSideBySide    = false;
     }
@@ -465,6 +473,18 @@ bool LoadConfigFromIni(
             outGeneral->chromiumBoostMode = parsedBoost;
         }
         outGeneral->autoGdiScaling = (GetPrivateProfileIntW(L"Rendering", L"AutoGdiScaling", 1, iniPath.c_str()) != 0);
+        wchar_t nfdBuf[64]{};
+        GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc_dotted", nfdBuf, 64, iniPath.c_str());
+        SaeotNfdRenderMode parsedNfd = kNfdRenderNfcDotted;
+        if (ParseNfdRenderMode(nfdBuf, parsedNfd)) {
+            outGeneral->nfdRenderMode = parsedNfd;
+        }
+        wchar_t clipNfdBuf[64]{};
+        GetPrivateProfileStringW(L"Rendering", L"ClipboardNfdMode", L"notify", clipNfdBuf, 64, iniPath.c_str());
+        SaeotClipboardNfdMode parsedClipNfd = kClipboardNfdNotify;
+        if (ParseClipboardNfdMode(clipNfdBuf, parsedClipNfd)) {
+            outGeneral->clipboardNfdMode = parsedClipNfd;
+        }
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kDefaultPreset, iniPath.c_str());
@@ -608,6 +628,128 @@ bool SaveAutoGdiScalingToIni(bool enabled) {
     FlushWin32IniCache(userPath);
     FlushWin32IniCache(sysPath);
     return ok1 || ok2;
+}
+
+bool ParseNfdRenderMode(const std::wstring& raw, SaeotNfdRenderMode& outMode) {
+    std::wstring s;
+    s.reserve(raw.size());
+    for (wchar_t ch : raw) {
+        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    if (s == L"off" || s == L"0" || s == L"false" || s == L"none") {
+        outMode = kNfdRenderOff;
+        return true;
+    }
+    if (s == L"nfc" || s == L"nfc_only" || s == L"plain" || s == L"1") {
+        outMode = kNfdRenderNfcOnly;
+        return true;
+    }
+    if (s == L"nfc_dotted" || s == L"dotted" || s == L"underline" || s == L"on" || s == L"default" || s == L"2") {
+        outMode = kNfdRenderNfcDotted;
+        return true;
+    }
+    return false;
+}
+
+std::wstring NfdRenderModeToKey(SaeotNfdRenderMode mode) {
+    switch (mode) {
+        case kNfdRenderOff:     return L"off";
+        case kNfdRenderNfcOnly: return L"nfc";
+        default:                return L"nfc_dotted";
+    }
+}
+
+std::wstring NfdRenderModeToName(SaeotNfdRenderMode mode) {
+    switch (mode) {
+        case kNfdRenderOff:     return i18n::Tr("nfd.render.off");
+        case kNfdRenderNfcOnly: return i18n::Tr("nfd.render.nfc_only");
+        default:                return i18n::Tr("nfd.render.nfc_dotted");
+    }
+}
+
+bool SaveNfdRenderModeToIni(SaeotNfdRenderMode mode) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring key = NfdRenderModeToKey(mode);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = (WritePrivateProfileStringW(L"Rendering", L"NfdRenderMode", key.c_str(), userPath.c_str()) != FALSE);
+    bool ok2 = (WritePrivateProfileStringW(L"Rendering", L"NfdRenderMode", key.c_str(), sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+SaeotNfdRenderMode LoadNfdRenderModeFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return kNfdRenderNfcDotted;
+    }
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc_dotted", buf, 64, path.c_str());
+    SaeotNfdRenderMode parsed = kNfdRenderNfcDotted;
+    return ParseNfdRenderMode(buf, parsed) ? parsed : kNfdRenderNfcDotted;
+}
+
+bool ParseClipboardNfdMode(const std::wstring& raw, SaeotClipboardNfdMode& outMode) {
+    std::wstring s;
+    s.reserve(raw.size());
+    for (wchar_t ch : raw) {
+        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    if (s == L"off" || s == L"0" || s == L"false" || s == L"none") {
+        outMode = kClipboardNfdOff;
+        return true;
+    }
+    if (s == L"notify" || s == L"prompt" || s == L"on" || s == L"default" || s == L"1") {
+        outMode = kClipboardNfdNotify;
+        return true;
+    }
+    if (s == L"auto" || s == L"automatic" || s == L"2") {
+        outMode = kClipboardNfdAuto;
+        return true;
+    }
+    return false;
+}
+
+std::wstring ClipboardNfdModeToKey(SaeotClipboardNfdMode mode) {
+    switch (mode) {
+        case kClipboardNfdOff:  return L"off";
+        case kClipboardNfdAuto: return L"auto";
+        default:                return L"notify";
+    }
+}
+
+std::wstring ClipboardNfdModeToName(SaeotClipboardNfdMode mode) {
+    switch (mode) {
+        case kClipboardNfdOff:  return i18n::Tr("nfd.clip.off");
+        case kClipboardNfdAuto: return i18n::Tr("nfd.clip.auto");
+        default:                return i18n::Tr("nfd.clip.notify");
+    }
+}
+
+bool SaveClipboardNfdModeToIni(SaeotClipboardNfdMode mode) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring key = ClipboardNfdModeToKey(mode);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = (WritePrivateProfileStringW(L"Rendering", L"ClipboardNfdMode", key.c_str(), userPath.c_str()) != FALSE);
+    bool ok2 = (WritePrivateProfileStringW(L"Rendering", L"ClipboardNfdMode", key.c_str(), sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+SaeotClipboardNfdMode LoadClipboardNfdModeFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return kClipboardNfdNotify;
+    }
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"Rendering", L"ClipboardNfdMode", L"notify", buf, 64, path.c_str());
+    SaeotClipboardNfdMode parsed = kClipboardNfdNotify;
+    return ParseClipboardNfdMode(buf, parsed) ? parsed : kClipboardNfdNotify;
 }
 
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
@@ -808,9 +950,11 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         std::vector<std::wstring> exclusions;
         SaeotGeneralSettings gen{};
         LoadConfigFromIni(GetDefaultConfigPath(), existing, &exclusions, &gen);
-        // Reset Chromium rendering boost mode & AutoGdiScaling alongside font rendering defaults while preserving language/UI/channel/exclusions
+        // Reset Chromium rendering boost mode, AutoGdiScaling & NFD modes alongside font rendering defaults while preserving language/UI/channel/exclusions
         gen.chromiumBoostMode = kChromiumBoostOff;
         gen.autoGdiScaling    = true;
+        gen.nfdRenderMode     = kNfdRenderNfcDotted;
+        gen.clipboardNfdMode  = kClipboardNfdNotify;
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;

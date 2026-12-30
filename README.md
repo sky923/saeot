@@ -58,18 +58,22 @@ flowchart LR
 | Area | Highlights |
 |---|---|
 | **Zero-Dependency Native Builds** | Windows 10 (1809+/22H2) & Windows 11 (`x64`, `x86`, `ARM64`), static `/MT` CRT — **0 external DLLs**, **0 OS file edits**. |
-| **Full-Stack Font Rendering** | GDI (up to 8K `16384×2048`), Uniscribe, DirectWrite (`dwrite`/`DWriteCore`), Direct2D, GDI+ (`PARGB`), visible `conhost.exe`, interactive MSI dialogs, and legacy Win32 titlebars. |
-| **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with missing-region fallbacks, in-app copy/paste, and cycle blocking. |
+| **Full-Stack Font Rendering** | GDI (up to 8K `16384×2048`), Uniscribe, DirectWrite (`dwrite`/`DWriteCore`), Direct2D, GDI+ (`PARGB`), Java Swing/JBR (`freetype.dll`), visible `conhost.exe`, interactive MSI dialogs, and legacy Win32 titlebars. |
+| **Transparent NFD → NFC & Clipboard** | Renders decomposed NFD scripts (Hangul Jamo, Japanese Kana, Vietnamese/European combining marks) as composed NFC without mutating text/paths, with subtle **micro-dotted underline** on NFD-origin glyphs (default ON) and **clipboard NFD detection/conversion** (default Notify, `CF_HDROP`-safe). |
+| **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with `*` replacement badges, missing-region fallbacks, in-app copy/paste, and cycle blocking. |
 | **Color Emoji & Platform Symbols** | `COLRv1`/`sbix`/`CBDT` color emoji (ZWJ, skin tones, keycaps) plus **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo, Tux) while active — preserved under Font Substitution. |
 | **HiDPI Titlebars & Shell Icons** | 0px DWM alignment (`100%–600%` DPI, 11 border styles), 1:1 drag tracking, animation-synced DWM handoff, and per-size shortcut arrow / UAC shield icon customization. |
 | **macOS Keyboard Input *(Experimental)*** | 3-tab UI (**Special Characters** · **Subword Navigation** · **Compatibility**): opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (1-tap dead keys, optional Google Docs PNG fallback default OFF), subword (`CamelCase`/symbol) move & delete, unified exclusion toggles/notes & read-only anti-cheat/game catalog. |
-| **Controls & Auto-Updater** | System theme-colored WinUI 3 settings UI with scroll-depth separation, Grayscale/LCD/Aliased modes, hinting, subpixel phases, EBDT/`gasp` & optional Hanja `glyf` mirrors (`chromium-boost`), 5 built-in languages, and SHA-256 `release`/`beta` updater. |
+| **Controls, Monitor & Auto-Updater** | System theme-colored WinUI 3 UI with always-on scroll depth, unified **Diagnostics & Logs** (Logs · saeot-only Performance Monitor · EBDT), **General** auto-check updates (`release`/`beta` SHA-256), tray red `!` unread-error badge, and 5 built-in languages. |
 | **7-Layer Safety & 0.001s Rollback** | `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation, SEH circuit breaker, plain-language error inspector, and **`Ctrl+Alt+Shift+F12`** instant rollback. |
 
 ### WinUI 3 Live Settings Window
 
 <p align="center">
   <img src="docs-site/assets/settings-en.png" alt="saeot WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/nfd-en.png" alt="saeot WinUI 3 — Transparent NFD to NFC Rendering & Clipboard NFD Detection" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
@@ -84,7 +88,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.12.3-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.15.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
@@ -94,7 +98,7 @@ Download `saeot-v2.12.3-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [
 | **Interactive Install** | `saeot-*-setup.exe` | UAC → User Terms → target folder (default `C:\Program Files\saeot`) → auto-start |
 | **Silent Install** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | Unattended install (shows and auto-accepts User Terms) |
 | **Clean Uninstall** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | Prompts to delete or keep `.ini` settings; flags skip the prompt |
-| **CLI Control** | `saeot_cli status [--brief \| --font <name>]` · `fontsub` · `system` · `macinput` · `upgrade` | Diagnostics, font tracer, shell icons, channel switch (`release`/`beta`), SHA-256 upgrade |
+| **CLI Control** | `saeot_cli status [--brief \| --font <name>]` · `nfd-render` · `nfd-clipboard` · `fontsub` · `system` · `macinput` · `upgrade` | Diagnostics, NFD→NFC & clipboard modes, font tracer, shell icons, channel switch (`release`/`beta`), SHA-256 upgrade |
 | **Instant Rollback** | `Ctrl + Alt + Shift + F12` | Restores native ClearType in `0.001s` |
 | **Manual Uninstall** | [Step-by-Step Guide](docs/04-safety-and-recovery.md#manual-uninstall) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | Restore Task Scheduler, registry, and remove all files using Windows tools only |
 
@@ -111,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release + installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run 224-item test suite [Standard user]
+# 4. Run 269-item test suite [Standard user]
 .\dist\x64\saeot_tests.exe
 
 # 5. Register auto-start / full uninstall [Administrator recommended]

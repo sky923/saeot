@@ -11,7 +11,7 @@
 
 **Quick Index**
 - **Security & Trust**: [1. SmartScreen / AV](#1-why-does-windows-smartscreen-or-my-antivirus-warn-about-saeot) · [1-1. Smart App Control](#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do) · [2. Admin UAC](#2-why-does-the-installer-ask-for-administrator-privileges) · [3. Anti-Cheat](#3-is-saeot-safe-to-use-with-anti-cheat-games-vanguard-easyanticheat-battleye-faceit) · [4. Privacy & Telemetry](#4-does-saeot-collect-telemetry-or-connect-to-the-internet)
-- **Rendering & Compatibility**: [5. vs. MacType](#5-how-is-saeot-different-from-mactype) · [6. Chrome/Edge vs Firefox](#6-why-do-chrome--edge-web-pages-behave-differently-from-firefox) · [7. Modern WinUI Apps](#7-does-saeot-work-with-modern-windows-11-apps-winui-2--winui-3--explorer-notepad-terminal-settings-store) · [8. 6K/8K & DPI](#8-what-resolutions-dpi-scales-and-monitors-are-supported) · [9. conhost & Raster Fonts](#9-does-saeot-support-legacy-conhostexe-cmdpwsh-and-raster-fonts-terminal) · [10. ARM64](#10-does-saeot-work-on-windows-11-arm64-snapdragon-x-etc)
+- **Rendering & Compatibility**: [5. vs. MacType](#5-how-is-saeot-different-from-mactype) · [6. Chrome/Edge vs Firefox](#6-why-do-chrome--edge-web-pages-behave-differently-from-firefox) · [7. Modern WinUI Apps](#7-does-saeot-work-with-modern-windows-11-apps-winui-2--winui-3--explorer-notepad-terminal-settings-store) · [8. 6K/8K & DPI](#8-what-resolutions-dpi-scales-and-monitors-are-supported) · [9. conhost & Raster Fonts](#9-does-saeot-support-legacy-conhostexe-cmdpwsh-and-raster-fonts-terminal) · [10. ARM64](#10-does-saeot-work-on-windows-11-arm64-snapdragon-x-etc) · [10-1. NFD → NFC Display & Clipboard](#10-1-how-does-transparent-nfd--nfc-rendering-and-clipboard-nfd-detection-work)
 - **Performance & Recovery**: [11. CPU & RAM](#11-how-much-cpu-and-ram-does-saeot-use) · [12. App Exclusions / Crashes](#12-what-if-a-specific-app-looks-wrong-or-crashes) · [13. Pause & Uninstall](#13-how-do-i-pause-or-completely-uninstall-saeot) · [14. Manual Uninstall](#14-how-do-i-manually-uninstall-saeot-installed-or-built-from-source--registered-without-using-the-uninstaller-or-saeot_cli) · [15. macOS Keyboard Input](#15-how-does-the-experimental-macos-keyboard-input-feature-work-and-is-it-safe-with-games--anti-cheat)
 
 ### Security, Trust & Antivirus
@@ -89,16 +89,21 @@ Yes. `saeot` attaches only to visible `ConsoleWindowClass` windows (skipping hea
 #### 10. Does `saeot` work on Windows 11 ARM64 (Snapdragon X, etc.)?
 Native ARM64 inline hooks are built and packaged in CI, but **physical ARM64 verification is still pending**. Report field results on GitHub Issues.
 
+#### 10-1. How does Transparent NFD → NFC rendering and Clipboard NFD detection work?
+Decomposed Unicode (NFD) strings from cross-platform files or messages (Hangul Jamo, Japanese Kana Dakuten/Handakuten, Vietnamese/European combining marks) are rendered visually as composed NFC across **DirectWrite, Uniscribe, GDI, and GDI+** without modifying underlying filenames, paths, or document buffers.
+- **Micro-Dotted Underline (default ON)**: Draws a subtle text-colored dotted underline beneath NFD-origin glyphs only, distinguishing them from native NFC. Switch to *NFC only* or *Off* under **Settings → Rendering** (or `saeot_cli nfd-render`).
+- **Clipboard NFD Detection (default ON — Notify)**: Alerts you when copied text contains NFD so you can convert it to NFC with one click (or switch to *Auto-convert*). File copies (`CF_HDROP`) are strictly ignored so filenames remain intact.
+
 ---
 
 ### Performance, Troubleshooting & Recovery
 
 #### 11. How much CPU and RAM does `saeot` use?
 - **Idle CPU**: `< 0.1%` (`SetWinEventHook` + 500ms delta sweep).
-- **RAM**: A few MB for service/tray, bounded per-process LRU cache (`4,096` glyphs), zero-copy font file mapping.
+- **RAM**: A few MB for service/tray, bounded per-process LRU cache (`4,096` glyphs), zero-copy font file mapping. Inspect live saeot-only CPU, GPU, memory, and I/O under **Settings → Diagnostics & Logs → Performance**.
 
 #### 12. What if a specific app looks wrong or crashes?
-1. Open Settings → **Diagnostic Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) for plain-language error codes.
+1. Open Settings → **Diagnostics & Logs → Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) for plain-language error codes and one-click Quick Actions to exclude affected apps. Unread errors overlay a red `!` badge on the crisp tray icon.
 2. Open Settings → **Rendering & Preview → Compatibility** to add the app (with an optional note and quick enable/disable toggle) — saved to `[ExcludeProcesses]` in `saeot.ini`.
 3. Hook exceptions trigger a per-process **SEH circuit breaker**, preventing crashes and reverting that app to native rendering.
 4. Report issues with relevant `saeot_errors.jsonl` lines on GitHub Issues.
@@ -138,7 +143,7 @@ Full guide & PowerShell script: [docs/04-safety-and-recovery.md](docs/04-safety-
 
 **빠른 목차**
 - **보안 · 신뢰**: [1. SmartScreen / 백신](#1-windows-smartscreen이나-백신에서-경고가-뜨는-이유는-무엇인가요) · [1-1. 스마트 앱 컨트롤](#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요) · [2. 관리자 권한](#2-설치-시-관리자-권한uac이-필요한-이유는-무엇인가요) · [3. 안티치트](#3-안티치트vanguard-easyanticheat-battleye-faceit-등가-있는-게임과-함께-써도-안전한가요) · [4. 개인정보 · 텔레메트리](#4-외부로-데이터를-전송하거나-텔레메트리를-수집하나요)
-- **렌더링 · 호환성**: [5. MacType 비교](#5-기존-mactype과-어떤-점이-다른가요) · [6. Chrome/Edge vs Firefox](#6-chrome--edge-본문과-firefox의-적용-방식이-다른-이유는-무엇인가요) · [7. WinUI 최신 앱](#7-탐색기메모장설정스토어-같은-windows-11-최신-앱winui-2--winui-3도-지원하나요) · [8. 6K/8K · DPI](#8-어떤-해상도와-dpi-배율까지-지원하나요) · [9. conhost · 래스터 폰트](#9-conhostexe의-raster-fontsterminal에서도-한글과-이모지가-나오나요) · [10. ARM64](#10-arm64snapdragon-x-등에서도-동작하나요)
+- **렌더링 · 호환성**: [5. MacType 비교](#5-기존-mactype과-어떤-점이-다른가요) · [6. Chrome/Edge vs Firefox](#6-chrome--edge-본문과-firefox의-적용-방식이-다른-이유는-무엇인가요) · [7. WinUI 최신 앱](#7-탐색기메모장설정스토어-같은-windows-11-최신-앱winui-2--winui-3도-지원하나요) · [8. 6K/8K · DPI](#8-어떤-해상도와-dpi-배율까지-지원하나요) · [9. conhost · 래스터 폰트](#9-conhostexe의-raster-fontsterminal에서도-한글과-이모지가-나오나요) · [10. ARM64](#10-arm64snapdragon-x-등에서도-동작하나요) · [10-1. NFD → NFC 표시 · 클립보드](#10-1-nfd--nfc-투명-렌더링과-클립보드-nfd-감지는-어떻게-동작하나요)
 - **성능 · 복구**: [11. CPU · 메모리](#11-cpu와-메모리-사용량은-어느-정도인가요) · [12. 앱 제외 · 오류](#12-특정-프로그램에서-글자가-깨지거나-오류가-나면-어떻게-하나요) · [13. 중지 · 완전 제거](#13-즉시-끄거나-흔적-없이-완전히-제거하려면-어떻게-하나요) · [14. 수동 완전 제거](#14-새옷-설치-또는-직접-빌드-후-등록한-상태에서-언인스톨러saeot_cli-없이-수동으로-완전-제거하려면-어떻게-하나요) · [15. macOS 키 입력](#15-실험적-기능인-macos-키-입력-지원은-어떻게-동작하며-게임안티치트에서-안전한가요)
 
 ### 보안 · 신뢰 · 백신
@@ -210,16 +215,21 @@ Chrome·Edge 렌더러는 커널 **CIG(`MicrosoftSignedOnly`)**로 미서명 DLL
 #### 10. ARM64(Snapdragon X 등)에서도 동작하나요?
 자체 ARM64 인라인 훅이 포함되어 CI에서 빌드·패키징되지만, **실기기 검증은 진행 중**입니다. 테스트 결과는 GitHub Issues로 공유해 주세요.
 
+#### 10-1. NFD → NFC 투명 렌더링과 클립보드 NFD 감지는 어떻게 동작하나요?
+타 OS에서 온 파일명·문서·메시지의 NFD 자모·결합문자(한글 자모, 일본어 탁점/반탁점, 베트남어·유럽어 결합 기호)를 원본 파일명이나 앱 버퍼 수정 없이 **DirectWrite·Uniscribe·GDI·GDI+** 전 계층에서 NFC 완성형처럼 렌더링합니다.
+- **미세 점선 밑줄 (기본 켜짐)**: 원본이 NFD인 글자 아래에만 글자색을 따르는 얇은 점선 밑줄을 그려 순정 NFC와 자연스럽게 구분합니다. 설정 **렌더링** 탭 또는 `saeot_cli nfd-render`에서 *NFC만 표시*·*끄기*로 전환할 수 있습니다.
+- **클립보드 NFD 감지 (기본 켜짐 · 알림)**: NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 알림을 표시합니다(*자동 변환* 선택 가능). 파일 복사(`CF_HDROP`)는 건드리지 않아 파일 경로가 안전합니다.
+
 ---
 
 ### 성능 · 문제 해결 · 완전 복구
 
 #### 11. CPU와 메모리 사용량은 어느 정도인가요?
 - **유휴 CPU**: `0.1%` 미만(`SetWinEventHook` + 500ms 델타 스윕).
-- **메모리**: 서비스/트레이 수 MB, 프로세스당 유한 LRU 캐시(`4,096`개), 대용량 폰트 제로카피 매핑.
+- **메모리**: 서비스/트레이 수 MB, 프로세스당 유한 LRU 캐시(`4,096`개), 대용량 폰트 제로카피 매핑. 설정 **진단 · 로그 → 성능** 탭에서 새옷 전용 실시간 CPU·GPU·메모리·I/O 그래프와 `saeot 프로세스`를 확인할 수 있습니다.
 
 #### 12. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
-1. 설정 창 **[진단 로그...]**(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)에서 오류 해설을 확인합니다.
+1. 설정 창 **진단 · 로그 → 로그**(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)에서 오류 해설과 원클릭 예외 추가(빠른 조치)를 확인합니다. 미확인 오류는 선명한 트레이 아이콘 위에 붉은 `!` 배지로 표시됩니다.
 2. 설정 창 **렌더링·미리보기 → 호환성** 탭에서 실행 파일을 예외 목록에 추가합니다(선택 코멘트 및 토글 지원 · `saeot.ini` `[ExcludeProcesses]`에 저장).
 3. 훅 예외 시 **SEH 서킷 브레이커**가 크래시를 막고 해당 앱만 순정 폰트로 전환합니다.
 4. 관련 로그를 GitHub Issues에 제보해 주세요.
