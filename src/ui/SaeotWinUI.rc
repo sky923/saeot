@@ -19,12 +19,12 @@ BEGIN
         BLOCK "041204b0"
         BEGIN
             VALUE "CompanyName",      "saeot"
-            VALUE "FileDescription",  "새옷 (saeot)"
+            VALUE "FileDescription",  "새옷 (Saeot)"
             VALUE "FileVersion",      SAEOT_RC_FILEVERSION_STR
             VALUE "InternalName",     "saeot_tray"
             VALUE "LegalCopyright",   "Copyright (c) saeot Contributors"
             VALUE "OriginalFilename", "saeot_tray.exe"
-            VALUE "ProductName",      "새옷 (saeot)"
+            VALUE "ProductName",      "새옷 (Saeot)"
             VALUE "ProductVersion",   SAEOT_RC_PRODUCTVER_STR
         END
     END

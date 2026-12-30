@@ -294,7 +294,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
             <span class="term-num">06</span>
             <div>
               <h3 data-i18n="dl.manual.6.t">레지스트리 · PATH · 바로가기 삭제</h3>
-              <p data-i18n="dl.manual.6.d"><code>HKCU\Software\saeot</code>, <code>AppUserModelId\saeot.Desktop</code> 및 설치 키(<code>HKLM\SOFTWARE\saeot</code>, <code>Uninstall\saeot</code>, <code>App Paths\saeot_cli.exe</code>, 셸 아이콘 <code>29</code>/<code>77</code>)를 삭제합니다. <code>Path</code>에서 설치/<code>dist</code> 경로를 빼고 시작 메뉴 <code>새옷 (saeot).lnk</code>를 삭제합니다.</p>
+              <p data-i18n="dl.manual.6.d"><code>HKCU\Software\saeot</code>, <code>AppUserModelId\saeot.Desktop</code> 및 설치 키(<code>HKLM\SOFTWARE\saeot</code>, <code>Uninstall\saeot</code>, <code>App Paths\saeot_cli.exe</code>, 셸 아이콘 <code>29</code>/<code>77</code>)를 삭제합니다. <code>Path</code>에서 설치/<code>dist</code> 경로를 빼고 시작 메뉴 <code>새옷 (Saeot).lnk</code>를 삭제합니다.</p>
             </div>
           </article>
 
@@ -452,7 +452,7 @@ foreach ($envKey in 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Envi
   $joined = $parts -join ';'
   if ($joined -ne $curPath) { Set-ItemProperty $envKey -Name 'Path' -Value $joined -Type ExpandString }
 }
-Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk" -Force -ErrorAction SilentlyContinue
+Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (Saeot).lnk" -Force -ErrorAction SilentlyContinue
 
 # 7. Delete install, data/cache, temp &amp; optional build/source folders
 $dirsToDelete = @($InstallDir, "$env:ProgramData\saeot", "$env:LOCALAPPDATA\saeot", "$env:TEMP\saeot-upgrade")

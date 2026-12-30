@@ -24,7 +24,7 @@
             </Grid.ColumnDefinitions>
             <Image x:Name="SetupTitleBrandIcon" Grid.Column="0" Width="22" Height="22"
                    Stretch="Uniform" VerticalAlignment="Center" UseLayoutRounding="True" />
-            <TextBlock x:Name="LblWindowTitle" Grid.Column="1" Text="새옷 (saeot) Setup" FontWeight="SemiBold" FontSize="12.5"
+            <TextBlock x:Name="LblWindowTitle" Grid.Column="1" Text="Saeot Setup" FontWeight="SemiBold" FontSize="12.5"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </Grid>
 

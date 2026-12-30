@@ -806,7 +806,7 @@ std::wstring GetStartMenuShortcutPath() {
     PWSTR p = nullptr;
     std::wstring res;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &p)) && p) {
-        res = std::wstring(p) + L"\\새옷 (saeot).lnk";
+        res = std::wstring(p) + L"\\새옷 (Saeot).lnk";
         CoTaskMemFree(p);
     }
     return res;
@@ -816,13 +816,17 @@ void CreateStartMenuShortcut(const std::wstring& installDir) {
     std::wstring lnkPath = GetStartMenuShortcutPath();
     if (lnkPath.empty()) return;
 
+    // Remove any existing shortcut first so NTFS updates legacy lowercase "새옷 (saeot).lnk"
+    // to the canonical capitalized "새옷 (Saeot).lnk" filename on in-place upgrades.
+    DeleteFileW(lnkPath.c_str());
+
     IShellLinkW* psl = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&psl))) && psl) {
         std::wstring target = installDir + L"\\saeot_tray.exe";
         psl->SetPath(target.c_str());
         psl->SetArguments(L"--preview");
         psl->SetWorkingDirectory(installDir.c_str());
-        psl->SetDescription(L"새옷 (saeot) — macOS Font & Color Emoji Engine");
+        psl->SetDescription(L"새옷 (Saeot) — macOS Font & Color Emoji Engine");
         psl->SetIconLocation(target.c_str(), 0);
 
         IPersistFile* ppf = nullptr;
@@ -861,7 +865,7 @@ void RegisterSystemInstallMetadata(const std::wstring& installDir, uint64_t tota
     HKEY hUninst = nullptr;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot",
             0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hUninst, nullptr) == ERROR_SUCCESS) {
-        setSz(hUninst, L"DisplayName", kAppIsBetaBuild ? L"새옷 (saeot) [Beta]" : L"새옷 (saeot)");
+        setSz(hUninst, L"DisplayName", kAppIsBetaBuild ? L"새옷 (Saeot) [Beta]" : L"새옷 (Saeot)");
         setSz(hUninst, L"DisplayVersion", kAppVersionW);
         setSz(hUninst, L"Publisher", L"saeot");
         setSz(hUninst, L"URLInfoAbout", L"https://sky923.github.io/saeot/");
@@ -910,7 +914,7 @@ void RemoveSystemInstallMetadata(const std::wstring& installDir) {
     if (!lnk.empty()) DeleteFileW(lnk.c_str());
     PWSTR userPrograms = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &userPrograms)) && userPrograms) {
-        std::wstring userLnk = std::wstring(userPrograms) + L"\\새옷 (saeot).lnk";
+        std::wstring userLnk = std::wstring(userPrograms) + L"\\새옷 (Saeot).lnk";
         DeleteFileW(userLnk.c_str());
         CoTaskMemFree(userPrograms);
     }

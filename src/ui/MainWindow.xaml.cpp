@@ -1548,6 +1548,9 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(ToggleIgnoreEbdt(), 2);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
         Grid::SetRow(PanelQuickEbdt(), 3);      Grid::SetColumn(PanelQuickEbdt(), 0);
         Grid::SetRow(PanelAutoGdiScaling(), 4); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 1);
+        if (PanelApplyToTray()) {
+            Grid::SetRow(PanelApplyToTray(), 5); Grid::SetColumn(PanelApplyToTray(), 0); Grid::SetColumnSpan(PanelApplyToTray(), 1);
+        }
 
         if (ColNfdRight() && GridNfdOptions()) {
             ColNfdRight().Width(zeroLen);
@@ -1568,6 +1571,9 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(ToggleIgnoreEbdt(), 1);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
         Grid::SetRow(PanelQuickEbdt(), 1);      Grid::SetColumn(PanelQuickEbdt(), 1);
         Grid::SetRow(PanelAutoGdiScaling(), 2); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 2);
+        if (PanelApplyToTray()) {
+            Grid::SetRow(PanelApplyToTray(), 3); Grid::SetColumn(PanelApplyToTray(), 0); Grid::SetColumnSpan(PanelApplyToTray(), 2);
+        }
 
         if (ColNfdRight() && GridNfdOptions()) {
             ColNfdRight().Width(starLen);
@@ -2124,28 +2130,19 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
         }
     }
 
-    // Antigravity-style multi-stop scroll-depth fade + drop-shadow scrims
+    // Antigravity-style uniform edge depth shadows (single layer per edge — never stacked on scroll)
     const Color shadowInk = isDark ? Color{ 255, 4, 6, 10 } : Color{ 255, 15, 23, 42 };
 
-    const Color top0 = BlendRgb(viewportBg, shadowInk, isDark ? 0.60 : 0.14);
-    const Color top1 = BlendRgb(viewportBg, shadowInk, isDark ? 0.28 : 0.06);
     if (ViewportTopScrollShadow()) {
-        ViewportTopScrollShadow().Background(MakeVerticalGradient({
-            { 0.00, Color{ static_cast<uint8_t>(isDark ? 250 : 244), top0.R, top0.G, top0.B } },
-            { 0.24, Color{ static_cast<uint8_t>(isDark ? 204 : 184), top1.R, top1.G, top1.B } },
-            { 0.58, Color{ static_cast<uint8_t>(isDark ? 92  : 74),  viewportBg.R, viewportBg.G, viewportBg.B } },
-            { 1.00, Color{ 0, viewportBg.R, viewportBg.G, viewportBg.B } },
-        }));
+        ViewportTopScrollShadow().Opacity(0.0);
+        ViewportTopScrollShadow().Visibility(Visibility::Collapsed);
     }
 
-    const Color bot0 = BlendRgb(viewportBg, shadowInk, isDark ? 0.54 : 0.12);
-    const Color bot1 = BlendRgb(viewportBg, shadowInk, isDark ? 0.24 : 0.05);
     auto makeBottomBrush = [&]() {
         return MakeVerticalGradient({
-            { 0.00, Color{ 0, viewportBg.R, viewportBg.G, viewportBg.B } },
-            { 0.42, Color{ static_cast<uint8_t>(isDark ? 88  : 68),  viewportBg.R, viewportBg.G, viewportBg.B } },
-            { 0.78, Color{ static_cast<uint8_t>(isDark ? 196 : 176), bot1.R, bot1.G, bot1.B } },
-            { 1.00, Color{ static_cast<uint8_t>(isDark ? 246 : 238), bot0.R, bot0.G, bot0.B } },
+            { 0.00, Color{ 0, shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 0.58, Color{ static_cast<uint8_t>(isDark ? 44  : 14), shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 1.00, Color{ static_cast<uint8_t>(isDark ? 116 : 36), shadowInk.R, shadowInk.G, shadowInk.B } },
         });
     };
     for (auto const& bs : {
@@ -2281,24 +2278,17 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
         if (bs && bs != activeBottom) bs.Opacity(0.0);
     }
 
-    // Keep content viewport depth shadows always visible at a clean resting elevation,
-    // smoothly deepening as the user scrolls content beneath the top/bottom edges.
-    constexpr double kAlwaysOnBottomShadowOpacity = 0.58;
-    if (!activeSv) {
-        if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(0.0);
-        if (activeBottom) activeBottom.Opacity(kAlwaysOnBottomShadowOpacity);
-        return;
+    // Keep content viewport edge shadows cleanly uniform at all scroll offsets — never stack
+    // a second darkening overlay over ViewportTopDepthShadow or jump bottom opacity on scroll.
+    constexpr double kAlwaysOnBottomShadowOpacity = 1.0;
+    if (ViewportTopScrollShadow()) {
+        ViewportTopScrollShadow().Opacity(0.0);
+        ViewportTopScrollShadow().Visibility(Visibility::Collapsed);
     }
-
-    const double vOff = activeSv.VerticalOffset();
-    const double sMax = activeSv.ScrollableHeight();
-    const double topOp = (sMax > 1.0 && vOff > 0.5) ? std::clamp(vOff / 24.0, 0.0, 1.0) : 0.0;
-    const double rem   = std::max(0.0, sMax - vOff);
-    const double extraBot = (sMax > 1.0 && rem > 1.0) ? std::clamp(rem / 24.0, 0.0, 1.0) : 0.0;
-    const double botOp = kAlwaysOnBottomShadowOpacity + (1.0 - kAlwaysOnBottomShadowOpacity) * extraBot;
-
-    if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(topOp);
-    if (activeBottom) activeBottom.Opacity(botOp);
+    if (activeBottom) {
+        activeBottom.Opacity(kAlwaysOnBottomShadowOpacity);
+    }
+    (void)activeSv;
 }
 
 void MainWindow::ScheduleScrollDepthShadowUpdate() {
@@ -2321,7 +2311,7 @@ void MainWindow::RefreshLocalization() {
     m_syncingUi = true;
 
     Title(W2H(BuildMainWindowTitle()));
-    const std::wstring brandName = i18n::Tr("app.toast.brand");
+    const std::wstring brandName = (i18n::GetActiveLanguageCode() == L"ko") ? L"새옷" : L"Saeot";
     TitleBarAppName().Text(W2H(brandName));
     ToolTipService::SetToolTip(TitleBarBrandIcon(), box_value(W2H(brandName)));
     ToolTipService::SetToolTip(TitleBarAppName(),   box_value(W2H(brandName)));

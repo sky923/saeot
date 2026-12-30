@@ -277,7 +277,7 @@
     "dl.manual.5.t": "清理 Firefox / Gecko 配置（如使用）",
     "dl.manual.5.d": "在配置目录的 <code>chrome\\userContent.css</code> 与 <code>user.js</code> 中仅删除 <code>SAEOT-SYMBOLS-BEGIN</code>…<code>END</code> 标记块；文件为空可直接删除。",
     "dl.manual.6.t": "删除注册表、PATH 与快捷方式",
-    "dl.manual.6.d": "删除 <code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code> 及安装键（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、Shell Icons <code>29</code>/<code>77</code>）。从 <code>Path</code> 移除安装/<code>dist</code> 路径，并删除开始菜单 <code>새옷 (saeot).lnk</code>。",
+    "dl.manual.6.d": "删除 <code>HKCU\\Software\\saeot</code>、<code>AppUserModelId\\saeot.Desktop</code> 及安装键（<code>HKLM\\SOFTWARE\\saeot</code>、<code>Uninstall\\saeot</code>、<code>App Paths\\saeot_cli.exe</code>、Shell Icons <code>29</code>/<code>77</code>）。从 <code>Path</code> 移除安装/<code>dist</code> 路径，并删除开始菜单 <code>새옷 (Saeot).lnk</code>。",
     "dl.manual.7.t": "删除目录并重启",
     "dl.manual.7.d": "<p>删除以下目录并<strong>重启</strong>。若 <code>saeot_hook*.dll</code> 被占用，请先完成第 1–6 步并重启后再删。</p><ul><li><strong>通用：</strong><code>C:\\ProgramData\\saeot</code>、<code>%LOCALAPPDATA%\\saeot</code>、<code>%TEMP%\\saeot-*</code></li><li><strong>安装包：</strong><code>C:\\Program Files\\saeot</code><em>（或自定义 <code>/DIR</code>）</em></li><li><strong>源码构建：</strong><code>&lt;源码&gt;\\build</code>、<code>dist</code>、<code>src\\ui\\packages|obj|bin</code>（或整个 <code>&lt;源码&gt;</code>）</li></ul>",
     "dl.manual.ps.summary": "（可选）查看管理员 PowerShell 第 1–7 步一键脚本",

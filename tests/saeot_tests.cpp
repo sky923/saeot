@@ -17371,7 +17371,9 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         };
         const std::string sx = readUtf8File(findRepoFile(L"src\\ui\\MainWindow.xaml"));
+        const std::string sc = readUtf8File(findRepoFile(L"src\\ui\\MainWindow.xaml.cpp"));
         const std::string sb = readUtf8File(findRepoFile(L"src\\ui\\TrayBackend.cpp"));
+        const std::string ss = readUtf8File(findRepoFile(L"src\\setup\\setup_core.cpp"));
         const bool wiringOk =
             sx.find("x:Name=\"CardNfdSettings\"") != std::string::npos &&
             sx.find("x:Name=\"ComboNfdRenderMode\"") != std::string::npos &&
@@ -17382,6 +17384,41 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             sb.find("NIN_BALLOONUSERCLICK") != std::string::npos &&
             sb.find("kCmdNormalizeClipNfd") != std::string::npos;
         CHECK(wiringOk, "MainWindow Rendering tab NFD card & TrayBackend WM_CLIPBOARDUPDATE (CF_HDROP-safe) wiring verified");
+
+        // v2.15.1 UI polish contracts:
+        // 1) Titlebar brand: standalone "새옷" (ko) / "Saeot" (non-ko); Start Menu shortcut: "새옷 (Saeot).lnk"
+        // 2) No stacked darkening top scroll shadow over ViewportTopDepthShadow
+        // 3) ToggleApplyToTray lives in Rendering tab GridFeatureToggles (not General CardGenAppearance)
+        const std::wstring prevL2 = i18n::GetLanguagePreference();
+        i18n::SetLanguage(L"ko");
+        const bool brandKoOk = (i18n::Tr("app.toast.brand") == L"새옷") &&
+                               (i18n::Tr("app.title").find(L"(saeot)") == std::wstring::npos);
+        bool brandNonKoOk = true;
+        for (const wchar_t* lc : { L"en", L"ja", L"zh-cn", L"zh-tw" }) {
+            i18n::SetLanguage(lc);
+            if (i18n::Tr("app.toast.brand") != L"Saeot" ||
+                i18n::Tr("app.title").rfind(L"Saeot", 0) != 0) {
+                brandNonKoOk = false;
+            }
+        }
+        i18n::SetLanguage(prevL2);
+        const bool shortcutOk = ss.find("\\새옷 (Saeot).lnk") != std::string::npos &&
+                                ss.find("\\새옷 (saeot).lnk") == std::string::npos;
+        const size_t posGridFeat  = sx.find("x:Name=\"GridFeatureToggles\"");
+        const size_t posCardNfd   = sx.find("x:Name=\"CardNfdSettings\"");
+        const size_t posCardGen   = sx.find("x:Name=\"CardGenAppearance\"");
+        const size_t posApplyTray = sx.find("x:Name=\"ToggleApplyToTray\"");
+        const bool applyMovedOk = (posGridFeat != std::string::npos && posCardNfd != std::string::npos &&
+                                   posCardGen != std::string::npos && posApplyTray != std::string::npos &&
+                                   posApplyTray > posGridFeat && posApplyTray < posCardNfd &&
+                                   sx.find("x:Name=\"ToggleApplyToTray\"", posCardGen) == std::string::npos);
+        const bool noStackedShadowOk =
+            sx.find("x:Name=\"ViewportTopScrollShadow\"") != std::string::npos &&
+            sx.find("Visibility=\"Collapsed\" Canvas.ZIndex=\"80\"") != std::string::npos &&
+            sc.find("ViewportTopScrollShadow().Opacity(topOp)") == std::string::npos &&
+            sc.find("const std::wstring brandName = (i18n::GetActiveLanguageCode() == L\"ko\") ? L\"새옷\" : L\"Saeot\";") != std::string::npos;
+        CHECK(brandKoOk && brandNonKoOk && shortcutOk && applyMovedOk && noStackedShadowOk,
+              "v2.15.1 titlebar brand (새옷/Saeot), capitalized shortcut (새옷 (Saeot).lnk), non-stacking shadow & ApplyToTray in Rendering tab verified");
     }
 }
 

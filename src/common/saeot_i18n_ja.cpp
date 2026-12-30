@@ -7,10 +7,10 @@ namespace saeot::i18n {
 
 void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["app.name"]               = L"saeot (새옷)";
-    m["app.title"]              = L"saeot (새옷) — macOS フォントエンジン";
-    m["app.title.active"]       = L"saeot [有効 · %s]";
-    m["app.title.inactive"]     = L"saeot [一時停止 · Windows 標準]";
-    m["app.title.stopped"]      = L"saeot [エンジン停止中]";
+    m["app.title"]              = L"Saeot — macOS フォントエンジン";
+    m["app.title.active"]       = L"Saeot [有効 · %s]";
+    m["app.title.inactive"]     = L"Saeot [一時停止 · Windows 標準]";
+    m["app.title.stopped"]      = L"Saeot [エンジン停止中]";
     m["lang.auto"]              = L"自動 (システム言語)";
     m["theme.auto"]             = L"システム設定に従う";
     m["theme.light"]            = L"ライト (Light)";
@@ -71,7 +71,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["tray.priv.admin_full"]   = L"管理者 (全 UI 適用)";
     m["tray.priv.user_short"]   = L"標準ユーザー";
 
-    m["app.toast.brand"]        = L"saeot";
+    m["app.toast.brand"]        = L"Saeot";
     m["balloon.active.title"]   = L"有効になりました";
     m["balloon.active.admin"]   = L"管理者権限により、すべての Windows 11 UI に macOS フォントが適用されています。";
     m["balloon.active.user"]    = L"標準ユーザー権限で実行中です。WinUI/UWP や管理者アプリを含む全 UI に適用するには管理者権限での実行を推奨します。";

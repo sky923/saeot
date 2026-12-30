@@ -123,7 +123,7 @@ Decomposed Unicode (NFD) strings from cross-platform files or messages (Hangul J
 3. **Clean font shadows**: Delete `Saeot Symbols (TrueType)` and `(saeot)`/`[saeot]`/`\saeot\` entries under `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` (and legacy `HKLM` keys if upgrading from v1.6.2–v1.6.5), then restart `FontCache`.
 4. **Restore ClearType & `Avalon.Graphics`**: Run `Win + R` → `cttune`, or restore `%LOCALAPPDATA%\saeot\native_registry_backup.ini` (`FontSmoothingGamma` in `1000–2200`).
 5. **Clean Firefox profiles *(if used)***: Delete `SAEOT-SYMBOLS-BEGIN`…`END` blocks from `chrome\userContent.css` and `user.js`.
-6. **Remove registry, `PATH` & shortcut**: Delete `HKCU\Software\saeot`, `HKCU\Software\Classes\AppUserModelId\saeot.Desktop`, `HKLM\SOFTWARE\saeot`, `Uninstall\saeot`, `App Paths\saeot_cli.exe`; strip install/`dist` from `Path`; delete `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk`.
+6. **Remove registry, `PATH` & shortcut**: Delete `HKCU\Software\saeot`, `HKCU\Software\Classes\AppUserModelId\saeot.Desktop`, `HKLM\SOFTWARE\saeot`, `Uninstall\saeot`, `App Paths\saeot_cli.exe`; strip install/`dist` from `Path`; delete `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (Saeot).lnk`.
 7. **Delete folders & reboot**: Delete `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot`, and for source builds `<repo>\build`, `<repo>\dist` (or `<repo>`). If a hook DLL is locked, reboot after Steps 1–6 first.
 
 Full guide & PowerShell script: [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
@@ -249,7 +249,7 @@ OS 파일 수정, 커널 드라이버, SCM 서비스가 없습니다. 아래 7�
 3. **폰트 섀도우 정리**: `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`에서 `Saeot Symbols (TrueType)` 및 `(saeot)`/`[saeot]`/`\saeot\` 항목 삭제(구버전 `HKLM` 포함) 후 `FontCache` 재시작.
 4. **ClearType·`Avalon.Graphics` 복원**: `Win + R` → `cttune` 실행 또는 `%LOCALAPPDATA%\saeot\native_registry_backup.ini` 기준 복원(`FontSmoothingGamma` `1000~2200`).
 5. **Firefox 프로필 정리 *(사용 시)***: `chrome\userContent.css`·`user.js`에서 `SAEOT-SYMBOLS-BEGIN`~`END` 구간 삭제.
-6. **레지스트리·`PATH`·바로가기 삭제**: `HKCU\Software\saeot`, `AppUserModelId\saeot.Desktop`, `HKLM\SOFTWARE\saeot`, `Uninstall\saeot`, `App Paths\saeot_cli.exe` 삭제; `Path`에서 설치/`dist` 경로 제거; 시작 메뉴 `새옷 (saeot).lnk` 삭제.
+6. **레지스트리·`PATH`·바로가기 삭제**: `HKCU\Software\saeot`, `AppUserModelId\saeot.Desktop`, `HKLM\SOFTWARE\saeot`, `Uninstall\saeot`, `App Paths\saeot_cli.exe` 삭제; `Path`에서 설치/`dist` 경로 제거; 시작 메뉴 `새옷 (Saeot).lnk` 삭제.
 7. **폴더 삭제 및 재부팅**: `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot`, 직접 빌드 시 `<소스>\build`·`dist`(또는 `<소스>`) 삭제. 훅 DLL이 잠겨 있으면 1~6단계 후 먼저 재부팅하세요.
 
 상세 절차 및 PowerShell 스크립트: [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
