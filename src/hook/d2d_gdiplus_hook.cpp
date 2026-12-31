@@ -586,6 +586,17 @@ static void* const kDevCreateCtxDetours[kMaxSetTextAASlots] = {
     reinterpret_cast<void*>(&Hook_DevCreateCtx_6), reinterpret_cast<void*>(&Hook_DevCreateCtx_7),
 };
 
+static bool IsAddressInD2DModule(const void* addr) noexcept {
+    if (!addr) return false;
+    HMODULE hMod = nullptr;
+    if (!GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(addr), &hMod) || !hMod) {
+        return false;
+    }
+    return hMod == GetModuleHandleW(L"d2d1.dll");
+}
+
 template <typename FnType>
 static bool QueueHookRtSlotLocked(
     void* fnPtr,
@@ -593,7 +604,7 @@ static bool QueueHookRtSlotLocked(
     FnType (&origs)[kMaxSetTextAASlots],
     void* const (&detours)[kMaxSetTextAASlots])
 {
-    if (!fnPtr) return false;
+    if (!fnPtr || !IsAddressInD2DModule(fnPtr)) return false;
     size_t freeSlot = kMaxSetTextAASlots;
     for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
         if (targets[i] == fnPtr) return false;
@@ -674,14 +685,16 @@ static void HookD2DDeviceOnce(ID2D1Device* dev) {
             }
         };
         // Verified Windows 11 SDK 10.0.26100.0 d2d1_1..3.h ID2D1Device0..6::CreateDeviceContext slots:
+        //   Device0=4, Device1=11, Device2=12 (NOT 14=GetDxgiDevice!), Device3=15,
+        //   Device4=16 (NOT 18=GetMaximumColorGlyphCacheMemory!), Device5=19, Device6=20
         void** vtbl0 = *reinterpret_cast<void***>(dev);
         if (vtbl0 && vtbl0[4]) {
             queuedAny |= QueueHookRtSlotLocked(vtbl0[4], g_targetDevCreateCtx, g_origDevCreateCtx, kDevCreateCtxDetours);
         }
         tryHookDevSlot(__uuidof(ID2D1Device1), 11);
-        tryHookDevSlot(__uuidof(ID2D1Device2), 14);
+        tryHookDevSlot(__uuidof(ID2D1Device2), 12);
         tryHookDevSlot(__uuidof(ID2D1Device3), 15);
-        tryHookDevSlot(__uuidof(ID2D1Device4), 18);
+        tryHookDevSlot(__uuidof(ID2D1Device4), 16);
         tryHookDevSlot(__uuidof(ID2D1Device5), 19);
         tryHookDevSlot(__uuidof(ID2D1Device6), 20);
     }
@@ -751,7 +764,7 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
 
     bool queuedAny = false;
     auto queueOne = [&](void* target, void* detour, void** orig, void*& slot) {
-        if (!target || slot != nullptr) return;
+        if (!target || slot != nullptr || !IsAddressInD2DModule(target)) return;
         if (MH_CreateHook(target, detour, orig) == MH_OK) {
             if (MH_QueueEnableHook(target) == MH_OK) {
                 slot = target;

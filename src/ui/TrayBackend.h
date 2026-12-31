@@ -262,8 +262,50 @@ DiagQuickExcludeResult ActionQuickExcludeProcessFromDiag(
     const std::wstring& rawProcName,
     const std::wstring& diagEventName);
 
+// Generic disk cache inspector for Diagnostics sub-tabs (Unhinted, Symbol Fonts, Icons & Other)
+enum class SaeotCacheKind : uint32_t {
+    EbdtMirror    = 0,
+    UnhintMirror  = 1,
+    SymbolFonts   = 2,
+    IconsAndOther = 3,
+};
+
+struct SaeotCacheFileEntry {
+    std::wstring name;
+    std::wstring category;
+    std::wstring fullPath;
+    uint64_t     sizeBytes = 0;
+    std::wstring modifiedTime;
+    bool         isUserScope = false;
+};
+
+struct SaeotCacheSummary {
+    SaeotCacheKind kind = SaeotCacheKind::UnhintMirror;
+    std::wstring   primaryDir;
+    std::wstring   secondaryDir;
+    size_t         fileCount  = 0;
+    uint64_t       totalBytes = 0;
+    std::vector<SaeotCacheFileEntry> entries;
+};
+
+// Editable live preview attributes
+struct LivePreviewOptions {
+    std::wstring text;
+    std::wstring fontFamily;      // empty = default preview font (Malgun Gothic / Segoe UI)
+    float        fontSizePt = 14.0f;
+    bool         bold          = false;
+    bool         italic        = false;
+    bool         underline     = false;
+    bool         strikethrough = false;
+};
+
+std::wstring GetDefaultLivePreviewText();
+
 // Data queries & utilities
 void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false);
+SaeotCacheSummary InspectSaeotCache(SaeotCacheKind kind);
+void OpenSaeotCacheDirectoryInExplorer(SaeotCacheKind kind);
+size_t ActionClearSaeotCache(SaeotCacheKind kind);
 bool RefreshDiagFailureStatus(bool notifyBalloonIfNew);
 void AcknowledgeDiagAlert();
 std::wstring ResolveActiveErrorLogPath();
@@ -275,6 +317,12 @@ void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck);
 
 // Live FreeType preview renderers (opaque premultiplied BGRA, alpha=255 for WinUI 3 WriteableBitmap)
 void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<uint8_t>& outBgra);
+void RenderSplitPreviewBGRA(
+    int panelW,
+    int panelH,
+    float dpiScale,
+    const LivePreviewOptions& opts,
+    std::vector<uint8_t>& outBgra);
 void RenderNfdIndicatorPreviewBGRA(
     int panelW,
     int panelH,

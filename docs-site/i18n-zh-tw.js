@@ -184,7 +184,7 @@
     "feat.nfd.c3.t": "剪貼簿 NFD 通知與一鍵轉換",
     "feat.nfd.c3.d": "複製 NFD 文字時通知一鍵轉 NFC（預設）或自動轉換；檔案總管檔案複製（<code>CF_HDROP</code>）嚴格略過。",
 
-    "feat.mac.badge": "實驗性功能 · EXPERIMENTAL",
+    "feat.mac.badge": "OPT-IN · macOS 鍵盤輸入支援",
     "feat.mac.title": "macOS 鍵盤輸入支援（94 種特殊字元 · 子詞移動與刪除）",
     "feat.mac.sub": "提供 Option (⌥) 特殊字元輸入與 CamelCase／符號單位移動刪除。預設關閉，停用或偵測到遊戲與防作弊時立即解除鍵盤掛鉤。",
     "feat.mac.c1.t": "94 種 Option (⌥) 特殊字元 · 死鍵一按即出",

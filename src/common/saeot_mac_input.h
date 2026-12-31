@@ -159,16 +159,13 @@ const MacOptionShortcutDef* FindMacOptionShortcutByScan(uint16_t scanCode, bool 
 const MacOptionShortcutDef* FindMacOptionShortcutById(const char* id) noexcept;
 const MacOptionShortcutDef* FindMacOptionShortcutByIdW(const std::wstring& id) noexcept;
 
-// Detects whether the current Windows system uses a Korean 103/106-key keyboard layout.
-bool IsKorean103106Keyboard() noexcept;
-
-// Resolves MacInputTriggerKey::Auto -> LeftAlt (Korean 103/106) or BothAlt (all other keyboards).
-MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured, bool isKorean103106) noexcept;
+// Resolves legacy MacInputTriggerKey::Auto -> LeftAlt; all explicit triggers pass through unchanged.
+MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured) noexcept;
 
 // String conversion helpers for INI / CLI / UI.
 const wchar_t* MacInputTriggerKeyToIniKey(MacInputTriggerKey key) noexcept;
 bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey) noexcept;
-std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKorean103106);
+std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key);
 std::wstring MacInputTriggerKeyToSymbolDisplayName(MacInputTriggerKey key);
 std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey);
 

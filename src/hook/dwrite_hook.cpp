@@ -7001,9 +7001,6 @@ struct TagTextLayoutDraw {
         void* clientDrawingContext, IDWriteTextRenderer* renderer,
         FLOAT originX, FLOAT originY)
     {
-        if (GetHookState().IsD2DActive()) {
-            EnsureD2DDeviceContextVtableHookedOnRenderThread();
-        }
         const ActiveDWriteNfdContext* activeCtx = GetActiveDWriteNfdContext();
         const bool wantObserve =
             self && renderer &&
@@ -7012,6 +7009,9 @@ struct TagTextLayoutDraw {
             (IsTrackedNfdTextLayoutPtr(self) ||
              (activeCtx && activeCtx->d2dDeferredCells != nullptr));
         if (wantObserve) {
+            if (GetHookState().IsD2DActive()) {
+                EnsureD2DDeviceContextVtableHookedOnRenderThread();
+            }
             NfdObservingTextRendererProxy proxy(renderer);
             return orig(self, clientDrawingContext, &proxy, originX, originY);
         }

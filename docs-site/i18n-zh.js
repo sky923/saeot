@@ -184,7 +184,7 @@
     "feat.nfd.c3.t": "剪贴板 NFD 提醒与一键转换",
     "feat.nfd.c3.d": "复制含 NFD 文本时弹窗一键转 NFC（默认）或自动转换；严格忽略资源管理器文件复制（<code>CF_HDROP</code>）。",
 
-    "feat.mac.badge": "实验性功能 · EXPERIMENTAL",
+    "feat.mac.badge": "OPT-IN · macOS 键盘输入支持",
     "feat.mac.title": "macOS 键盘输入（94 种 ⌥ 快捷键 · 子词移动与删除）",
     "feat.mac.sub": "提供 Option (⌥) 特殊字符输入及 CamelCase/符号级光标移动与删除。默认关闭；关闭或检测到游戏/反作弊时立即卸载键盘钩子。",
     "feat.mac.c1.t": "94 种 Option (⌥) 快捷键 · 死键一击直出",

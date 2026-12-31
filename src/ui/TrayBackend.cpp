@@ -2743,7 +2743,367 @@ void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncChec
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
 }
 
+std::wstring GetDefaultLivePreviewText() {
+    return L"\uC0C8\uC637 (Saeot) \uB2E4\uB78C\uC950 \uD5CC \uCCBF\uBC14\uD034\uC5D0 \uD0C0\uACE0\uD30C \U0001F600\U0001F680\U0001F34E\u2728\n"
+           L"The quick brown fox 0123456789 \uF8FF \u2318\u2325\u2303\u21E7\n"
+           L"\u4E2D\u6587\u6C49\u5B57 \u00B7 \u65E5\u672C\u8A9E\u8868\u793A \u00B7 \u0645\u0639\u0627\u064A\u0646\u0629 \u0627\u0644\u062E\u0637 \u0627\u0644\u0639\u0631\u0628\u064A\n"
+           L"const font = saeot::macOS(/*ClearType=*/false);";
+}
+
+namespace {
+
+static std::wstring FormatFileTimeLocal(const FILETIME& ft) {
+    FILETIME localFt{};
+    SYSTEMTIME st{};
+    if (!FileTimeToLocalFileTime(&ft, &localFt) || !FileTimeToSystemTime(&localFt, &st)) {
+        return L"-";
+    }
+    wchar_t buf[32]{};
+    swprintf_s(buf, L"%04u-%02u-%02u %02u:%02u:%02u",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    return buf;
+}
+
+static void ScanCacheDirectoryFiles(
+    const std::wstring& dir,
+    const std::wstring& category,
+    bool isUserScope,
+    std::vector<SaeotCacheFileEntry>& outEntries,
+    uint64_t& totalBytes)
+{
+    if (dir.empty()) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        SaeotCacheFileEntry e{};
+        e.name         = fd.cFileName;
+        e.category     = category;
+        e.fullPath     = dir + L"\\" + fd.cFileName;
+        e.sizeBytes    = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | static_cast<uint64_t>(fd.nFileSizeLow);
+        e.modifiedTime = FormatFileTimeLocal(fd.ftLastWriteTime);
+        e.isUserScope  = isUserScope;
+        totalBytes    += e.sizeBytes;
+        outEntries.push_back(std::move(e));
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+}
+
+static void ScanSingleCacheFile(
+    const std::wstring& path,
+    const std::wstring& category,
+    bool isUserScope,
+    std::vector<SaeotCacheFileEntry>& outEntries,
+    uint64_t& totalBytes)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return;
+    if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return;
+    const size_t sl = path.find_last_of(L"\\/");
+    SaeotCacheFileEntry e{};
+    e.name         = (sl != std::wstring::npos) ? path.substr(sl + 1) : path;
+    e.category     = category;
+    e.fullPath     = path;
+    e.sizeBytes    = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | static_cast<uint64_t>(fad.nFileSizeLow);
+    e.modifiedTime = FormatFileTimeLocal(fad.ftLastWriteTime);
+    e.isUserScope  = isUserScope;
+    totalBytes    += e.sizeBytes;
+    outEntries.push_back(std::move(e));
+}
+
+// Arabic Presentation Forms-B contextual shaping + RTL run visual reordering so Arabic previews
+// render authentically connected right-to-left via FreeType RenderStringToBGRA.
+struct ArabicFormRow {
+    wchar_t base;
+    wchar_t iso;
+    wchar_t fin;
+    wchar_t ini; // 0 if right-joining only
+    wchar_t med; // 0 if right-joining only
+};
+
+static const ArabicFormRow* LookupArabicForm(wchar_t ch) noexcept {
+    static constexpr ArabicFormRow kTbl[] = {
+        { 0x0621, 0xFE80, 0xFE80, 0,      0      }, // Hamza
+        { 0x0622, 0xFE81, 0xFE82, 0,      0      }, // Alef Madda
+        { 0x0623, 0xFE83, 0xFE84, 0,      0      }, // Alef Hamza Above
+        { 0x0624, 0xFE85, 0xFE86, 0,      0      }, // Waw Hamza
+        { 0x0625, 0xFE87, 0xFE88, 0,      0      }, // Alef Hamza Below
+        { 0x0626, 0xFE89, 0xFE8A, 0xFE8B, 0xFE8C }, // Yeh Hamza
+        { 0x0627, 0xFE8D, 0xFE8E, 0,      0      }, // Alef
+        { 0x0628, 0xFE8F, 0xFE90, 0xFE91, 0xFE92 }, // Beh
+        { 0x0629, 0xFE93, 0xFE94, 0,      0      }, // Teh Marbuta
+        { 0x062A, 0xFE95, 0xFE96, 0xFE97, 0xFE98 }, // Teh
+        { 0x062B, 0xFE99, 0xFE9A, 0xFE9B, 0xFE9C }, // Theh
+        { 0x062C, 0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0 }, // Jeem
+        { 0x062D, 0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4 }, // Hah
+        { 0x062E, 0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8 }, // Khah
+        { 0x062F, 0xFEA9, 0xFEAA, 0,      0      }, // Dal
+        { 0x0630, 0xFEAB, 0xFEAC, 0,      0      }, // Thal
+        { 0x0631, 0xFEAD, 0xFEAE, 0,      0      }, // Reh
+        { 0x0632, 0xFEAF, 0xFEB0, 0,      0      }, // Zain
+        { 0x0633, 0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4 }, // Seen
+        { 0x0634, 0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8 }, // Sheen
+        { 0x0635, 0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC }, // Sad
+        { 0x0636, 0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0 }, // Dad
+        { 0x0637, 0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4 }, // Tah
+        { 0x0638, 0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8 }, // Zah
+        { 0x0639, 0xFEC9, 0xFECA, 0xFECB, 0xFECC }, // Ain
+        { 0x063A, 0xFECD, 0xFECE, 0xFECF, 0xFED0 }, // Ghain
+        { 0x0640, 0x0640, 0x0640, 0x0640, 0x0640 }, // Tatweel
+        { 0x0641, 0xFED1, 0xFED2, 0xFED3, 0xFED4 }, // Feh
+        { 0x0642, 0xFED5, 0xFED6, 0xFED7, 0xFED8 }, // Qaf
+        { 0x0643, 0xFED9, 0xFEDA, 0xFEDB, 0xFEDC }, // Kaf
+        { 0x0644, 0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0 }, // Lam
+        { 0x0645, 0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4 }, // Meem
+        { 0x0646, 0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8 }, // Noon
+        { 0x0647, 0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC }, // Heh
+        { 0x0648, 0xFEED, 0xFEEE, 0,      0      }, // Waw
+        { 0x0649, 0xFEEF, 0xFEF0, 0,      0      }, // Alef Maksura
+        { 0x064A, 0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4 }, // Yeh
+    };
+    for (const auto& r : kTbl) {
+        if (r.base == ch) return &r;
+    }
+    return nullptr;
+}
+
+static bool IsArabicCodepoint(wchar_t ch) noexcept {
+    return (ch >= 0x0600 && ch <= 0x06FF) || (ch >= 0x0750 && ch <= 0x077F) || (ch >= 0xFB50 && ch <= 0xFEFF);
+}
+
+static std::wstring ShapeArabicRunsForPreview(const std::wstring& line) {
+    bool hasArabic = false;
+    for (wchar_t ch : line) {
+        if (IsArabicCodepoint(ch)) { hasArabic = true; break; }
+    }
+    if (!hasArabic) return line;
+
+    std::wstring out;
+    out.reserve(line.size());
+    size_t i = 0;
+    while (i < line.size()) {
+        if (!IsArabicCodepoint(line[i])) {
+            out.push_back(line[i++]);
+            continue;
+        }
+        // Gather contiguous Arabic RTL segment (including interior spaces between Arabic words)
+        const size_t segStart = i;
+        size_t segEnd = i;
+        while (i < line.size()) {
+            if (IsArabicCodepoint(line[i])) {
+                segEnd = i + 1;
+                ++i;
+            } else if (line[i] == L' ' || line[i] == 0x060C || line[i] == 0x061B || line[i] == 0x061F) {
+                ++i;
+            } else {
+                break;
+            }
+        }
+        i = segEnd;
+
+        std::wstring shaped;
+        shaped.reserve(segEnd - segStart);
+        for (size_t k = segStart; k < segEnd; ++k) {
+            const wchar_t cur = line[k];
+            const ArabicFormRow* rf = LookupArabicForm(cur);
+            if (!rf) {
+                shaped.push_back(cur);
+                continue;
+            }
+            const ArabicFormRow* prevF = (k > segStart) ? LookupArabicForm(line[k - 1]) : nullptr;
+            const bool prevJoinsLeft = (prevF && prevF->ini != 0);
+
+            // Lam-Alef ligature (U+0644 + U+0622/0623/0625/0627)
+            if (cur == 0x0644 && (k + 1) < segEnd) {
+                const wchar_t nxt = line[k + 1];
+                wchar_t ligIso = 0, ligFin = 0;
+                if (nxt == 0x0622)      { ligIso = 0xFEF5; ligFin = 0xFEF6; }
+                else if (nxt == 0x0623) { ligIso = 0xFEF7; ligFin = 0xFEF8; }
+                else if (nxt == 0x0625) { ligIso = 0xFEF9; ligFin = 0xFEFA; }
+                else if (nxt == 0x0627) { ligIso = 0xFEFB; ligFin = 0xFEFC; }
+                if (ligIso != 0) {
+                    shaped.push_back(prevJoinsLeft ? ligFin : ligIso);
+                    ++k;
+                    continue;
+                }
+            }
+
+            const ArabicFormRow* nextF = ((k + 1) < segEnd) ? LookupArabicForm(line[k + 1]) : nullptr;
+            const bool nextJoinsRight = (nextF != nullptr && nextF->base != 0x0621);
+            const bool canJoinLeft = (rf->ini != 0);
+
+            if (prevJoinsLeft && canJoinLeft && nextJoinsRight)      shaped.push_back(rf->med);
+            else if (prevJoinsLeft)                                   shaped.push_back(rf->fin);
+            else if (canJoinLeft && nextJoinsRight)                   shaped.push_back(rf->ini);
+            else                                                      shaped.push_back(rf->iso);
+        }
+        std::reverse(shaped.begin(), shaped.end());
+        out += shaped;
+    }
+    return out;
+}
+
+struct CustomPreviewFaceCacheEntry {
+    std::wstring key;
+    uint64_t     faceKey       = 0;
+    uint32_t     fallbackSynth = kSynthNone;
+};
+static std::vector<CustomPreviewFaceCacheEntry> g_previewFaceCache;
+
+static bool ResolvePreviewFaceForOptions(
+    const LivePreviewOptions& opts,
+    uint64_t& outFaceKey,
+    uint32_t& outSynthFlags)
+{
+    if (!LoadPreviewFont()) return false;
+    outFaceKey    = g_be.previewFaceKey;
+    outSynthFlags = (opts.bold ? kSynthBold : kSynthNone) | (opts.italic ? kSynthOblique : kSynthNone);
+
+    if (opts.fontFamily.empty()) {
+        return true;
+    }
+
+    std::wstring normKey = opts.fontFamily + (opts.bold ? L"|B" : L"|R") + (opts.italic ? L"|I" : L"|N");
+    for (const auto& c : g_previewFaceCache) {
+        if (c.key == normKey) {
+            outFaceKey    = c.faceKey;
+            outSynthFlags = c.fallbackSynth;
+            return true;
+        }
+    }
+
+    HDC hdc = CreateCompatibleDC(nullptr);
+    if (!hdc) return true;
+    LOGFONTW lf{};
+    lf.lfHeight  = -32;
+    lf.lfWeight  = opts.bold ? FW_BOLD : FW_NORMAL;
+    lf.lfItalic  = opts.italic ? TRUE : FALSE;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy_s(lf.lfFaceName, opts.fontFamily.c_str(), _TRUNCATE);
+    HFONT hFont = CreateFontIndirectW(&lf);
+    uint64_t loadedKey = 0;
+    uint32_t synth = outSynthFlags;
+    if (hFont) {
+        HGDIOBJ old = SelectObject(hdc, hFont);
+        TEXTMETRICW tm{};
+        GetTextMetricsW(hdc, &tm);
+        // Only apply synthetic bold/oblique if the resolved GDI face isn't natively bold/italic
+        synth = kSynthNone;
+        if (opts.bold && tm.tmWeight < 600) synth |= kSynthBold;
+        if (opts.italic && !tm.tmItalic)    synth |= kSynthOblique;
+
+        DWORD tag = 0;
+        DWORD sz = GetFontData(hdc, 0, 0, nullptr, 0);
+        if (sz == GDI_ERROR || sz < 64u) {
+            tag = 0x66637474u; // 'ttcf'
+            sz = GetFontData(hdc, tag, 0, nullptr, 0);
+        }
+        if (sz != GDI_ERROR && sz >= 64u && sz <= 48u * 1024u * 1024u) {
+            std::vector<uint8_t> fontBytes(sz);
+            if (GetFontData(hdc, tag, 0, fontBytes.data(), sz) == sz) {
+                uint64_t fk = ComputeFontKeyHash(normKey.c_str(), normKey.size() * sizeof(wchar_t), 0xB77C0DE1ULL);
+                if (g_be.previewEngine.RegisterOrGetFaceFromMemory(
+                        fk, fontBytes.data(), fontBytes.size(),
+                        (tag == 0x66637474u) ? -1 : 0, opts.fontFamily.c_str())) {
+                    loadedKey = fk;
+                }
+            }
+        }
+        SelectObject(hdc, old);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hdc);
+
+    if (loadedKey != 0) {
+        if (g_previewFaceCache.size() > 32u) g_previewFaceCache.erase(g_previewFaceCache.begin());
+        g_previewFaceCache.push_back(CustomPreviewFaceCacheEntry{ normKey, loadedKey, synth });
+        outFaceKey    = loadedKey;
+        outSynthFlags = synth;
+    }
+    return true;
+}
+
+} // namespace
+
+SaeotCacheSummary InspectSaeotCache(SaeotCacheKind kind) {
+    SaeotCacheSummary s{};
+    s.kind = kind;
+    const std::wstring sysRoot  = GetSaeotDataDir();
+    const std::wstring userRoot = GetSaeotUserDataDir();
+    const bool sameRoot = (_wcsicmp(sysRoot.c_str(), userRoot.c_str()) == 0);
+
+    if (kind == SaeotCacheKind::UnhintMirror) {
+        s.primaryDir   = sysRoot + L"\\unhint_cache";
+        s.secondaryDir = sameRoot ? L"" : (userRoot + L"\\unhint_cache");
+        ScanCacheDirectoryFiles(s.primaryDir, L"Unhinted", false, s.entries, s.totalBytes);
+        if (!sameRoot) ScanCacheDirectoryFiles(s.secondaryDir, L"Unhinted (User)", true, s.entries, s.totalBytes);
+    } else if (kind == SaeotCacheKind::SymbolFonts) {
+        s.primaryDir   = sysRoot + L"\\sym_fonts";
+        s.secondaryDir = sameRoot ? L"" : (userRoot + L"\\sym_fonts");
+        ScanCacheDirectoryFiles(s.primaryDir, L"Symbol Mirror", false, s.entries, s.totalBytes);
+        if (!sameRoot) ScanCacheDirectoryFiles(s.secondaryDir, L"Symbol Mirror (User)", true, s.entries, s.totalBytes);
+    } else if (kind == SaeotCacheKind::IconsAndOther) {
+        s.primaryDir   = sysRoot + L"\\icons";
+        s.secondaryDir = userRoot;
+        ScanCacheDirectoryFiles(sysRoot + L"\\icons", L"Shell Icons", false, s.entries, s.totalBytes);
+        ScanCacheDirectoryFiles(sysRoot + L"\\fonts", L"Runtime Fonts", false, s.entries, s.totalBytes);
+        if (!sameRoot) {
+            ScanCacheDirectoryFiles(userRoot + L"\\icons", L"Shell Icons (User)", true, s.entries, s.totalBytes);
+            ScanCacheDirectoryFiles(userRoot + L"\\fonts", L"Runtime Fonts (User)", true, s.entries, s.totalBytes);
+        }
+        ScanSingleCacheFile(userRoot + L"\\update_cache.ini", L"Update Metadata", true, s.entries, s.totalBytes);
+        ScanSingleCacheFile(userRoot + L"\\saeot.ico", L"Brand Icon", true, s.entries, s.totalBytes);
+        if (!sameRoot) {
+            ScanSingleCacheFile(sysRoot + L"\\update_cache.ini", L"Update Metadata", false, s.entries, s.totalBytes);
+        }
+    } else {
+        s.primaryDir   = sysRoot + L"\\ebdt_cache";
+        s.secondaryDir = sameRoot ? L"" : (userRoot + L"\\ebdt_cache");
+        ScanCacheDirectoryFiles(s.primaryDir, L"EBDT Mirror", false, s.entries, s.totalBytes);
+        if (!sameRoot) ScanCacheDirectoryFiles(s.secondaryDir, L"EBDT Mirror (User)", true, s.entries, s.totalBytes);
+    }
+
+    std::sort(s.entries.begin(), s.entries.end(), [](const SaeotCacheFileEntry& a, const SaeotCacheFileEntry& b) {
+        if (a.sizeBytes != b.sizeBytes) return a.sizeBytes > b.sizeBytes;
+        return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+    s.fileCount = s.entries.size();
+    return s;
+}
+
+void OpenSaeotCacheDirectoryInExplorer(SaeotCacheKind kind) {
+    const SaeotCacheSummary s = InspectSaeotCache(kind);
+    std::wstring dir = s.primaryDir;
+    if (dir.empty()) dir = GetSaeotDataDir();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+size_t ActionClearSaeotCache(SaeotCacheKind kind) {
+    const SaeotCacheSummary s = InspectSaeotCache(kind);
+    size_t removed = 0;
+    for (const auto& e : s.entries) {
+        if (DeleteFileW(e.fullPath.c_str())) {
+            ++removed;
+        }
+    }
+    return removed;
+}
+
 void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<uint8_t>& outBgra) {
+    LivePreviewOptions def{};
+    def.text = GetDefaultLivePreviewText();
+    RenderSplitPreviewBGRA(panelW, panelH, dpiScale, def, outBgra);
+}
+
+void RenderSplitPreviewBGRA(
+    int panelW,
+    int panelH,
+    float dpiScale,
+    const LivePreviewOptions& opts,
+    std::vector<uint8_t>& outBgra)
+{
     if (panelW < 32) panelW = 32;
     if (panelH < 32) panelH = 32;
     if (dpiScale < 0.75f) dpiScale = 1.0f;
@@ -2767,19 +3127,35 @@ void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<
         }
     }
 
-    if (LoadPreviewFont()) {
+    uint64_t faceKey = 0;
+    uint32_t synthFlags = kSynthNone;
+    if (ResolvePreviewFaceForOptions(opts, faceKey, synthFlags)) {
         g_be.previewEngine.UpdateConfig(g_be.editingCfg, 0);
 
-        std::wstring title = i18n::Tr("gui.preview.title");
-        const wchar_t* line1 = L"새옷 (saeot) 다람쥐 헌 쳇바퀴에 타고파 \U0001F600\U0001F680\U0001F34E\u2728\u2764\uFE0F";
-        const wchar_t* line2 = L"The quick brown fox 0123456789  \uF8FF \u2318\u2325\u2303\u21E7\u238B \uE0E0\uE0E1\uE0E2\uE0E3 \uF17C";
-        const wchar_t* line3 = L"const auto font = saeot::macOS(FreeType, /*ClearType=*/false); \U0001F389";
+        const std::wstring rawText = opts.text.empty() ? GetDefaultLivePreviewText() : opts.text;
+        std::vector<std::wstring> lines;
+        {
+            std::wstring cur;
+            for (wchar_t ch : rawText) {
+                if (ch == L'\r') continue;
+                if (ch == L'\n') {
+                    lines.push_back(ShapeArabicRunsForPreview(cur));
+                    cur.clear();
+                    if (lines.size() >= 8u) break;
+                } else {
+                    cur.push_back(ch);
+                }
+            }
+            if (!cur.empty() || lines.empty()) {
+                lines.push_back(ShapeArabicRunsForPreview(cur));
+            }
+        }
 
-        // Fit typography cleanly inside each region (full-width stacked top/bottom on compact windows,
-        // side-by-side left/right on normal/wide windows) so nothing ever clips or crosses the seam.
         const int regionW = verticalSplit ? panelW : halfW;
-        const float textScale = std::clamp(std::min(dpiScale, static_cast<float>(regionW) / 425.0f), 0.58f, dpiScale);
+        const float textScale = std::clamp(std::min(dpiScale, static_cast<float>(regionW) / 440.0f), 0.58f, dpiScale);
         const float padX = std::max(10.0f, 14.0f * textScale);
+        const float basePpem = std::clamp(opts.fontSizePt, 8.0f, 36.0f) * (96.0f / 72.0f) * textScale;
+        const float lineHeight = std::max(basePpem * 1.42f, 14.0f * textScale);
 
         auto renderRegion = [&](int xStart, int yStart, int rWidth, int rHeight,
                                 uint8_t bgB, uint8_t bgG, uint8_t bgR,
@@ -2794,14 +3170,47 @@ void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<
                 regBuf[i * 4u + 3u] = 255u;
             }
             const int stride = rWidth * 4;
-            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, title.c_str(), title.size(), 12.0f * textScale, kSynthBold,
-                padX, static_cast<float>(rHeight) * 0.17f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
-            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line1, wcslen(line1), 16.0f * textScale, kSynthNone,
-                padX, static_cast<float>(rHeight) * 0.41f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
-            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line2, wcslen(line2), 13.0f * textScale, kSynthNone,
-                padX, static_cast<float>(rHeight) * 0.65f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
-            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line3, wcslen(line3), 11.8f * textScale, kSynthNone,
-                padX, static_cast<float>(rHeight) * 0.87f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
+            const float totalBlockH = static_cast<float>(lines.size()) * lineHeight;
+            float yTop = std::max(10.0f * textScale, (static_cast<float>(rHeight) - totalBlockH) * 0.5f);
+
+            const int lineThick = std::max(1, static_cast<int>(std::lround(dpiScale)));
+            for (size_t li = 0; li < lines.size(); ++li) {
+                const float baselineY = yTop + static_cast<float>(li) * lineHeight + basePpem * 0.88f;
+                if (baselineY - basePpem > static_cast<float>(rHeight)) break;
+                const std::wstring& ln = lines[li];
+                if (!ln.empty()) {
+                    g_be.previewEngine.RenderStringToBGRA(
+                        faceKey, ln.c_str(), ln.size(), basePpem, synthFlags,
+                        padX, baselineY, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
+
+                    if (opts.underline || opts.strikethrough) {
+                        const int x0 = static_cast<int>(std::lround(padX));
+                        const int estW = std::min(rWidth - x0 - static_cast<int>(padX),
+                            static_cast<int>(std::lround(static_cast<float>(ln.size()) * basePpem * 0.62f)));
+                        const int x1 = std::min(rWidth - 4, x0 + std::max(16, estW));
+                        auto drawRule = [&](int cy) {
+                            for (int dy = 0; dy < lineThick; ++dy) {
+                                const int py = cy + dy;
+                                if (py < 0 || py >= rHeight) continue;
+                                uint8_t* dstRow = regBuf.data() + static_cast<size_t>(py) * static_cast<size_t>(stride);
+                                for (int px = x0; px < x1; ++px) {
+                                    if (px < 0 || px >= rWidth) continue;
+                                    dstRow[px * 4 + 0] = fgB;
+                                    dstRow[px * 4 + 1] = fgG;
+                                    dstRow[px * 4 + 2] = fgR;
+                                    dstRow[px * 4 + 3] = 255u;
+                                }
+                            }
+                        };
+                        if (opts.underline) {
+                            drawRule(static_cast<int>(std::lround(baselineY + std::max(2.0f, basePpem * 0.14f))));
+                        }
+                        if (opts.strikethrough) {
+                            drawRule(static_cast<int>(std::lround(baselineY - basePpem * 0.30f)));
+                        }
+                    }
+                }
+            }
 
             for (int y = 0; y < rHeight; ++y) {
                 uint8_t* dstRow = outBgra.data() + (static_cast<size_t>(yStart + y) * static_cast<size_t>(panelW) + static_cast<size_t>(xStart)) * 4u;

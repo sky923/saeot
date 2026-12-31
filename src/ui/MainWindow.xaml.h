@@ -2,6 +2,7 @@
 #include "MainWindow.g.h"
 #include "FontSuggestionItem.h"
 #include "TrayBackend.h"
+#include "../common/saeot_app_aa.h"
 #include "../common/saeot_perf_monitor.h"
 
 #include <atomic>
@@ -38,6 +39,19 @@ struct MainWindow : MainWindowT<MainWindow> {
                                    winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnOpenUpdatesShortcutClick(winrt::Windows::Foundation::IInspectable const&,
                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnNavViewLoaded(winrt::Windows::Foundation::IInspectable const&,
+                         winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCardCollapseClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnPreviewOptionsChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnPreviewStyleToggled(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnPreviewTextChanged(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnPreviewResetTextClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
     void OnOpenEbdtShortcutClick(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -70,14 +84,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnClipboardNfdModeChanged(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnNfdIndStyleChanged(winrt::Windows::Foundation::IInspectable const&,
-                              winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnNfdIndOrientChanged(winrt::Windows::Foundation::IInspectable const&,
-                               winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnNfdIndSliderChanged(winrt::Windows::Foundation::IInspectable const&,
-                               winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
-    void OnNfdIndInheritAlphaToggled(winrt::Windows::Foundation::IInspectable const&,
-                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnNfdPreviewFrameSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                       winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnNfdTestNfcTextChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -86,6 +92,12 @@ struct MainWindow : MainWindowT<MainWindow> {
                                  winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnNfdSamplePresetClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnAppAaSwitchAllClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnAppAaRevertAllClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnAppAaRefreshClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -251,6 +263,20 @@ struct MainWindow : MainWindowT<MainWindow> {
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagTabEbdtClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabUnhintClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabSymbolsClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabOtherCacheClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenericCacheRefreshClick(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenericCacheOpenDirClick(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenericCacheClearClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenericCacheSelectionChanged(winrt::Windows::Foundation::IInspectable const&,
+                                        winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnDiagTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
     void OnDiagTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
@@ -340,7 +366,11 @@ private:
     void UpdateTitleBarResponsiveLayout(double winW);
     void RefreshTitleBarToggleSwitch();
     void UpdateNavPaneFooterAndBadges();
-    void ApplyWinUiCardsGridLayout(bool twoCol);
+    void DisableNavFooterScrollbars();
+    void RegisterCollapsibleCards();
+    void InitLivePreviewControls();
+    void ApplyWinUiCardsGridLayout(int cols);
+    void PopulateGenericCacheTab(saeot::ui::SaeotCacheKind kind);
     void UpdateTitleBarPassthroughRegions();
     void ScheduleTitleBarPassthroughUpdate();
     void ApplyResponsiveLayout(double contentWidth);
@@ -350,6 +380,8 @@ private:
     void RefreshNfdPreviewBitmap(bool forceRedraw);
     void InitNfdBidirectionalTestIfNeeded();
     void UpdateNfdTestMetadataAndPreview(const std::wstring& nfcText, const std::wstring& nfdText);
+    void RefreshAppAaStatusList(bool rescan);
+    void ShowAppAaFeedback(const std::wstring& msg, const wchar_t* tone);
     void SetOpticalTuningEditUnlocked(bool unlocked);
     void UpdateOpticalTuningLockUi();
     void SelectRenderingSubTab(int tabIdx);
@@ -615,13 +647,25 @@ private:
     double m_lastRootWinW    = 0.0;
     int    m_lastBrandIconPx = 0;
 
-    // Live preview cache
+    // Collapsible cards registry
+    struct CollapsibleCardBinding {
+        winrt::Microsoft::UI::Xaml::Controls::Button   btn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::FontIcon chevron{ nullptr };
+        winrt::Microsoft::UI::Xaml::UIElement          body{ nullptr };
+        bool                                           expanded = true;
+    };
+    std::vector<CollapsibleCardBinding> m_collapsibleCards;
+
+    // Live preview cache & editable attributes
     int   m_lastPrevW = 0;
     int   m_lastPrevH = 0;
     float m_lastPrevScale = 0.0f;
     std::vector<uint8_t> m_previewBgra;
+    saeot::ui::LivePreviewOptions m_previewOpts{};
+    std::vector<std::wstring> m_previewFontChoices;
+    bool  m_previewControlsInited = false;
 
-    // Live NFD indicator preview & bidirectional NFC <-> NFD test state
+    // Live NFD preview & bidirectional NFC <-> NFD test state
     int   m_lastNfdPrevW = 0;
     int   m_lastNfdPrevH = 0;
     float m_lastNfdPrevScale = 0.0f;
@@ -629,10 +673,15 @@ private:
     std::wstring m_nfdTestSampleNfd;
     bool  m_nfdTestInitialized = false;
     bool  m_syncingNfdTest     = false;
-    winrt::Microsoft::UI::Xaml::DispatcherTimer m_nfdIndCommitTimer{ nullptr };
 
-    // EBDT & Diag cached rows
+    // Per-app independent Subpixel/Grayscale antialiasing entries
+    std::vector<saeot::AppAaEntry> m_appAaEntries;
+    bool  m_appAaScanned = false;
+
+    // EBDT, Generic Caches & Diag cached rows
     std::vector<saeot::EbdtFontInfo> m_ebdtRows;
+    saeot::ui::SaeotCacheSummary m_genericCacheSummary{};
+    saeot::ui::SaeotCacheKind    m_genericCacheKind = saeot::ui::SaeotCacheKind::UnhintMirror;
     std::vector<saeot::DiagFailureRecord> m_diagRows;
     std::wstring m_currentDiagDetail;
     bool m_ebdtRebuilding = false;
@@ -740,7 +789,6 @@ private:
     bool     m_macInputDirty          = false;
     bool     m_macTilesBuilt          = false;
     bool     m_macCompatBuiltInBuilt  = false;
-    bool     m_macIsKr103106          = false;
     int      m_macSandboxAnchor       = -1;
     std::vector<MacShortcutTileUi> m_macShortcutTiles;
     struct CompatBuiltInRowUi {
