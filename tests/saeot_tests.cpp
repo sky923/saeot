@@ -8983,10 +8983,11 @@ static void TestFontSubstitution() {
                         };
 
                         // Case A: Explicit companion fallbacks (CjkKanjiJp -> Yu Gothic, CjkHanziSc -> Microsoft YaHei, fallbackToSystemDefault = false)
+                        //         using a distinct source font ("Arial") so companion fallbacks are NOT own-sources!
                         FontSubstitutionSettings fsA{};
                         fsA.enabled = true;
                         FontSubstitutionRule ruleA{};
-                        ruleA.sources = { jpFontName, scFontName };
+                        ruleA.sources = { L"Arial" };
                         ruleA.target  = targetKr;
                         ruleA.fallbackToSystemDefault = false;
                         ruleA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
@@ -8998,7 +8999,7 @@ static void TestFontSubstitution() {
                         std::wstring famA_jp, famA_sc;
                         mapFam(jpStr, targetKr.c_str(), famA_jp);
                         mapFam(scStr, targetKr.c_str(), famA_sc);
-                        auto runsA = layoutDrawRuns(jpFontName.c_str(), L"\xD55C\xAE00 " + jpStr + L" " + scStr);
+                        auto runsA = layoutDrawRuns(L"Arial", L"\xD55C\xAE00 " + jpStr + L" " + scStr);
                         bool layA_jp = false, layA_sc = false;
                         for (const auto& r : runsA) {
                             bool anyNz = false;
@@ -9079,7 +9080,7 @@ static void TestFontSubstitution() {
                     // 8E: Live GDI Uniscribe ScriptShape + ExtTextOutW verification of Cases A, B, and C!
                     bool gdiPolicyAllOk = false;
                     {
-                        auto probeGdiScriptShape = [&](const FontSubstitutionSettings& fs, WORD& outGid0) -> bool {
+                        auto probeGdiScriptShape = [&](const FontSubstitutionSettings& fs, const wchar_t* reqFace, WORD& outGid0) -> bool {
                             outGid0 = 0xFFFFu;
                             SaveFontSubstitutionSettings(fs, &tmpIni);
                             pLoad(tmpIni.c_str());
@@ -9087,7 +9088,7 @@ static void TestFontSubstitution() {
                             if (!dc) return false;
                             HFONT hf = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                 DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                                DEFAULT_PITCH | FF_DONTCARE, jpFontName.c_str());
+                                DEFAULT_PITCH | FF_DONTCARE, reqFace);
                             bool ok = false;
                             if (hf) {
                                 HGDIOBJ oldF = SelectObject(dc, hf);
@@ -9116,7 +9117,7 @@ static void TestFontSubstitution() {
                         FontSubstitutionSettings gA{};
                         gA.enabled = true;
                         FontSubstitutionRule grA{};
-                        grA.sources = { jpFontName };
+                        grA.sources = { L"Arial" };
                         grA.target  = targetKr;
                         grA.fallbackToSystemDefault = false;
                         grA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
@@ -9139,9 +9140,9 @@ static void TestFontSubstitution() {
                         gC.rules.push_back(grC);
 
                         WORD gidA = 0, gidB = 0, gidC = 0xFFFFu;
-                        const bool okA = probeGdiScriptShape(gA, gidA) && (gidA >= 0xFE00u && gidA <= 0xFEFFu);
-                        const bool okB = probeGdiScriptShape(gB, gidB) && (gidB >= 0xFE00u && gidB <= 0xFEFFu);
-                        const bool okC = probeGdiScriptShape(gC, gidC) && (gidC == 0u);
+                        const bool okA = probeGdiScriptShape(gA, L"Arial", gidA) && (gidA >= 0xFE00u && gidA <= 0xFEFFu);
+                        const bool okB = probeGdiScriptShape(gB, jpFontName.c_str(), gidB) && (gidB >= 0xFE00u && gidB <= 0xFEFFu);
+                        const bool okC = probeGdiScriptShape(gC, jpFontName.c_str(), gidC) && (gidC == 0u);
                         if (!(okA && okB && okC)) {
                             printf("  [DBG] GDI ScriptShape Policy: A=%d(0x%X) B=%d(0x%X) C=%d(0x%X)\n",
                                    okA ? 1 : 0, gidA, okB ? 1 : 0, gidB, okC ? 1 : 0, gidC);
@@ -9216,32 +9217,43 @@ static void TestFontSubstitution() {
                           "Cycle detector catches self/2-node/3-node/lollipop/bilingual alias loops & blocks them at runtime");
                 }
 
-                // 9B: Region fallback self/cross-rule cycles blocked while same-rule source fallback remains valid
+                // 9B: Region fallback own-source, self-target & cross-rule cycles blocked while valid differing fallbacks stay active
                 {
                     FontSubstitutionSettings rf{};
                     rf.enabled = true;
                     FontSubstitutionRule r0{};
                     r0.sources = { L"Yu Gothic", L"Microsoft YaHei" };
                     r0.target  = L"Malgun Gothic";
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");      // Intentional own-source restore -> SAFE!
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic");  // Same as target -> BLOCKED!
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Consolas");    // Loops via Rule #1 -> BLOCKED!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");      // Own-source -> BLOCKED (RegionFallbackSource)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic");  // Same as target -> BLOCKED (RegionFallbackSelf)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Consolas");    // Loops via Rule #1 -> BLOCKED (RegionFallbackCycle)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Georgia");        // Valid differing font -> SAFE!
                     rf.rules.push_back(r0);
                     rf.rules.push_back({ { L"Consolas" }, L"Malgun Gothic" });
 
                     const FontSubCycleReport repRf = AnalyzeFontSubstitutionCycles(rf);
                     const FontSubTraceResult trYu  = TraceFontSubstitutionFromSettings(rf, L"Yu Gothic");
+                    bool hasOwnSrcWarn = false;
+                    for (const auto& iss : repRf.issues) {
+                        if (iss.kind == FontSubCycleKind::RegionFallbackSource &&
+                            iss.isRegionFallback && iss.region == FontUnicodeRegion::CjkKanjiJp) {
+                            hasOwnSrcWarn = true;
+                        }
+                    }
                     const bool okRf =
                         !repRf.IsRuleTargetBlocked(0) &&
-                        !repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
+                        hasOwnSrcWarn &&
+                        repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
                         repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkHanziSc) &&
                         repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinExtended) &&
+                        !repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
                         trYu.substituted &&
-                        !trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
                         trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkHanziSc)].empty() &&
-                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinExtended)].empty();
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinExtended)].empty() &&
+                        !trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)].empty();
                     CHECK(okRf,
-                          "Region fallback cycle guard strips self/cross-rule cyclic fallbacks while keeping own-source fallbacks");
+                          "Region fallback cycle guard flags own-source/self-target/cross-rule fallbacks while keeping valid differing ones");
                 }
 
                 // 9C: Acyclic cross-rule chain flattens safely with notice & Tier 2 WinUI flags TargetBlockedByCycle
@@ -18307,6 +18319,518 @@ static void TestTerminalNfdMinttyAndUiRefinements() {
     }
 }
 
+static void TestGlobalRegionsSelfCycleNfdAndInstantSidebar() {
+    printf("\n[Test 35] Global Regions UI, Self-Cycle Region Override, WT/PSReadLine Ghost NFD & Instant Sidebar Toggle\n");
+
+    // 1. Self-same rule cycle resolution via differing major-region overrides & own-source region warning
+    {
+        // A: Pure self-same rule (Malgun Gothic -> Malgun Gothic) with NO region override -> blocked with SelfCycle
+        FontSubstitutionSettings sBlocked{};
+        sBlocked.enabled = true;
+        sBlocked.rules.push_back({ { L"Malgun Gothic" }, L"Malgun Gothic" });
+        const FontSubCycleReport repBlocked = AnalyzeFontSubstitutionCycles(sBlocked);
+        const FontSubTraceResult trBlocked  = TraceFontSubstitutionFromSettings(sBlocked, L"Malgun Gothic");
+        const bool pureSelfBlockedOk =
+            repBlocked.HasAnyBlockingCycle() &&
+            repBlocked.IsRuleTargetBlocked(0) &&
+            repBlocked.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            !trBlocked.substituted;
+
+        // B: Self-same rule WITH a differing major-region override (LatinBasic -> Consolas) -> RESOLVED cleanly!
+        FontSubstitutionSettings sResolved{};
+        sResolved.enabled = true;
+        FontSubstitutionRule rRes{};
+        rRes.sources = { L"Malgun Gothic" };
+        rRes.target  = L"Malgun Gothic";
+        rRes.fallbackToSystemDefault = false;
+        rRes.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Consolas");
+        sResolved.rules.push_back(rRes);
+
+        const FontSubCycleReport repRes = AnalyzeFontSubstitutionCycles(sResolved);
+        const FontSubTraceResult trRes  = TraceFontSubstitutionFromSettings(sResolved, L"Malgun Gothic");
+        const FontUnicodeRegionMask srcUnion = ComputeRuleSourceUnionRegions(rRes);
+        const FontUnicodeRegionMask missing  = ComputeRuleMissingRegions(rRes);
+        const bool selfResolvedOk =
+            !repRes.HasAnyBlockingCycle() &&
+            !repRes.IsRuleTargetBlocked(0) &&
+            !repRes.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            trRes.substituted &&
+            AreSameFontFamilyByAlias(trRes.effectiveFont, L"Malgun Gothic") &&
+            trRes.policy.hasPolicy &&
+            AreSameFontFamilyByAlias(trRes.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)], L"Consolas") &&
+            (missing == 0u) &&
+            ((srcUnion & FontRegionBit(FontUnicodeRegion::LatinBasic)) != 0u) &&
+            ((srcUnion & FontRegionBit(FontUnicodeRegion::Hangul)) != 0u);
+
+        // C: Self-same rule whose ONLY region override matches an own-source font -> STILL blocked + RegionFallbackSource warning!
+        FontSubstitutionSettings sOwnOnly{};
+        sOwnOnly.enabled = true;
+        FontSubstitutionRule rOwn{};
+        rOwn.sources = { L"Malgun Gothic", L"Arial" };
+        rOwn.target  = L"Malgun Gothic";
+        rOwn.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Arial");
+        sOwnOnly.rules.push_back(rOwn);
+        const FontSubCycleReport repOwn = AnalyzeFontSubstitutionCycles(sOwnOnly);
+        bool sawOwnSrcKind = false;
+        for (const auto& iss : repOwn.issues) {
+            if (iss.kind == FontSubCycleKind::RegionFallbackSource && iss.region == FontUnicodeRegion::LatinBasic) {
+                sawOwnSrcKind = true;
+            }
+        }
+        const bool ownOnlyBlockedOk =
+            sawOwnSrcKind &&
+            repOwn.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
+            repOwn.IsRuleSourceBlocked(0, L"Malgun Gothic");
+
+        // D: Mixed rule: valid differing override resolves SelfCycle while an extra own-source region STILL warns & is stripped
+        FontSubstitutionSettings sMixed{};
+        sMixed.enabled = true;
+        FontSubstitutionRule rMix{};
+        rMix.sources = { L"Malgun Gothic", L"Arial" };
+        rMix.target  = L"Malgun Gothic";
+        rMix.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Consolas"); // valid differing
+        rMix.SetRegionFallbackFont(FontUnicodeRegion::Greek,      L"Arial");    // own-source -> blocked!
+        sMixed.rules.push_back(rMix);
+        const FontSubCycleReport repMix = AnalyzeFontSubstitutionCycles(sMixed);
+        const FontSubTraceResult trMix  = TraceFontSubstitutionFromSettings(sMixed, L"Malgun Gothic");
+        const bool mixedOk =
+            !repMix.IsRuleTargetBlocked(0) &&
+            !repMix.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            !repMix.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
+            repMix.IsRegionFallbackBlocked(0, FontUnicodeRegion::Greek) &&
+            trMix.substituted &&
+            !trMix.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)].empty() &&
+            trMix.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::Greek)].empty();
+
+        // E: FreeType engine ResolvePolicyExplicitRegionOverrideGlyph overrides Latin ('A') -> Consolas
+        //    while keeping Hangul ('가') in Malgun Gothic and protecting Apple Logo (U+F8FF) & Emoji (U+1F600)!
+        bool ftExplicitOverrideOk = false;
+        {
+            MacOSFreeTypeEngine eng;
+            if (eng.Initialize()) {
+                const uint64_t malgunKey = 0x51500001ULL;
+                if (eng.LoadFaceFromFile(malgunKey, L"C:\\Windows\\Fonts\\malgun.ttf", 0)) {
+                    uint64_t ovFaceLat = 0, ovFaceKor = 0, ovFaceApple = 0, ovFaceEmoji = 0;
+                    uint32_t ovGidxLat = 0, ovGidxKor = 0, ovGidxApple = 0, ovGidxEmoji = 0;
+                    const bool latHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, static_cast<uint32_t>('A'), nullptr, malgunKey, ovFaceLat, ovGidxLat);
+                    const bool korHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0xAC00u, nullptr, malgunKey, ovFaceKor, ovGidxKor);
+                    const bool appleHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0xF8FFu, nullptr, malgunKey, ovFaceApple, ovGidxApple);
+                    const bool emojiHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0x1F600u, nullptr, malgunKey, ovFaceEmoji, ovGidxEmoji);
+                    ftExplicitOverrideOk =
+                        latHit && ovFaceLat != 0 && ovFaceLat != malgunKey && ovGidxLat != 0 &&
+                        !korHit && !appleHit && !emojiHit;
+                }
+            }
+        }
+
+        if (!(pureSelfBlockedOk && selfResolvedOk && ownOnlyBlockedOk && mixedOk && ftExplicitOverrideOk)) {
+            printf("  [DBG] Test35-1: pure=%d selfRes=%d ownOnly=%d mixed=%d ftOv=%d\n",
+                   pureSelfBlockedOk ? 1 : 0, selfResolvedOk ? 1 : 0,
+                   ownOnlyBlockedOk ? 1 : 0, mixedOk ? 1 : 0, ftExplicitOverrideOk ? 1 : 0);
+        }
+        CHECK(pureSelfBlockedOk && selfResolvedOk && ownOnlyBlockedOk && mixedOk && ftExplicitOverrideOk,
+              "Self-same rule resolved cleanly via differing region overrides; own-source region fallback warns & blocks; FreeType explicit override verified");
+    }
+
+    // 2. PSReadLine inline history ghost-prediction ANSI stripping + RGB 38;2;r;g;b preservation + NFD end-coord no-double-shrink
+    {
+        // Case A: PSReadLine 2.4.5 renders 5 jamo "ㅎㅏㄴㄱㅡ" in RGB yellow (38;2;249;241;165) followed by
+        //         dim+italic ghost prediction "ㄹ" (<ESC>[97m<ESC>[2m<ESC>[3m\x11AF<ESC>[0m)!
+        std::wstring passBuf;
+        bool inGhost = false, sawGhost = false;
+        const std::wstring chunk =
+            L"PS C:\\> \x1B[38;2;249;241;165m\x1112\x1161\x11AB\x1100\x1173"
+            L"\x1B[97m\x1B[2m\x1B[3m\x11AF\x1B[0m";
+        AppendAnsiStrippedConsoleText(chunk.c_str(), chunk.size(), passBuf, 4096u, inGhost, sawGhost);
+
+        const std::wstring expectedVisible = L"PS C:\\> \x1112\x1161\x11AB\x1100\x1173";
+        const bool ghostStripOk = (passBuf == expectedVisible) && sawGhost && !inGhost;
+
+        // Case B: 24-bit RGB color (38;2;2;3;4m) & 256-color (38;5;2m) MUST NOT falsely trigger dim/italic ghost mode!
+        std::wstring rgbBuf;
+        bool g2 = false, sg2 = false;
+        const std::wstring rgbChunk = L"\x1B[38;2;2;3;4mABC\x1B[38;5;2mXYZ\x1B[0m";
+        AppendAnsiStrippedConsoleText(rgbChunk.c_str(), rgbChunk.size(), rgbBuf, 4096u, g2, sg2);
+        const bool rgbSafeOk = (rgbBuf == L"ABCXYZ") && !sg2 && !g2;
+
+        // Case C: ComputePsReadLineNfdEndCoords computes exact psEndX=15 vs realEndX=12 on "PS C:\> ㅎㅏㄴㄱㅡ"
+        //         (prompt 8 + PSRL 2.4.5 jamo 2+1+1 + 2+1 = 15; real grapheme 8 + 2 + 2 = 12)
+        int psEndX = 0, psEndY = 0, realEndX = 0, realEndY = 0;
+        const bool coordsOk =
+            ComputePsReadLineNfdEndCoords(0, 5, 120, passBuf.data(), passBuf.size(), false,
+                                          psEndX, psEndY, realEndX, realEndY) &&
+            psEndX == 15 && psEndY == 5 && realEndX == 12 && realEndY == 5;
+
+        // Case D: RemapPsReadLineNfdCursorCoord maps PSReadLine's end-of-line (15,5) -> exact real end (12,5)
+        int rx = -1, ry = -1;
+        const bool remapOk =
+            RemapPsReadLineNfdCursorCoord(0, 5, 15, 5, 120, passBuf.data(), passBuf.size(), false, rx, ry) &&
+            rx == 12 && ry == 5;
+
+        CHECK(ghostStripOk && rgbSafeOk && coordsOk && remapOk,
+              "PSReadLine ANSI parser excludes dim/italic inline ghost predictions, preserves 38;2 RGB, and computes exact NFD end coords");
+    }
+
+    // 3. Structural contract checks: WT overlapped WriteFile, instant sidebar PaneOpening/PaneClosing, Global Regions UI & 5-language i18n
+    {
+        auto readSrc = [](const wchar_t* rel) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream f(cand, std::ios::binary);
+                    if (!f.is_open()) return {};
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string psHook = readSrc(L"src\\hook\\psreadline_hook.cpp");
+        const std::string uiCpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string uiH    = readSrc(L"src\\ui\\MainWindow.xaml.h");
+
+        const bool wtOverlappedOk =
+            psHook.find("if (!lpOverlapped &&") == std::string::npos &&
+            psHook.find("GetOverlappedResult(hFile, lpOverlapped") != std::string::npos &&
+            psHook.find("lpOverlapped->InternalHigh = nNumberOfBytesToWrite") != std::string::npos &&
+            psHook.find("curPassSawGhost") != std::string::npos;
+
+        const bool instantSidebarOk =
+            uiH.find("UpdateNavPaneFooterAndBadges(std::optional<bool>") != std::string::npos &&
+            uiH.find("OnNavPaneOpenStateTransition(") != std::string::npos &&
+            uiCpp.find("nav.PaneOpening(") != std::string::npos &&
+            uiCpp.find("nav.PaneClosing(") != std::string::npos &&
+            uiCpp.find("NavigationView::IsPaneOpenProperty()") != std::string::npos &&
+            uiCpp.find("m_navPaneTransitionLockUntilTick") != std::string::npos;
+
+        const bool globalRegionsUiOk =
+            uiCpp.find("ComputeRuleSourceUnionRegions(rule)") != std::string::npos &&
+            uiCpp.find("m_ruleExtraAddedRegions") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.add_region_btn") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.global_regions_hdr") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.region_fallback_keep_target_hint") != std::string::npos &&
+            uiCpp.find("FontSubCycleKind::RegionFallbackSource") != std::string::npos;
+
+        // Verify all 5 languages provide every new i18n key cleanly (non-empty and not falling back to raw key name)
+        const char* newKeys[] = {
+            "gui.fontsub.cycle.self_warn",
+            "gui.fontsub.cycle.region_source_warn",
+            "gui.fontsub.rule.global_regions_hdr",
+            "gui.fontsub.rule.global_regions_desc",
+            "gui.fontsub.rule.add_region_btn",
+            "gui.fontsub.rule.add_region_tip",
+            "gui.fontsub.rule.remove_region_tip",
+            "gui.fontsub.rule.region_fallback_keep_target_hint"
+        };
+        const std::wstring savedLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        bool allLangsOk = true;
+        for (const wchar_t* lg : langs) {
+            i18n::SetLanguage(lg);
+            for (const char* k : newKeys) {
+                const std::wstring val = i18n::Tr(k);
+                std::wstring kW(k, k + std::strlen(k));
+                if (val.empty() || val == kW) {
+                    allLangsOk = false;
+                    break;
+                }
+            }
+        }
+        i18n::SetLanguage(savedLang);
+
+        CHECK(wtOverlappedOk,
+              "Hook_WtWriteFile normalizes overlapped (FILE_FLAG_OVERLAPPED) Windows Terminal ConPTY pipe writes cleanly");
+        CHECK(instantSidebarOk,
+              "NavigationView subscribes to PaneOpening/PaneClosing/IsPaneOpenProperty with anti-bounce guard for instant layout & footer toggle");
+        CHECK(globalRegionsUiOk && allLangsOk,
+              "Custom Rule global major regions UI (+ Add Region Support, RegionFallbackSource) wired & localized across all 5 languages");
+
+        // 4. Classic conhost.exe + PowerShell (pwsh 7 & PS 5.1) NFD paste/Backspace parity:
+        //    (a) ConPTY window class gate prevents double-shrinking in classic conhost ("ConsoleWindowClass")
+        //    (b) Packed non-LVB ReadConsoleOutputW rows in PS 5.1 (trailing L'\0' without COMMON_LVB_LEADING_BYTE)
+        //        preserve genuine 2-col Hangul/Lead-Jamo widths while still fixing U+F8FF Apple Logo drift!
+        const bool winClassGateOk =
+            IsConPtyPseudoConsoleWindowClass(L"PseudoConsoleWindow") &&
+            IsConPtyPseudoConsoleWindowClass(L"pseudoconsolewindow") &&
+            !IsConPtyPseudoConsoleWindowClass(L"ConsoleWindowClass") &&
+            !IsConPtyPseudoConsoleWindowClass(L"") &&
+            !IsConPtyPseudoConsoleWindowClass(nullptr) &&
+            psHook.find("IsConPtyPseudoConsoleHost()") != std::string::npos &&
+            psHook.find("IsConPtyPseudoConsoleWindowClass(cls)") != std::string::npos &&
+            psHook.find("cells[lastValid - 1u].ch == L'\\0'") != std::string::npos;
+
+        // Packed PS 5.1 single-row: 2x NFD "한글" (4 Lead Jamo -> 4 trailing L'\0', NO LVB flags) -> strict no-op (38 -> 38)
+        std::vector<ConsoleBufferCellInfo> packedNfd(98);
+        const wchar_t nfd2[] = L"\x1112\x1161\x11AB\x1100\x1173\x11AF\x1112\x1161\x11AB\x1100\x1173\x11AF";
+        for (size_t k = 0; k < 12u; ++k) packedNfd[k] = { nfd2[k], false, false };
+        for (size_t k = 94u; k < 98u; ++k) packedNfd[k] = { L'\0', false, false };
+        int rx = -1, ry = -1;
+        const bool packedNfdNoop =
+            IsConsoleRowPackedWide(packedNfd.data(), packedNfd.size()) &&
+            !RemapPsReadLine200CursorCoord(22, 0, 38, 0, 120, packedNfd.data(), packedNfd.size(), true, rx, ry) &&
+            rx == 38 && ry == 0;
+
+        // Packed PS 5.1 single-row: NFC "한글" (2 wide chars -> 2 trailing L'\0') -> strict no-op (26 -> 26)
+        std::vector<ConsoleBufferCellInfo> packedNfc(98);
+        packedNfc[0] = { L'\xD55C', false, false };
+        packedNfc[1] = { L'\xAE00', false, false };
+        packedNfc[96] = { L'\0', false, false };
+        packedNfc[97] = { L'\0', false, false };
+        const bool packedNfcNoop =
+            !RemapPsReadLine200CursorCoord(22, 0, 26, 0, 120, packedNfc.data(), packedNfc.size(), true, rx, ry) &&
+            rx == 26 && ry == 0;
+
+        // Packed PS 5.1 single-row: mixed NFD "한글" + Apple Logo U+F8FF (2 wide Lead Jamo -> 2 trailing L'\0')
+        // Real cols: 22 + 8 + 1 = 31; PSReadLine 2.0.0 requests 32 -> MUST remap to exact 31!
+        std::vector<ConsoleBufferCellInfo> packedMixed(98);
+        for (size_t k = 0; k < 6u; ++k) packedMixed[k] = { nfd2[k], false, false };
+        packedMixed[6]  = { L'\xF8FF', false, false };
+        packedMixed[96] = { L'\0', false, false };
+        packedMixed[97] = { L'\0', false, false };
+        const bool packedMixedOk =
+            RemapPsReadLine200CursorCoord(22, 0, 32, 0, 120, packedMixed.data(), packedMixed.size(), true, rx, ry) &&
+            rx == 31 && ry == 0;
+
+        // Packed PS 5.1 multi-row soft-wrap with wide Korean prompt ("PS 한> " = 7 cols, 6 chars, 1 wide):
+        // bufW = 20, anchorX = 7; user types "글" (2 cols -> real 9, buggy 9) + 6x U+F8FF (real 6 -> 15, buggy 12 -> wraps to row 1 col 2!)
+        // Row 0 has 2 wide chars ("한", "글") -> 2 trailing L'\0' at indices 18, 19.
+        std::vector<ConsoleBufferCellInfo> packedWrap(40);
+        const wchar_t pRow0[] = L"PS \xD55C> \xAE00\xF8FF\xF8FF\xF8FF\xF8FF\xF8FF\xF8FF";
+        for (size_t k = 0; k < 13u; ++k) packedWrap[k] = { pRow0[k], false, false };
+        packedWrap[18] = { L'\0', false, false };
+        packedWrap[19] = { L'\0', false, false };
+        // Buggy advance from col 7: 글(9), (11), (13), (15), (17), (19), (wraps -> row 1 col 2)
+        // Real advance from col 7: 글(9), 6x  -> row 0 col 15!
+        const bool packedWrapOk =
+            RemapPsReadLine200CursorCoord(7, 0, 2, 1, 20, packedWrap.data(), packedWrap.size(), false, rx, ry) &&
+            rx == 15 && ry == 0;
+
+        CHECK(winClassGateOk && packedNfdNoop && packedNfcNoop && packedMixedOk && packedWrapOk,
+              "Classic conhost.exe + PowerShell (pwsh 7 & PS 5.1 packed ReadConsoleOutputW) preserves NFD/NFC caret and Backspace parity");
+    }
+}
+
+static void TestWtPowerShellEmojiGraphemeAndAtomicEdit() {
+    printf("\n[Test 36] Windows Terminal PowerShell Emoji Grapheme Caret Parity, Stale-Tail Cleanup & Atomic Editing\n");
+
+    // 1. Unicode 16.0 BMP Emoji_Presentation=Yes table & PSReadLine 2.0.0 surrogate parity
+    {
+        const bool bmpYes =
+            IsUnicodeBmpEmojiPresentation(0x2728u) && // ✨
+            IsUnicodeBmpEmojiPresentation(0x2705u) && // ✅
+            IsUnicodeBmpEmojiPresentation(0x274Cu) && // ❌
+            IsUnicodeBmpEmojiPresentation(0x2B50u) && // ⭐
+            IsUnicodeBmpEmojiPresentation(0x26A1u) && // ⚡
+            IsUnicodeBmpEmojiPresentation(0x2615u) && // ☕
+            IsUnicodeBmpEmojiPresentation(0x23F0u) && // ⏰
+            IsUnicodeBmpEmojiPresentation(0x231Bu) && // ⌛
+            IsUnicodeBmpEmojiPresentation(0x26BDu) && // ⚽
+            IsUnicodeBmpEmojiPresentation(0x26C4u) && // ⛄
+            IsUnicodeBmpEmojiPresentation(0x2753u) && // ❓
+            IsUnicodeBmpEmojiPresentation(0x2757u) && // ❗
+            IsUnicodeBmpEmojiPresentation(0x2795u) && // ➕
+            IsUnicodeBmpEmojiPresentation(0x2B1Bu) && // ⬛
+            IsUnicodeBmpEmojiPresentation(0x2B1Cu) && // ⬜
+            IsUnicodeBmpEmojiPresentation(0x2B55u);   // ⭕
+        const bool bmpNo =
+            !IsUnicodeBmpEmojiPresentation(0x2764u) && // ❤ (text presentation without VS16)
+            !IsUnicodeBmpEmojiPresentation(0x2600u) && // ☀
+            !IsUnicodeBmpEmojiPresentation(0x2328u) && // ⌨
+            !IsUnicodeBmpEmojiPresentation(0x00A9u) && // ©
+            !IsUnicodeBmpEmojiPresentation(0x2122u) && // ™
+            !IsUnicodeBmpEmojiPresentation(0xF8FFu) && // 
+            !IsUnicodeBmpEmojiPresentation(L'A') &&
+            !IsUnicodeBmpEmojiPresentation(0xD55Cu);   // 한
+        const bool ps200SurrogateOk =
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xD83Du)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xDE00u)) == 0 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xF8FFu)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0x2764u)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xFE0Fu)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0x200Du)) == 1;
+        CHECK(bmpYes && bmpNo && ps200SurrogateOk,
+              "BMP Emoji_Presentation=Yes table & PSReadLine 2.0.0 low-surrogate=0 width parity are exact");
+    }
+
+    // 2. Unified Emoji + NFD grapheme end-coord & cursor remapping (undercount, overcount, soft-wrap, mixed)
+    {
+        // Case A: 8x ✨ BMP undercount in pwsh 7 (PSRL: 18+8=26, WT: 18+16=34)
+        const std::wstring spark8(8u, static_cast<wchar_t>(0x2728u));
+        int psX = 0, psY = 0, realX = 0, realY = 0;
+        bool hasUnder = false;
+        const bool sparkEndOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               psX, psY, realX, realY, &hasUnder) &&
+            psX == 26 && psY == 0 && realX == 34 && realY == 0 && hasUnder;
+        int rx = 0, ry = 0;
+        size_t uIdx = 0u;
+        const bool sparkRemapEndOk =
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 26, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 34 && ry == 0 && uIdx == 8u;
+        const bool sparkRemapLeftOk =
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 25, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 32 && ry == 0 && uIdx == 7u;
+
+        // Case B: Mixed 6 emojis: 😀 ❤️ 👍🏽 🇰🇷 👨‍👩‍👧 1️⃣ (23 UTF-16 code units, 12 real cols -> 18+12=30)
+        const std::wstring mix6 =
+            L"\xD83D\xDE00"                       // 😀 (2u)
+            L"\x2764\xFE0F"                       // ❤️ (2u)
+            L"\xD83D\xDC4D\xD83C\xDFFD"           // 👍🏽 (4u)
+            L"\xD83C\xDDF0\xD83C\xDDF7"           // 🇰🇷 (4u)
+            L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67" // 👨‍👩‍👧 (8u)
+            L"1\xFE0F\x20E3";                     // 1️⃣ (3u)
+        const bool mix6PwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mix6.data(), mix6.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            psX == 41 && psY == 0 && realX == 30 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 41, 0, 120, mix6.data(), mix6.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 30 && ry == 0 && uIdx == 23u;
+        const bool mix6Ps51Ok =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mix6.data(), mix6.size(), true, true,
+                                               psX, psY, realX, realY) &&
+            psX == 44 && psY == 0 && realX == 30 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 44, 0, 120, mix6.data(), mix6.size(), true, true,
+                                               rx, ry, &uIdx) &&
+            rx == 30 && ry == 0 && uIdx == 23u;
+
+        // Case C1: Overcount soft-wrap (15x 👨‍👩‍👧‍👦): PSRL wraps onto Row 1, WT stays on Row 0 col 48
+        const std::wstring fam = L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67\x200D\xD83D\xDC66";
+        std::wstring fam15;
+        for (int k = 0; k < 15; ++k) fam15 += fam;
+        const bool famWrapPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, fam15.data(), fam15.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            psY == 1 && realX == 48 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, fam15.data(), fam15.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 48 && ry == 0 && uIdx == fam15.size();
+
+        // Case C2: Undercount soft-wrap (65x ✨): pwsh 7 stays on Row 0 col 83, WT wraps onto Row 1 col 28
+        const std::wstring spark65(65u, static_cast<wchar_t>(0x2728u));
+        const bool sparkWrapPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, spark65.data(), spark65.size(), false, true,
+                                               psX, psY, realX, realY, &hasUnder) &&
+            psX == 83 && psY == 0 && realX == 28 && realY == 1 && hasUnder &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 83, 0, 120, spark65.data(), spark65.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 28 && ry == 1 && uIdx == 65u;
+
+        // Case D: Mixed NFD "한글" + 😀 + 👨‍👩‍👧‍👦 + ✨ +  -> real cols = 2+2+2+2+2+1 = 11 -> 18+11=29
+        const std::wstring mixedAll =
+            L"\x1112\x1161\x11AB\x1100\x1173\x11AF" + std::wstring(L"\xD83D\xDE00") + fam + L"\x2728\xF8FF";
+        const bool mixedAllPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mixedAll.data(), mixedAll.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            realX == 29 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, mixedAll.data(), mixedAll.size(), false, true,
+                                               rx, ry) &&
+            rx == 29 && ry == 0;
+        const bool mixedAllPs51Ok =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mixedAll.data(), mixedAll.size(), true, true,
+                                               psX, psY, realX, realY) &&
+            realX == 29 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, mixedAll.data(), mixedAll.size(), true, true,
+                                               rx, ry) &&
+            rx == 29 && ry == 0;
+
+        // Case E: MapRealCoordToPsrlUtf16Index exact inverse mapping
+        const std::wstring trio = L"\xD83D\xDE00\x2764\xFE0F\xD83D\xDC4D\xD83C\xDFFD"; // 😀(2u) ❤️(2u) 👍🏽(4u)
+        const bool invMapOk =
+            MapRealCoordToPsrlUtf16Index(18, 0, 18, 0, 120, trio.data(), trio.size(), false, true) == 0u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 20, 0, 120, trio.data(), trio.size(), false, true) == 2u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 22, 0, 120, trio.data(), trio.size(), false, true) == 4u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 24, 0, 120, trio.data(), trio.size(), false, true) == 8u;
+
+        CHECK(sparkEndOk && sparkRemapEndOk && sparkRemapLeftOk &&
+              mix6PwshOk && mix6Ps51Ok && famWrapPwshOk && sparkWrapPwshOk &&
+              mixedAllPwshOk && mixedAllPs51Ok && invMapOk,
+              "Unified grapheme cursor remapping handles BMP undercount, compound overcount, multi-row soft-wrap & NFD+Emoji mix");
+    }
+
+    // 3. Atomic emoji Backspace/Delete/Left/Right step calculation (preserving jamo-by-jamo NFD Backspace!)
+    {
+        auto checkSteps = [](const std::wstring& s, bool buggy200, size_t expectBack, size_t expectFwd) -> bool {
+            size_t cs = 0u, ce = 0u;
+            const size_t back = ComputePsrlAtomicEmojiEditSteps(s.data(), s.size(), s.size(), buggy200, true, true, cs, ce);
+            const bool backSpanOk = (cs == 0u && ce == s.size()) || (expectBack == 1u);
+            size_t fs = 0u, fe = 0u;
+            const size_t fwd  = ComputePsrlAtomicEmojiEditSteps(s.data(), s.size(), 0u, buggy200, true, false, fs, fe);
+            const bool fwdSpanOk = (fs == 0u && fe == s.size()) || (expectFwd == 1u);
+            return back == expectBack && fwd == expectFwd && backSpanOk && fwdSpanOk;
+        };
+
+        const std::wstring grin  = L"\xD83D\xDE00";                                                   // 😀 (2u, 1cp)
+        const std::wstring heart = L"\x2764\xFE0F";                                                   // ❤️ (2u, 2cp)
+        const std::wstring skin  = L"\xD83D\xDC4D\xD83C\xDFFD";                                       // 👍🏽 (4u, 2cp)
+        const std::wstring flag  = L"\xD83C\xDDF0\xD83C\xDDF7";                                       // 🇰🇷 (4u, 2cp)
+        const std::wstring key1  = L"1\xFE0F\x20E3";                                                  // 1️⃣ (3u, 3cp)
+        const std::wstring fam   = L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67\x200D\xD83D\xDC66"; // 👨‍👩‍👧‍👦 (11u, 7cp)
+        const std::wstring eng   = L"\xD83C\xDFF4\xDB40\xDC67\xDB40\xDC62\xDB40\xDC65\xDB40\xDC6E\xDB40\xDC67\xDB40\xDC7F"; // 🏴󠁧󠁢󠁥󠁮󠁧󠁿 (14u, 7cp)
+        const std::wstring spark = L"\x2728";                                                         // ✨ (1u, 1cp)
+        const std::wstring nfdHan = L"\x1112\x1161\x11AB";                                            // NFD 한 (3u, 3cp -> MUST stay 1!)
+
+        size_t ps51GrinS = 99u, ps51GrinE = 99u;
+        const size_t ps51GrinSteps = ComputePsrlAtomicEmojiEditSteps(
+            grin.data(), grin.size(), grin.size(), true, true, true, ps51GrinS, ps51GrinE);
+
+        const bool stepsOk =
+            checkSteps(grin,   false, 2u,  2u)  && (ps51GrinSteps == 1u && ps51GrinS == 0u && ps51GrinE == 2u) &&
+            checkSteps(heart,  false, 2u,  2u)  && checkSteps(heart,  true, 2u, 2u) &&
+            checkSteps(skin,   false, 4u,  4u)  && checkSteps(skin,   true, 2u, 2u) &&
+            checkSteps(flag,   false, 4u,  4u)  && checkSteps(flag,   true, 2u, 2u) &&
+            checkSteps(key1,   false, 3u,  3u)  && checkSteps(key1,   true, 3u, 3u) &&
+            checkSteps(fam,    false, 11u, 11u) && checkSteps(fam,    true, 7u, 7u) &&
+            checkSteps(eng,    false, 14u, 14u) && checkSteps(eng,    true, 7u, 7u) &&
+            checkSteps(spark,  false, 1u,  1u)  && checkSteps(spark,  true, 1u, 1u) &&
+            checkSteps(nfdHan, false, 1u,  1u)  && checkSteps(nfdHan, true, 1u, 1u);
+
+        CHECK(stepsOk,
+              "ComputePsrlAtomicEmojiEditSteps expands all multi-unit emojis (pwsh UTF-16 / PS 5.1 scalar) while preserving 1-jamo NFD Backspace");
+    }
+
+    // 4. Structural verification of psreadline_hook.cpp input & stale-tail hooks
+    {
+        auto readSrc = [](const wchar_t* rel) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream f(cand, std::ios::binary);
+                    if (!f.is_open()) return {};
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string psHook = readSrc(L"src\\hook\\psreadline_hook.cpp");
+        const bool hooksWired =
+            psHook.find("Hook_ReadConsoleInputW") != std::string::npos &&
+            psHook.find("Hook_PeekConsoleInputW") != std::string::npos &&
+            psHook.find("Hook_GetNumberOfConsoleInputEvents") != std::string::npos &&
+            psHook.find("ENABLE_LINE_INPUT") != std::string::npos &&
+            psHook.find("QueuedConsoleInput") != std::string::npos &&
+            psHook.find("PrependSynthEventsLocked") != std::string::npos &&
+            psHook.find("shadowHasSelection") != std::string::npos &&
+            psHook.find("FillConsoleOutputCharacterW") != std::string::npos &&
+            psHook.find("IsPsrlGraphemeCompatActive") != std::string::npos;
+        CHECK(hooksWired,
+              "psreadline_hook.cpp wires ConPTY-gated raw-mode input expansion, tagged burst queue, selection guard & stale-tail cleanup");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -18667,6 +19191,8 @@ int main(int argc, char** argv) {
     TestD2D12DeviceVtableCompatAndUiRedesign();
     TestPerAppGrayscaleAntialiasingAndCleanLogLabels();
     TestTerminalNfdMinttyAndUiRefinements();
+    TestGlobalRegionsSelfCycleNfdAndInstantSidebar();
+    TestWtPowerShellEmojiGraphemeAndAtomicEdit();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

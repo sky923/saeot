@@ -2972,6 +2972,11 @@ static bool RenderGdiTextCore_Impl(
     glyphs.reserve(c);
     std::vector<RasterAsciiSpan> asciiSpans;
 
+    RuntimeFontSubPolicy activeGdiSubPolicy{};
+    const bool hasGdiSubPolicy = !isGlyphIndex && !fontInfo.isSymbolCharset && !fontInfo.isRasterFont &&
+        LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, activeGdiSubPolicy) &&
+        activeGdiSubPolicy.hasPolicy;
+
     float penX = 0.0f;
     float penY = 0.0f;
     uint32_t prevGidx = 0;
@@ -3524,15 +3529,26 @@ static bool RenderGdiTextCore_Impl(
                             }
                         }
                     }
+                    // Explicit per-region companion font override (also resolves self-same rules like
+                    // NanumMyeongjo -> NanumMyeongjo with LatinBasic -> Georgia even when gidx != 0!)
+                    if (hasGdiSubPolicy && activeGdiSubPolicy.HasAnyRegionFallback() &&
+                        activeFace == fontInfo.faceKey && !isSaeotSymGlyph && !preferSaeotSymbol &&
+                        !(!nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS))) {
+                        uint64_t ovFace = 0;
+                        uint32_t ovGidx = 0;
+                        if (engine.ResolvePolicyExplicitRegionOverrideGlyph(
+                                activeGdiSubPolicy, cp, nullptr, fontInfo.faceKey, ovFace, ovGidx)) {
+                            activeFace = ovFace;
+                            gidx = ovGidx;
+                        }
+                    }
                     if (gidx == 0) {
-                        RuntimeFontSubPolicy subPolicy{};
-                        if (LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, subPolicy) &&
-                            subPolicy.hasPolicy) {
+                        if (hasGdiSubPolicy) {
                             uint64_t fbFace = 0;
                             uint32_t fbGidx = 0;
                             bool suppressed = false;
                             if (engine.ResolvePolicyFallbackGlyph(
-                                    subPolicy, cp, nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
+                                    activeGdiSubPolicy, cp, nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
                                 activeFace = fbFace;
                                 gidx = fbGidx;
                             } else if (!suppressed && cp >= 0x80 && cp != 0x00A0u && cp != 0x3000u) {
@@ -4774,7 +4790,19 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
         const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
         const bool isExplicitEmojiKeyboard = (cat == SaeotSymbolCategory::AppleKeyboard && nextIsEmojiVS);
         if (cat == SaeotSymbolCategory::None || isExplicitEmojiKeyboard) {
-            if (hasMeta && pwOutGlyphs[g0] == 0u) {
+            bool explicitRegionOverridden = false;
+            const bool isEmojiChar = isExplicitEmojiKeyboard ||
+                (!nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS));
+            if (hasMeta && hasCustomPolicy && activeSubPolicy.HasAnyRegionFallback() && !isEmojiChar) {
+                uint64_t ovFace = 0;
+                uint32_t ovGidx = 0;
+                if (engine.ResolvePolicyExplicitRegionOverrideGlyph(
+                        activeSubPolicy, cp, nullptr, meta.fontInfo.faceKey, ovFace, ovGidx)) {
+                    patchMissingGlyphWithDynFace(ovFace, ovGidx);
+                    explicitRegionOverridden = true;
+                }
+            }
+            if (!explicitRegionOverridden && hasMeta && pwOutGlyphs[g0] == 0u) {
                 // Always rescue missing color emojis via the system color emoji font FIRST —
                 // even when a substitution rule pairs a monochrome SymbolsPunct companion font
                 // or disables system-default fallback!
@@ -6696,15 +6724,29 @@ static bool RenderGdiGlyphOutline_Impl(
                 }
             }
         }
+        RuntimeFontSubPolicy ggoSubPolicy{};
+        const bool hasGgoSubPolicy = !fontInfo.isSymbolCharset && uChar >= 0x20u &&
+            LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, ggoSubPolicy) &&
+            ggoSubPolicy.hasPolicy;
+        if (hasGgoSubPolicy && ggoSubPolicy.HasAnyRegionFallback() &&
+            activeFace == fontInfo.faceKey &&
+            ClassifySaeotSymbol(static_cast<uint32_t>(uChar)) == SaeotSymbolCategory::None &&
+            !IsEmojiCodepoint(static_cast<uint32_t>(uChar))) {
+            uint64_t ovFace = 0;
+            uint32_t ovGidx = 0;
+            if (engine.ResolvePolicyExplicitRegionOverrideGlyph(
+                    ggoSubPolicy, static_cast<uint32_t>(uChar), nullptr, fontInfo.faceKey, ovFace, ovGidx)) {
+                activeFace = ovFace;
+                gidx = ovGidx;
+            }
+        }
         if (gidx == 0 && !fontInfo.isSymbolCharset && uChar >= 0x20u) {
-            RuntimeFontSubPolicy subPolicy{};
-            if (LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, subPolicy) &&
-                subPolicy.hasPolicy) {
+            if (hasGgoSubPolicy) {
                 uint64_t fbFace = 0;
                 uint32_t fbGidx = 0;
                 bool suppressed = false;
                 if (engine.ResolvePolicyFallbackGlyph(
-                        subPolicy, static_cast<uint32_t>(uChar), nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
+                        ggoSubPolicy, static_cast<uint32_t>(uChar), nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
                     activeFace = fbFace;
                     gidx = fbGidx;
                 } else if (suppressed) {

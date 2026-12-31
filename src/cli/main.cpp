@@ -417,6 +417,9 @@ std::wstring FormatCliCycleIssue(const FontSubCycleIssue& iss) {
         case FontSubCycleKind::RegionFallbackSelf:
             return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
                 iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackSource:
+            return i18n::TrFmt("gui.fontsub.cycle.region_source_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::RegionFallbackCycle:
             if (iss.involvedRuleIndices.empty()) {
                 return i18n::TrFmt("gui.fontsub.cycle.region_cycle_cross_warn",
