@@ -59,8 +59,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 설치** | `saeot-v2.17.1-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
-| **조용한 설치** | `saeot-v2.17.1-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
+| **대화형 설치** | `saeot-v2.17.2-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
+| **조용한 설치** | `saeot-v2.17.2-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
 | **통합 상태 조회** | `saeot_cli status [--brief \| --font "<폰트명>"]` | 엔진·파이프라인·NFD→NFC·폰트 교체·순환·셸 아이콘·macOS 키 입력·진단 리포트 및 개별 폰트 추적 |
 | **NFD → NFC 표시 · 클립보드** | `saeot_cli nfd-render <nfc\|off>` · `nfd-clipboard <notify\|auto\|off>` | 원본 비변경 NFC 렌더링(기본 `nfc`) 및 클립보드 NFD 알림/자동 변환(기본 `notify`, 파일 복사 제외) |
 | **폰트 교체** | 설정 **폰트 교체** 3탭 / `saeot_cli fontsub` | 1순위 폰트군 > 2순위 윈도우 UI(크기 포함) > 3순위 공통 스타일, 누락 영역 보완, 순환 차단 |

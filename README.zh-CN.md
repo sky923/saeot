@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) 系统安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.17.1-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
+前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.17.2-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
 
 > [!NOTE]
 > **Windows 11 智能应用控制 (SAC):** 开启 SAC 时会拦截未签名程序（无“仍要运行”按钮）。请在 **Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置** 中设为 *关闭*（Defender 与 SmartScreen 保持启用）。详情见 [FAQ.md](FAQ.md)。
