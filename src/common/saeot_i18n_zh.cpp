@@ -328,7 +328,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.nav.fontsub"]        = L"字体替换";
     m["gui.nav.macinput"]       = L"macOS 键盘输入";
     m["gui.nav.macinput.exp_short"] = L"实验";
-    m["gui.nav.macinput.tip"]   = L"macOS 键盘输入支持（实验性功能）";
+    m["gui.nav.macinput.tip"]   = L"macOS 键盘输入支持";
     m["gui.nav.ebdt"]           = L"EBDT 镜像缓存";
     m["gui.nav.diag"]           = L"诊断与日志";
     m["gui.nav.updates"]        = L"更新";
@@ -570,7 +570,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
         L"  saeot_cli lcdfilter <模式>  LCD 滤镜：light|default|none             [标准用户]\n"
         L"  saeot_cli ebdt <选项>       忽略 EBDT：on|off|list|cache|refresh     [标准用户]\n"
         L"  saeot_cli fontsub [命令]    查看与编辑字体替换规则                   [标准用户]\n"
-        L"  saeot_cli macinput [命令]   macOS 键盘输入（实验性：特殊字符/子词）  [标准用户]\n"
+        L"  saeot_cli macinput [命令]   macOS 键盘输入（特殊字符/子词）          [标准用户]\n"
         L"  saeot_cli chromium-boost <m> Chromium 增强：off|hanja|all            [标准用户]\n"
         L"  saeot_cli channel <通道>    更新通道：release|beta                   [标准用户]\n"
         L"  saeot_cli diagnose [筛选]   诊断运行中应用的子系统、引擎与钩子状态   [标准用户]\n"
@@ -758,14 +758,14 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
         L"  saeot_cli fontsub clear                                    清空全部自定义字体替换规则\n"
         L"  saeot_cli fontsub installed [关键词]                       列出或搜索系统已注册字体\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
-    m["menu.macinput.chars"]            = L"macOS 特殊字符快捷键（实验性）";
-    m["menu.macinput.subword"]          = L"macOS 风格子词光标移动（实验性）";
+    // macOS Keyboard Input (Special Characters + Subword Navigation)
+    m["menu.macinput.chars"]            = L"macOS 特殊字符快捷键";
+    m["menu.macinput.subword"]          = L"macOS 风格子词光标移动";
     m["balloon.macinput_saved.title"]   = L"macOS 键盘输入设置已应用";
     m["balloon.macinput_saved.msg"]     = L"特殊字符快捷键：%s · 子词移动：%s";
     m["gui.macinput.page_title"]        = L"macOS 键盘输入支持";
-    m["gui.macinput.exp_badge"]         = L"实验性功能";
-    m["gui.macinput.exp_desc"]          = L"在 Windows 上实验性提供 macOS Option 特殊字符快捷键，以及按驼峰（CamelCase）与符号边界的子词光标移动与删除。具体表现可能随应用及输入法（IME）环境持续调整改进。";
+    m["gui.macinput.exp_badge"]         = L"实验性";
+    m["gui.macinput.exp_desc"]          = L"在 Windows 上提供 macOS ⌥ 特殊字符快捷键，以及按驼峰（CamelCase）与符号边界的子词光标移动与删除。";
     m["macinput.trigger.capslock"]      = L"CapsLock（默认 · 推荐 · 单击仍保持原大小写切换）";
     m["macinput.trigger.auto_kr106"]    = L"自动（检测到韩语 103/106 键 → 左 Alt）";
     m["macinput.trigger.auto_std"]      = L"自动（检测到标准键盘 → 两侧 Alt）";
@@ -774,19 +774,32 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["macinput.trigger.bothalt"]       = L"两侧 Alt（Left / Right Alt）";
     m["macinput.trigger.rctrl"]         = L"右 Ctrl（Right Ctrl）";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 组合键";
+    m["macinput.trigger_sym.capslock"]  = L"⇪（默认 · 推荐 · 单击保持原 ⇪ 切换）";
+    m["macinput.trigger_sym.lalt"]      = L"左 ⌥";
+    m["macinput.trigger_sym.ralt"]      = L"右 ⌥";
+    m["macinput.trigger_sym.bothalt"]   = L"两侧 ⌥";
+    m["macinput.trigger_sym.rctrl"]     = L"右 ⌃";
+    m["macinput.trigger_sym.ctrlalt"]   = L"⌃ + ⌥";
+    m["macinput.deadkey.none"]          = L"不组合";
+    m["macinput.deadkey.combine"]       = L"启用组合重音输入";
     m["gui.macinput.capslock_advantage"]= L"将 CapsLock 设为触发键时，左手无需离开基准键位即可轻松按下，且与 Windows、浏览器或 IDE 原有的 Alt/Ctrl 快捷键完全不冲突；不组合其他按键时，单击或长按 CapsLock 仍保留原生大小写切换行为。";
+    m["gui.macinput.chars.capslock_note"]= L"将 ⇪ 设为触发键时，左手无需离开基准键位即可轻松按下，且与现有的 ⌥/⌃ 快捷键不冲突；单独单击或长按时仍保留原本的 ⇪ 行为。";
     m["macinput.fallback.ctrl"]         = L"回退为 Windows 单词移动/删除（Ctrl+←/→/BS/Del）";
     m["macinput.fallback.passthrough"]  = L"保留原始输入（触发键 + ←/→/BS/Del 原样透传）";
     m["gui.macinput.safety_title"]      = L"反作弊与游戏自动保护及钩子即时卸载";
     m["gui.macinput.safety_desc"]       = L"两项功能均默认关闭。当两项功能均未启用，或检测到反作弊程序及受保护游戏运行时，键盘钩子（WH_KEYBOARD_LL）会从系统中完全卸载。";
     m["gui.macinput.tab.chars"]         = L"macOS 特殊字符快捷键";
     m["gui.macinput.tab.subword"]       = L"macOS 风格子词光标移动";
-    m["gui.macinput.chars.title"]       = L"macOS Option 特殊字符快捷键（94 种 · 按物理键位）";
-    m["gui.macinput.chars.desc"]        = L"不受当前输入法（IME）状态影响，按物理键位直接输入 macOS 特殊字符。5 个死键（` · e · u · i · n）无需等待二次组合，单次按键即可立即输出；取消勾选的项目将按原始“触发键 + 按键”原样透传。";
+    m["gui.macinput.chars.title"]       = L"macOS ⌥ 特殊字符快捷键（94 种 · 按物理键位）";
+    m["gui.macinput.chars.desc"]        = L"不受当前输入法（IME）状态影响，按物理键位直接输入 macOS 特殊字符。5 个死键（` · E · U · I · N）可在“不组合”与“启用组合重音输入”之间切换；取消勾选的项目将原样透传。";
     m["gui.macinput.chars.trigger_lbl"] = L"默认触发键";
+    m["gui.macinput.chars.deadkey_lbl"] = L"组合重音输入方式";
     m["gui.macinput.kb_badge_kr106"]    = L"已检测键盘：韩语 103/106 键 — 自动模式使用左 Alt（保留右侧韩/英切换键）";
     m["gui.macinput.kb_badge_std"]      = L"已检测键盘：标准键盘 — 自动模式使用两侧 Alt";
-    m["gui.macinput.deadkey_note"]      = L"5 个 macOS 死键（⌥+`、⌥+E、⌥+U、⌥+I、⌥+N）无需二次组合等待，单次按键即刻输出对应符号。";
+    m["gui.macinput.chars.kb_badge_kr106"] = L"已检测键盘：韩语 103/106 键（右侧 ⌥ 位置为韩/英切换键）";
+    m["gui.macinput.chars.kb_badge_std"]   = L"已检测键盘：标准键盘（两侧 ⌥ 均可用）";
+    m["gui.macinput.deadkey_note"]      = L"不组合：5 个死键（%s+`、%s+E、%s+U、%s+I、%s+N）无需组合等待，直接输出对应符号。";
+    m["gui.macinput.deadkey_note_combine"] = L"组合已启用：按下 %s+`、%s+E、%s+U、%s+I、%s+N 后再按元音或 N 即可组合输入（例：%s+E → e = é，⇧+E = É · 空格 = 单独符号 · ⌫/⎋ = 取消）。";
     m["gui.macinput.excl.title"]        = L"排除程序（保留原始输入）";
     m["gui.macinput.excl.desc"]         = L"当下方列表中的可执行文件处于活动窗口时，将不拦截按键，直接透传原始输入。";
     m["gui.macinput.excl.placeholder"]  = L"输入进程名（例如：code.exe, idea64.exe, windowsterminal.exe）";
@@ -797,9 +810,12 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.list.search_placeholder"] = L"按按键、符号或名称搜索（例如：苹果、欧元、k、2、∞）...";
     m["gui.macinput.list.enable_all"]   = L"全选";
     m["gui.macinput.list.disable_all"]  = L"全不选";
-    m["gui.macinput.list.layer1"]       = L"⌥ 触发键 + 按键（47 项）";
-    m["gui.macinput.list.layer2"]       = L"⌥ 触发键 + ⇧ Shift + 按键（47 项）";
-    m["gui.macinput.list.deadkey_badge"]= L"一键直出";
+    m["gui.macinput.list.layer1"]       = L"⌥ + 按键（47 项）";
+    m["gui.macinput.list.layer2"]       = L"⌥ + ⇧ + 按键（47 项）";
+    m["gui.macinput.list.layer1_fmt"]   = L"%s + 按键（47 项）";
+    m["gui.macinput.list.layer2_fmt"]   = L"%s + ⇧ + 按键（47 项）";
+    m["gui.macinput.list.deadkey_badge"]= L"不组合";
+    m["gui.macinput.list.deadkey_combine_badge"] = L"组合符";
     m["gui.macinput.list.no_match"]     = L"没有符合搜索条件的快捷键。";
     m["gui.macinput.subword.title"]     = L"macOS 风格子词（CamelCase + 符号）光标移动";
     m["gui.macinput.subword.desc"]      = L"按下“触发键 + ← / →”（同时按住 Shift 可框选范围）时，将按驼峰大小写（CamelCase）、缩写词（XMLHttp）、数字、空白及特殊符号边界逐段移动光标；按下“触发键 + Backspace / Delete”可向前或向后删除一个子词。默认关闭，且运行反作弊/游戏时自动暂停。";
@@ -812,12 +828,14 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.btn_save_apply"]    = L"保存并应用";
     m["gui.macinput.dirty_hint"]        = L"有未保存的更改 — 请点击 [保存并应用] 使之生效。";
     m["gui.macinput.status_summary"]    = L"特殊字符快捷键：%s（%zu/94）   ·   子词移动：%s";
+    m["gui.macinput.key_legend"]        = L"※ 按键符号对照：⇪ CapsLock · ⌥ Alt · ⌃ Ctrl · ⇧ Shift · ⌘ Win · ▤ Menu · ⌫ Backspace · ⎋ Esc";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 拒收字符高分辨率透明 PNG 自动粘贴";
+    m["gui.macinput.chars.gdocs_exp_badge"]= L"实验性";
     m["gui.macinput.chars.gdocs_chk"]      = L"在 Google Docs 中输入被拒收的特殊字符时自动粘贴透明 PNG";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 输出分辨率（2ⁿ px）：";
-    m["gui.macinput.chars.gdocs_desc"]     = L"针对 Google Docs 会拦截或丢弃的字符（ 内置 BuildAppleLogoGlyph() 矢量图形及 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝），自动匹配当前文字颜色并以高分辨率 2ⁿ（默认 2048px，即使放大至整页 A4 宽度依旧锐利）栅格化为透明 PNG，附带 Windows 11 剪贴板历史排除标记执行 Ctrl+V 粘贴，同时保持原始高分辨率并自动缩放至当前字号，最后还原您的原剪贴板内容。";
+    m["gui.macinput.chars.gdocs_desc"]     = L"针对 Google Docs 会拦截或丢弃的字符（ 内置 BuildAppleLogoGlyph() 矢量图形及 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝），自动匹配当前文字颜色并以高分辨率 2ⁿ（默认 2048px，即使放大至整页 A4 宽度依旧锐利）栅格化为透明 PNG，附带 Windows 11 剪贴板历史排除标记执行 ⌃+V 粘贴，同时保持原始高分辨率并自动缩放至当前字号，最后还原您的原剪贴板内容。";
     m["gui.macinput.subword.ide_sync_note"]= L"更改触发键并点击 [保存并应用] 后，已注册的 VS Code 系列编辑器与 JetBrains IDE 按键绑定也会自动同步更新为新的触发键。";
 
     m["macinput.vscode.auto"]           = L"自动混合模式：已联动 VS Code 使用原生多光标桥接，未联动及 Electron/Monaco 应用自动使用 TSF 读取（推荐）";
@@ -882,22 +900,53 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"关闭（按原始 NFD 显示）";
     m["nfd.render.nfc_only"]         = L"开启 · 显示为 NFC（无标记）";
-    m["nfd.render.nfc_dotted"]       = L"开启 · 显示为 NFC + 微细虚下划线（默认）";
+    m["nfd.render.nfc_dotted"]       = L"开启 · 显示为 NFC + 微细虚线标记（默认）";
     m["nfd.clip.off"]                = L"关闭";
     m["nfd.clip.notify"]             = L"检测到时通知 · 点击转为 NFC（默认）";
     m["nfd.clip.auto"]               = L"自动将剪贴板 NFD 转为 NFC";
-    m["gui.sec.nfd"]                 = L"NFD 分解字符 NFC 显示与剪贴板检测";
+    m["gui.sec.nfd"]                 = L"NFD";
     m["gui.nfd.desc"]                = L"将韩文字母分解、日文组合浊音/半浊音、越南语及欧洲语言组合变音符号等 NFD 字符串以 NFC 形态自然显示，不修改原始文件名或文本数据。";
     m["gui.lbl.nfd_render"]          = L"NFD → NFC 显示方式";
     m["gui.footnote.nfd_render"]     = L"※ 即时生效。仅在渲染层合成显示，不改动实际文件名与文本内容。";
     m["gui.lbl.nfd_clip"]            = L"剪贴板 NFD 检测与转换";
     m["gui.footnote.nfd_clip"]       = L"※ 仅对文本复制生效，安全忽略资源管理器文件复制（CF_HDROP）。";
-    m["gui.nfd.preview.caption"]     = L"NFD 来源标记预览（原始 NFD vs 普通 NFC）";
+    m["gui.nfd.ind.header"]          = L"微细虚线标记设置";
+    m["gui.nfd.ind.style"]           = L"标记样式";
+    m["gui.nfd.ind.style_line"]      = L"线条";
+    m["gui.nfd.ind.style_box"]       = L"方框";
+    m["gui.nfd.ind.orient"]          = L"线条方向";
+    m["gui.nfd.ind.orient_horz"]     = L"水平";
+    m["gui.nfd.ind.orient_vert"]     = L"垂直";
+    m["gui.nfd.ind.pos_horz"]        = L"水平线条高度";
+    m["gui.nfd.ind.pos_vert"]        = L"垂直线条位置";
+    m["gui.nfd.ind.pos_top"]         = L"顶部";
+    m["gui.nfd.ind.pos_bottom"]      = L"底部";
+    m["gui.nfd.ind.pos_left"]        = L"最左侧";
+    m["gui.nfd.ind.pos_right"]       = L"最右侧";
+    m["gui.nfd.ind.dot_size"]        = L"虚线像素大小";
+    m["gui.nfd.ind.alpha"]           = L"透明度 (Alpha)";
+    m["gui.nfd.ind.inherit_alpha"]   = L"继承文本透明度";
+    m["gui.nfd.ind.inherit_desc"]    = L"开启后将与文本透明度相乘以自然贴合；关闭后则固定使用指定透明度显示。";
+    m["gui.nfd.preview.caption"]     = L"实时 NFD 标记预览（浅色 / 深色 · 普通 vs 半透明文本）";
     m["gui.nfd.preview.badge_nfd"]   = L"原始 NFD";
     m["gui.nfd.preview.badge_nfc"]   = L"普通 NFC";
+    m["gui.nfd.preview.row_opaque"]  = L"普通 100%";
+    m["gui.nfd.preview.row_alpha"]   = L"半透明 45%";
     m["gui.nfd.preview.note_off"]    = L"关闭：按分解后的原始 NFD 形态显示。";
     m["gui.nfd.preview.note_nfc_only"] = L"无标记：NFD 文本与普通 NFC 视觉一致。";
-    m["gui.nfd.preview.note_dotted"] = L"微细虚下划线：仅在 NFD 来源字符下方显示与文字同色的淡 1px 虚线，自然区分普通 NFC。";
+    m["gui.nfd.preview.note_dotted"] = L"微细虚线标记：仅在 NFD 来源字符上按设置的样式、位置、尺寸和透明度显示虚线标记。";
+    m["gui.nfd.test.header"]         = L"实时 NFC ↔ NFD 双向编辑测试";
+    m["gui.nfd.test.desc"]           = L"编辑 NFC 或 NFD 任意一侧时，另一侧会实时同步并在上方预览中即时呈现。";
+    m["gui.nfd.test.nfc_label"]      = L"NFC（组合形式）";
+    m["gui.nfd.test.nfd_label"]      = L"NFD（分解形式）";
+    m["gui.nfd.test.nfc_ph"]         = L"输入或粘贴 NFC 文本...";
+    m["gui.nfd.test.nfd_ph"]         = L"输入或粘贴 NFD 文本...";
+    m["gui.nfd.test.sample_ko"]      = L"韩语";
+    m["gui.nfd.test.sample_ja"]      = L"日语";
+    m["gui.nfd.test.sample_eu"]      = L"越南/欧洲";
+    m["gui.nfd.test.sample_mix"]     = L"混合";
+    m["gui.nfd.test.meta_nfc"]       = L"UTF-16: %zu 单元";
+    m["gui.nfd.test.meta_nfd"]       = L"UTF-16: %zu 单元 · NFD %zu 处";
     m["menu.nfd_clip_normalize"]     = L"转换剪贴板 NFD → NFC（%zu 处 · \"%s\"）";
     m["balloon.nfd_clip.title"]      = L"剪贴板检测到 NFD 字符串";
     m["balloon.nfd_clip.msg"]        = L"检测到 %zu 处 NFD 分解字符（\"%s\"）。点击此通知或通过托盘菜单即可一键转为 NFC。";

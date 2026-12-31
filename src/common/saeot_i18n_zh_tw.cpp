@@ -327,7 +327,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.nav.fontsub"]        = L"字型取代";
     m["gui.nav.macinput"]       = L"macOS 鍵盤輸入";
     m["gui.nav.macinput.exp_short"] = L"實驗";
-    m["gui.nav.macinput.tip"]   = L"macOS 鍵盤輸入支援 (實驗性功能)";
+    m["gui.nav.macinput.tip"]   = L"macOS 鍵盤輸入支援";
     m["gui.nav.ebdt"]           = L"EBDT 鏡像快取";
     m["gui.nav.diag"]           = L"診斷與記錄";
     m["gui.nav.updates"]        = L"更新";
@@ -569,7 +569,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
         L"  saeot_cli lcdfilter <模式>  LCD 濾鏡：light|default|none              [標準使用者]\n"
         L"  saeot_cli ebdt <選項>       忽略 EBDT：on|off|list|cache|refresh      [標準使用者]\n"
         L"  saeot_cli fontsub [命令]    檢視與編輯字型取代規則                    [標準使用者]\n"
-        L"  saeot_cli macinput [命令]   macOS 鍵盤輸入 (實驗性：特殊字元與子詞)   [標準使用者]\n"
+        L"  saeot_cli macinput [命令]   macOS 鍵盤輸入 (特殊字元與子詞)          [標準使用者]\n"
         L"  saeot_cli chromium-boost <m> Chromium 增強：off|hanja|all             [標準使用者]\n"
         L"  saeot_cli channel <頻道>    更新頻道：release|beta                    [標準使用者]\n"
         L"  saeot_cli diagnose [篩選]   診斷應用程式子系統、引擎與掛鉤狀態        [標準使用者]\n"
@@ -757,14 +757,14 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
         L"  saeot_cli fontsub clear                                    清除所有自訂字型取代規則\n"
         L"  saeot_cli fontsub installed [關鍵字]                       列出或搜尋系統已登錄的字型\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
-    m["menu.macinput.chars"]            = L"macOS 特殊字元快速鍵 (實驗性)";
-    m["menu.macinput.subword"]          = L"macOS 風格子詞游標移動 (實驗性)";
+    // macOS Keyboard Input (Special Characters + Subword Navigation)
+    m["menu.macinput.chars"]            = L"macOS 特殊字元快速鍵";
+    m["menu.macinput.subword"]          = L"macOS 風格子詞游標移動";
     m["balloon.macinput_saved.title"]   = L"macOS 鍵盤輸入設定已套用";
     m["balloon.macinput_saved.msg"]     = L"特殊字元快速鍵：%s · 子詞移動：%s";
     m["gui.macinput.page_title"]        = L"macOS 鍵盤輸入支援";
-    m["gui.macinput.exp_badge"]         = L"實驗性功能";
-    m["gui.macinput.exp_desc"]          = L"在 Windows 上以實驗性方式提供 macOS Option 特殊字元快速鍵，以及依駝峰式 (CamelCase) 與符號邊界進行子詞游標移動與刪除。實際表現可能隨各應用程式及輸入法 (IME) 環境持續調整改善。";
+    m["gui.macinput.exp_badge"]         = L"實驗性";
+    m["gui.macinput.exp_desc"]          = L"在 Windows 上提供 macOS ⌥ 特殊字元快速鍵，以及依駝峰式 (CamelCase) 與符號邊界進行子詞游標移動與刪除。";
     m["macinput.trigger.capslock"]      = L"CapsLock (預設 · 建議 · 單按維持原本大小寫切換)";
     m["macinput.trigger.auto_kr106"]    = L"自動 (偵測到韓文 103/106 鍵 → 左 Alt)";
     m["macinput.trigger.auto_std"]      = L"自動 (偵測到標準鍵盤 → 兩側 Alt)";
@@ -773,19 +773,32 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["macinput.trigger.bothalt"]       = L"兩側 Alt (Left / Right Alt)";
     m["macinput.trigger.rctrl"]         = L"右 Ctrl (Right Ctrl)";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 組合鍵";
+    m["macinput.trigger_sym.capslock"]  = L"⇪ (預設 · 建議 · 單按維持原 ⇪ 切換)";
+    m["macinput.trigger_sym.lalt"]      = L"左 ⌥";
+    m["macinput.trigger_sym.ralt"]      = L"右 ⌥";
+    m["macinput.trigger_sym.bothalt"]   = L"兩側 ⌥";
+    m["macinput.trigger_sym.rctrl"]     = L"右 ⌃";
+    m["macinput.trigger_sym.ctrlalt"]   = L"⌃ + ⌥";
+    m["macinput.deadkey.none"]          = L"不組合";
+    m["macinput.deadkey.combine"]       = L"啟用結合符號輸入";
     m["gui.macinput.capslock_advantage"]= L"將 CapsLock 設為觸發鍵時，左手無須離開主鍵列即可輕鬆按下，且與 Windows、瀏覽器或 IDE 既有的 Alt/Ctrl 快速鍵完全不衝突；未與其他按鍵搭配時，單按或長按仍保留原本的 CapsLock 切換行為。";
+    m["gui.macinput.chars.capslock_note"]= L"將 ⇪ 設為觸發鍵時，左手無須離開主鍵列即可輕鬆按下，且與既有的 ⌥/⌃ 快速鍵不衝突；單獨單按或長按時仍保留原本的 ⇪ 行為。";
     m["macinput.fallback.ctrl"]         = L"改用 Windows 單字移動/刪除 (Ctrl+←/→/BS/Del)";
     m["macinput.fallback.passthrough"]  = L"保留原始輸入 (原樣傳遞 觸發鍵 + ←/→/BS/Del)";
     m["gui.macinput.safety_title"]      = L"防作弊與遊戲自動保護及掛鉤即時解除";
     m["gui.macinput.safety_desc"]       = L"兩項功能預設皆為關閉。當兩者皆未啟用，或偵測到防作弊程式與受保護遊戲執行時，鍵盤掛鉤 (WH_KEYBOARD_LL) 會從系統中完全移除。";
     m["gui.macinput.tab.chars"]         = L"macOS 特殊字元快速鍵";
     m["gui.macinput.tab.subword"]       = L"macOS 風格子詞游標移動";
-    m["gui.macinput.chars.title"]       = L"macOS Option 特殊字元快速鍵 (94 種 · 依實體鍵位)";
-    m["gui.macinput.chars.desc"]        = L"不受目前輸入法 (IME) 狀態影響，依實體鍵位直接輸入 macOS 特殊字元。5 個死鍵 (` · e · u · i · n) 無須等待第二次組合，單按即刻輸出；取消勾選的項目會以原始「觸發鍵 + 按鍵」直接傳遞。";
+    m["gui.macinput.chars.title"]       = L"macOS ⌥ 特殊字元快速鍵 (94 種 · 依實體鍵位)";
+    m["gui.macinput.chars.desc"]        = L"不受目前輸入法 (IME) 狀態影響，依實體鍵位直接輸入 macOS 特殊字元。5 個死鍵 (` · E · U · I · N) 可於「不組合」與「啟用結合符號輸入」間切換；取消勾選的項目會直接傳遞原始按鍵。";
     m["gui.macinput.chars.trigger_lbl"] = L"預設觸發鍵";
+    m["gui.macinput.chars.deadkey_lbl"] = L"結合符號輸入方式";
     m["gui.macinput.kb_badge_kr106"]    = L"已偵測鍵盤：韓文 103/106 鍵 — 自動模式使用左 Alt (保留右側韓/英切換鍵)";
     m["gui.macinput.kb_badge_std"]      = L"已偵測鍵盤：標準鍵盤 — 自動模式使用兩側 Alt";
-    m["gui.macinput.deadkey_note"]      = L"5 個 macOS 死鍵 (⌥+`、⌥+E、⌥+U、⌥+I、⌥+N) 無須等待二次組合，按一次即可直接輸出對應符號。";
+    m["gui.macinput.chars.kb_badge_kr106"] = L"已偵測鍵盤：韓文 103/106 鍵 (右側 ⌥ 位置為韓/英切換鍵)";
+    m["gui.macinput.chars.kb_badge_std"]   = L"已偵測鍵盤：標準鍵盤 (兩側 ⌥ 皆可用)";
+    m["gui.macinput.deadkey_note"]      = L"不組合：5 個死鍵 (%s+`、%s+E、%s+U、%s+I、%s+N) 不等待二次組合，直接輸出對應符號。";
+    m["gui.macinput.deadkey_note_combine"] = L"結合已啟用：按下 %s+`、%s+E、%s+U、%s+I、%s+N 後再按母音或 N 即可組合輸入 (例：%s+E → e = é，⇧+E = É · 空白鍵 = 單獨符號 · ⌫/⎋ = 取消)。";
     m["gui.macinput.excl.title"]        = L"排除程式 (保留原始輸入)";
     m["gui.macinput.excl.desc"]         = L"當下方清單中的執行檔為目前使用中視窗時，不攔截按鍵並將原始輸入直接傳遞。";
     m["gui.macinput.excl.placeholder"]  = L"輸入處理程序名稱 (例如：code.exe, idea64.exe, windowsterminal.exe)";
@@ -796,9 +809,12 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.macinput.list.search_placeholder"] = L"依按鍵、符號或名稱搜尋 (例如：蘋果、歐元、k、2、∞)...";
     m["gui.macinput.list.enable_all"]   = L"全部勾選";
     m["gui.macinput.list.disable_all"]  = L"全部取消";
-    m["gui.macinput.list.layer1"]       = L"⌥ 觸發鍵 + 按鍵 (47 項)";
-    m["gui.macinput.list.layer2"]       = L"⌥ 觸發鍵 + ⇧ Shift + 按鍵 (47 項)";
-    m["gui.macinput.list.deadkey_badge"]= L"單鍵直出";
+    m["gui.macinput.list.layer1"]       = L"⌥ + 按鍵 (47 項)";
+    m["gui.macinput.list.layer2"]       = L"⌥ + ⇧ + 按鍵 (47 項)";
+    m["gui.macinput.list.layer1_fmt"]   = L"%s + 按鍵 (47 項)";
+    m["gui.macinput.list.layer2_fmt"]   = L"%s + ⇧ + 按鍵 (47 項)";
+    m["gui.macinput.list.deadkey_badge"]= L"不組合";
+    m["gui.macinput.list.deadkey_combine_badge"] = L"結合符";
     m["gui.macinput.list.no_match"]     = L"找不到符合搜尋條件的快速鍵。";
     m["gui.macinput.subword.title"]     = L"macOS 風格子詞 (CamelCase + 符號) 游標移動";
     m["gui.macinput.subword.desc"]      = L"按下「觸發鍵 + ← / →」(同時按住 Shift 可選取範圍) 時，會依駝峰大小寫 (CamelCase)、縮寫 (XMLHttp)、數字、空白及特殊符號邊界逐段移動游標；按下「觸發鍵 + Backspace / Delete」可向前或向後刪除一個子詞。預設為關閉，執行防作弊/遊戲時自動暫停。";
@@ -811,12 +827,14 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.macinput.btn_save_apply"]    = L"儲存並套用";
     m["gui.macinput.dirty_hint"]        = L"有未儲存的變更 — 請按一下 [儲存並套用] 使之生效。";
     m["gui.macinput.status_summary"]    = L"特殊字元快速鍵：%s (%zu/94)   ·   子詞移動：%s";
+    m["gui.macinput.key_legend"]        = L"※ 按鍵符號對照：⇪ CapsLock · ⌥ Alt · ⌃ Ctrl · ⇧ Shift · ⌘ Win · ▤ Menu · ⌫ Backspace · ⎋ Esc";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 拒收字元高解析度透明 PNG 自動貼上";
+    m["gui.macinput.chars.gdocs_exp_badge"]= L"實驗性";
     m["gui.macinput.chars.gdocs_chk"]      = L"在 Google Docs 輸入遭拒收的特殊字元時自動貼上透明 PNG";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 輸出解析度 (2ⁿ px)：";
-    m["gui.macinput.chars.gdocs_desc"]     = L"針對 Google Docs 會封鎖或遺失的字元 ( 內建 BuildAppleLogoGlyph() 向量圖形及 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)，自動比對目前文字色彩並以高解析度 2ⁿ (預設 2048px，即使放大至完整 A4 寬度依然銳利) 點陣化為透明 PNG，附上 Windows 11 剪貼簿歷程記錄排除旗標執行 Ctrl+V 貼上，保留高解析度並自動縮放至目前字型大小，最後還原原本的剪貼簿內容。";
+    m["gui.macinput.chars.gdocs_desc"]     = L"針對 Google Docs 會封鎖或遺失的字元 ( 內建 BuildAppleLogoGlyph() 向量圖形及 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)，自動比對目前文字色彩並以高解析度 2ⁿ (預設 2048px，即使放大至完整 A4 寬度依然銳利) 點陣化為透明 PNG，附上 Windows 11 剪貼簿歷程記錄排除旗標執行 ⌃+V 貼上，保留高解析度並自動縮放至目前字型大小，最後還原原本的剪貼簿內容。";
     m["gui.macinput.subword.ide_sync_note"]= L"變更觸發鍵並按一下 [儲存並套用] 後，已登錄的 VS Code 系列編輯器與 JetBrains IDE 按鍵對應也會自動同步更新為新的觸發鍵。";
 
     m["macinput.vscode.auto"]           = L"自動混合模式：已連結 VS Code 使用原生多游標橋接，未連結與 Electron/Monaco 應用程式自動使用 TSF 讀取 (建議)";
@@ -881,22 +899,53 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"關閉（依原始 NFD 顯示）";
     m["nfd.render.nfc_only"]         = L"開啟 · 顯示為 NFC（無標記）";
-    m["nfd.render.nfc_dotted"]       = L"開啟 · 顯示為 NFC + 微細虛下底線（預設）";
+    m["nfd.render.nfc_dotted"]       = L"開啟 · 顯示為 NFC + 微細虛線標記（預設）";
     m["nfd.clip.off"]                = L"關閉";
     m["nfd.clip.notify"]             = L"偵測到時通知 · 點擊轉為 NFC（預設）";
     m["nfd.clip.auto"]               = L"自動將剪貼簿 NFD 轉為 NFC";
-    m["gui.sec.nfd"]                 = L"NFD 分解字元 NFC 顯示與剪貼簿偵測";
+    m["gui.sec.nfd"]                 = L"NFD";
     m["gui.nfd.desc"]                = L"將韓文字母分解、日文組合濁音/半濁音、越南語及歐洲語言組合變音符號等 NFD 字串以 NFC 形態自然顯示，不修改原始檔案名稱或文字資料。";
     m["gui.lbl.nfd_render"]          = L"NFD → NFC 顯示方式";
     m["gui.footnote.nfd_render"]     = L"※ 即時生效。僅在算繪層合成顯示，不改動實際檔名與文字內容。";
     m["gui.lbl.nfd_clip"]            = L"剪貼簿 NFD 偵測與轉換";
     m["gui.footnote.nfd_clip"]       = L"※ 僅對文字複製生效，安全忽略檔案總管檔案複製（CF_HDROP）。";
-    m["gui.nfd.preview.caption"]     = L"NFD 來源標記預覽（原始 NFD vs 一般 NFC）";
+    m["gui.nfd.ind.header"]          = L"微細虛線標記設定";
+    m["gui.nfd.ind.style"]           = L"標記樣式";
+    m["gui.nfd.ind.style_line"]      = L"線條";
+    m["gui.nfd.ind.style_box"]       = L"方框";
+    m["gui.nfd.ind.orient"]          = L"線條方向";
+    m["gui.nfd.ind.orient_horz"]     = L"水平";
+    m["gui.nfd.ind.orient_vert"]     = L"垂直";
+    m["gui.nfd.ind.pos_horz"]        = L"水平線條高度";
+    m["gui.nfd.ind.pos_vert"]        = L"垂直線條位置";
+    m["gui.nfd.ind.pos_top"]         = L"頂端";
+    m["gui.nfd.ind.pos_bottom"]      = L"底端";
+    m["gui.nfd.ind.pos_left"]        = L"最左側";
+    m["gui.nfd.ind.pos_right"]       = L"最右側";
+    m["gui.nfd.ind.dot_size"]        = L"虛線像素大小";
+    m["gui.nfd.ind.alpha"]           = L"不透明度 (Alpha)";
+    m["gui.nfd.ind.inherit_alpha"]   = L"繼承文字不透明度";
+    m["gui.nfd.ind.inherit_desc"]    = L"開啟時將與文字不透明度相乘以自然配合；關閉時則固定使用指定不透明度顯示。";
+    m["gui.nfd.preview.caption"]     = L"即時 NFD 標記預覽（淺色 / 深色 · 一般 vs 半透明文字）";
     m["gui.nfd.preview.badge_nfd"]   = L"原始 NFD";
     m["gui.nfd.preview.badge_nfc"]   = L"一般 NFC";
+    m["gui.nfd.preview.row_opaque"]  = L"一般 100%";
+    m["gui.nfd.preview.row_alpha"]   = L"半透明 45%";
     m["gui.nfd.preview.note_off"]    = L"關閉：依分解後的原始 NFD 形態顯示。";
     m["gui.nfd.preview.note_nfc_only"] = L"無標記：NFD 文字與一般 NFC 視覺一致。";
-    m["gui.nfd.preview.note_dotted"] = L"微細虛下底線：僅在 NFD 來源字元下方顯示與文字同色的淡 1px 虛線，自然區分一般 NFC。";
+    m["gui.nfd.preview.note_dotted"] = L"微細虛線標記：僅在 NFD 來源字元上依設定的樣式、位置、尺寸與不透明度顯示虛線標記。";
+    m["gui.nfd.test.header"]         = L"即時 NFC ↔ NFD 雙向編輯測試";
+    m["gui.nfd.test.desc"]           = L"編輯 NFC 或 NFD 任一側時，另一側皆會即時同步並立即反映於上方預覽。";
+    m["gui.nfd.test.nfc_label"]      = L"NFC（組合形式）";
+    m["gui.nfd.test.nfd_label"]      = L"NFD（分解形式）";
+    m["gui.nfd.test.nfc_ph"]         = L"輸入或貼上 NFC 文字...";
+    m["gui.nfd.test.nfd_ph"]         = L"輸入或貼上 NFD 文字...";
+    m["gui.nfd.test.sample_ko"]      = L"韓語";
+    m["gui.nfd.test.sample_ja"]      = L"日語";
+    m["gui.nfd.test.sample_eu"]      = L"越南/歐洲";
+    m["gui.nfd.test.sample_mix"]     = L"混合";
+    m["gui.nfd.test.meta_nfc"]       = L"UTF-16: %zu 單元";
+    m["gui.nfd.test.meta_nfd"]       = L"UTF-16: %zu 單元 · NFD %zu 處";
     m["menu.nfd_clip_normalize"]     = L"轉換剪貼簿 NFD → NFC（%zu 處 · \"%s\"）";
     m["balloon.nfd_clip.title"]      = L"剪貼簿偵測到 NFD 字串";
     m["balloon.nfd_clip.msg"]        = L"偵測到 %zu 處 NFD 分解字元（\"%s\"）。點擊此通知或從系統匣選單即可一鍵轉為 NFC。";

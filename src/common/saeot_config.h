@@ -18,6 +18,7 @@ struct SaeotGeneralSettings {
     bool                   autoGdiScaling    = true;                  // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (default true)
     SaeotNfdRenderMode     nfdRenderMode     = kNfdRenderNfcDotted;   // Transparent NFD->NFC rendering: off | nfc | nfc_dotted (default)
     SaeotClipboardNfdMode  clipboardNfdMode  = kClipboardNfdNotify;   // Clipboard NFD detection/conversion: off | notify (default) | auto
+    SaeotNfdIndicatorConfig nfdIndicator     = {};                    // Micro-dotted NFD origin indicator styling (style/orient/pos/dotPx/alpha/inherit)
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
 };
@@ -93,6 +94,12 @@ std::wstring ClipboardNfdModeToKey(SaeotClipboardNfdMode mode);
 std::wstring ClipboardNfdModeToName(SaeotClipboardNfdMode mode);
 bool SaveClipboardNfdModeToIni(SaeotClipboardNfdMode mode);
 SaeotClipboardNfdMode LoadClipboardNfdModeFromIni();
+bool ParseNfdIndicatorStyle(const std::wstring& raw, SaeotNfdIndicatorStyle& outStyle);
+std::wstring NfdIndicatorStyleToKey(SaeotNfdIndicatorStyle style);
+bool ParseNfdLineOrientation(const std::wstring& raw, SaeotNfdLineOrientation& outOrient);
+std::wstring NfdLineOrientationToKey(SaeotNfdLineOrientation orient);
+bool SaveNfdIndicatorConfigToIni(const SaeotNfdIndicatorConfig& cfg);
+SaeotNfdIndicatorConfig LoadNfdIndicatorConfigFromIni();
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
 bool SaveErrorNotificationsToIni(bool enabled);
 bool LoadErrorNotificationsFromIni();

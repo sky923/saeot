@@ -62,7 +62,9 @@ struct InputWorkItem {
     WorkKind                kind                = WorkKind::SendUnicodeChar;
     SubwordAction           subwordAction       = SubwordAction::MoveLeft;
     wchar_t                 unicodeChar         = 0;
-    bool                    googleDocsPngPaste  = true;
+    wchar_t                 unicodeChar2        = 0;
+    bool                    replayOrigKeyAfterUnicode = false;
+    bool                    googleDocsPngPaste  = false;
     uint32_t                googleDocsPngSize   = kDefaultGoogleDocsPngSizePx;
     bool                    allowTsfRead        = false;
     bool                    verifyLiveFocus     = false;
@@ -107,10 +109,11 @@ struct CachedFocusState {
 };
 
 struct FastRuntimeConfig {
-    bool                    specialCharsEnabled  = false;
-    MacInputTriggerKey      effCharsTrigger      = MacInputTriggerKey::CapsLock;
-    bool                    googleDocsPngPaste   = true;
-    uint32_t                googleDocsPngSize    = kDefaultGoogleDocsPngSizePx;
+    bool                    specialCharsEnabled     = false;
+    MacInputTriggerKey      effCharsTrigger         = MacInputTriggerKey::CapsLock;
+    MacDeadKeyMode          specialCharsDeadKeyMode = MacDeadKeyMode::NoCombine;
+    bool                    googleDocsPngPaste      = false;
+    uint32_t                googleDocsPngSize       = kDefaultGoogleDocsPngSizePx;
     bool                    subwordNavEnabled    = false;
     MacInputTriggerKey      effSubwordTrigger    = MacInputTriggerKey::CapsLock;
     MacSubwordFallbackMode  subwordFallbackMode  = MacSubwordFallbackMode::FallbackCtrlWord;
@@ -125,9 +128,10 @@ struct FastRuntimeConfig {
 
 FastRuntimeConfig CompileRuntimeConfig(const MacInputSettings& s, bool isKr103106) {
     FastRuntimeConfig r{};
-    r.specialCharsEnabled  = s.specialCharsEnabled;
-    r.effCharsTrigger      = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
-    r.googleDocsPngPaste   = s.googleDocsPngPaste;
+    r.specialCharsEnabled     = s.specialCharsEnabled;
+    r.effCharsTrigger         = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
+    r.specialCharsDeadKeyMode = s.specialCharsDeadKeyMode;
+    r.googleDocsPngPaste      = s.googleDocsPngPaste;
     r.googleDocsPngSize    = NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize);
     r.subwordNavEnabled    = s.subwordNavEnabled;
     r.effSubwordTrigger    = ResolveEffectiveTriggerKey(s.subwordTrigger, isKr103106);
@@ -275,14 +279,23 @@ void FlushTriggerReleaseIfNeeded(const InputWorkItem& item) {
 }
 
 void SendUnicodeCharWork(const InputWorkItem& item) {
-    if (item.unicodeChar == 0) {
+    if (item.unicodeChar == 0 && item.unicodeChar2 == 0 && !item.replayOrigKeyAfterUnicode) {
         FlushTriggerReleaseIfNeeded(item);
         return;
     }
     std::vector<INPUT> inputs;
-    inputs.reserve(14);
+    inputs.reserve(18);
     AppendReleaseTriggerModifiers(inputs, item);
-    AppendUnicodeInput(inputs, item.unicodeChar);
+    if (item.unicodeChar != 0) {
+        AppendUnicodeInput(inputs, item.unicodeChar);
+    }
+    if (item.unicodeChar2 != 0) {
+        AppendUnicodeInput(inputs, item.unicodeChar2);
+    }
+    if (item.replayOrigKeyAfterUnicode && item.origVk != 0) {
+        AppendKeyInput(inputs, item.origVk, false, item.origIsExt);
+        AppendKeyInput(inputs, item.origVk, true,  item.origIsExt);
+    }
     if (!inputs.empty()) {
         SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     }
@@ -2627,8 +2640,9 @@ struct MacInputEngine::Impl {
     std::thread hookThread;
     std::thread workerThread;
 
-    // Physical vs logically-suppressed modifier & swallowed-key tracking (accessed strictly on hookThread!)
+    // Physical vs logically-suppressed modifier, dead-key & swallowed-key tracking (accessed strictly on hookThread!)
     MacInputModifierTracker modTracker{};
+    MacDeadKeyStateMachine  deadKeySm{};
     UINT_PTR                capsHoldTimerId = 0;
     HHOOK                   activeHookHandle = nullptr;
     std::array<bool, 256> swallowedScanNormal{};
@@ -2737,6 +2751,7 @@ struct MacInputEngine::Impl {
             (GetAsyncKeyState(VK_RWIN)     & 0x8000) != 0);
         physLShiftDown.store(modTracker.lShiftDown, std::memory_order_release);
         physRShiftDown.store(modTracker.rShiftDown, std::memory_order_release);
+        deadKeySm.Clear();
         swallowedScanNormal.fill(false);
         swallowedScanExt.fill(false);
     }
@@ -3011,12 +3026,6 @@ struct MacInputEngine::Impl {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
-        // 3. Always pass through critical OS / Saeot system shortcuts untouched!
-        if (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE || vk == VK_SPACE ||
-            vk == VK_RETURN || vk == VK_F12) {
-            return CallNextHookEx(nullptr, nCode, wParam, lParam);
-        }
-
         // Self-heal physical modifier flags ONLY for modifiers NOT logically suppressed by our own SendInput KEYUP!
         // (Fixes continuous input where synthetic Alt/Ctrl KEYUP cleared GetAsyncKeyState on the 1st keypress!)
         self->modTracker.SelfHealUnsuppressed(
@@ -3029,8 +3038,10 @@ struct MacInputEngine::Impl {
             (GetAsyncKeyState(VK_LWIN)     & 0x8000) != 0,
             (GetAsyncKeyState(VK_RWIN)     & 0x8000) != 0);
 
-        // Fast early exit when no relevant modifier is pressed
-        if (!self->modTracker.HasAnyTriggerModifierDown()) {
+        const bool deadKeyPending = self->deadKeySm.IsPending();
+
+        // Fast early exit when neither a trigger modifier is down nor a dead-key accent is pending
+        if (!self->modTracker.HasAnyTriggerModifierDown() && !deadKeyPending) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -3038,6 +3049,7 @@ struct MacInputEngine::Impl {
         if (vk == VK_DELETE &&
             (self->modTracker.lCtrlDown || self->modTracker.rCtrlDown) &&
             (self->modTracker.lAltDown  || self->modTracker.rAltDown)) {
+            self->deadKeySm.Clear();
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -3057,13 +3069,15 @@ struct MacInputEngine::Impl {
             }
         }
         if (!fgStale && focus.fgIsGameOrAntiCheat) {
+            self->deadKeySm.Clear();
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
         // Snapshot compiled config (< 30ns)
         bool                    charsOn       = false;
         MacInputTriggerKey      charsTrig     = MacInputTriggerKey::CapsLock;
-        bool                    gdocsPng      = true;
+        MacDeadKeyMode          deadKeyMode   = MacDeadKeyMode::NoCombine;
+        bool                    gdocsPng      = false;
         uint32_t                gdocsPngSize  = kDefaultGoogleDocsPngSizePx;
         wchar_t                 mappedCh      = 0;
         bool                    subOn         = false;
@@ -3075,6 +3089,7 @@ struct MacInputEngine::Impl {
             std::lock_guard<std::mutex> lock(self->cfgMutex);
             charsOn      = self->rtCfg.specialCharsEnabled;
             charsTrig    = self->rtCfg.effCharsTrigger;
+            deadKeyMode  = self->rtCfg.specialCharsDeadKeyMode;
             gdocsPng     = self->rtCfg.googleDocsPngPaste;
             gdocsPngSize = self->rtCfg.googleDocsPngSize;
             if (charsOn && !isExt && sc < 128u) {
@@ -3085,6 +3100,72 @@ struct MacInputEngine::Impl {
             subFb         = self->rtCfg.subwordFallbackMode;
             subVsCodeMode = self->rtCfg.subwordVsCodeMode;
             subJbMode     = self->rtCfg.subwordJetBrainsMode;
+        }
+
+        // 2b. Complete or cancel an armed 2-step macOS combining dead key before normal shortcut routing
+        if (deadKeyPending) {
+            const bool combineStillValid =
+                charsOn && deadKeyMode == MacDeadKeyMode::CombineActive && (fgStale || !focus.fgExcludedChars);
+            if (!combineStillValid) {
+                self->deadKeySm.Clear();
+            } else {
+                const bool isNextMatchedShortcut =
+                    (mappedCh != 0) && self->modTracker.MatchesTrigger(charsTrig);
+                const bool isSubwordChord =
+                    subOn && (fgStale || !focus.fgExcludedSubword) &&
+                    self->modTracker.MatchesTrigger(subTrig) &&
+                    (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_BACK || vk == VK_DELETE);
+
+                if (isSubwordChord) {
+                    self->deadKeySm.Clear();
+                } else if (!isNextMatchedShortcut) {
+                    const bool capsOn   = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
+                    const bool upper    = shiftHeld ^ capsOn;
+                    const bool ctrlHeld = self->modTracker.lCtrlDown || self->modTracker.rCtrlDown;
+                    const bool altHeld  = self->modTracker.lAltDown  || self->modTracker.rAltDown;
+                    const bool winHeld  = self->modTracker.lWinDown  || self->modTracker.rWinDown;
+                    const auto step = self->deadKeySm.OnFollowUpKeyDown(
+                        vk, sc, isExt, upper, ctrlHeld, altHeld, winHeld,
+                        reinterpret_cast<uintptr_t>(liveFg), GetTickCount64());
+
+                    if (step.action == MacDeadKeyAction::CancelSwallow) {
+                        if (sc < 256u) swArr[sc] = true;
+                        return 1;
+                    }
+                    if (step.action == MacDeadKeyAction::EmitSingle ||
+                        step.action == MacDeadKeyAction::EmitAndReplayOrigKey)
+                    {
+                        if (sc < 256u) swArr[sc] = true;
+                        InputWorkItem item{};
+                        item.kind                      = WorkKind::SendUnicodeChar;
+                        item.unicodeChar               = step.outChar1;
+                        item.replayOrigKeyAfterUnicode = (step.action == MacDeadKeyAction::EmitAndReplayOrigKey);
+                        item.googleDocsPngPaste        = gdocsPng;
+                        item.googleDocsPngSize         = gdocsPngSize;
+                        item.verifyLiveFocus           = fgStale;
+                        item.origVk                    = vk;
+                        item.origScan                  = sc;
+                        item.origIsExt                 = isExt;
+                        item.shiftHeld                 = shiftHeld;
+                        item.lShiftHeld                = self->modTracker.lShiftDown;
+                        item.rShiftHeld                = self->modTracker.rShiftDown;
+                        item.effectiveTrigger          = charsTrig;
+                        self->EnqueueWork(item);
+                        return 1;
+                    }
+                    // CancelPassthrough / None: fall through to normal handling
+                }
+            }
+        }
+
+        // 3. Always pass through critical OS / Saeot system shortcuts untouched!
+        if (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE || vk == VK_SPACE ||
+            vk == VK_RETURN || vk == VK_F12) {
+            return CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
+        if (!self->modTracker.HasAnyTriggerModifierDown()) {
+            return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
         auto fillSuppressionIntoItem = [&](InputWorkItem& item) {
@@ -3101,15 +3182,22 @@ struct MacInputEngine::Impl {
             item.revertPromotedCapsLock = plan.revertPromotedCapsLock;
         };
 
-        // 4. Feature A: macOS Special Character Shortcuts (physical scanCode, dead keys direct 1-tap)
+        // 4. Feature A: macOS Special Character Shortcuts (physical scanCode; optional 2-step dead-key combining)
         //    If a shortcut checkbox is disabled, mappedCh == 0 -> passes original Trigger + Key through untouched!
         if (charsOn && mappedCh != 0 && (fgStale || !focus.fgExcludedChars) &&
             self->modTracker.MatchesTrigger(charsTrig))
         {
+            const auto step = self->deadKeySm.OnMatchedShortcut(
+                sc, shiftHeld, mappedCh,
+                deadKeyMode == MacDeadKeyMode::CombineActive,
+                reinterpret_cast<uintptr_t>(liveFg),
+                GetTickCount64());
+
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
             item.kind               = WorkKind::SendUnicodeChar;
-            item.unicodeChar        = mappedCh;
+            item.unicodeChar        = (step.action == MacDeadKeyAction::ArmedSwallow) ? 0 : step.outChar1;
+            item.unicodeChar2       = (step.action == MacDeadKeyAction::EmitPair) ? step.outChar2 : 0;
             item.googleDocsPngPaste = gdocsPng;
             item.googleDocsPngSize  = gdocsPngSize;
             item.verifyLiveFocus    = fgStale;
@@ -3329,9 +3417,31 @@ struct MacInputEngine::Impl {
                                 AppendKeyInput(replay, item.origVk, true,  item.origIsExt);
                                 SendInput(static_cast<UINT>(replay.size()), replay.data(), sizeof(INPUT));
                             }
-                        } else if (!TryPasteTransparentPngInGoogleDocs(
+                        } else if (item.unicodeChar != 0 && item.unicodeChar2 != 0 && item.googleDocsPngPaste) {
+                            // Flush preceding standalone dead-key accent first, then allow Google Docs PNG fallback on char 2
+                            InputWorkItem first = item;
+                            first.unicodeChar2 = 0;
+                            first.replayOrigKeyAfterUnicode = false;
+                            SendUnicodeCharWork(first);
+
+                            InputWorkItem second{};
+                            second.kind               = WorkKind::SendUnicodeChar;
+                            second.unicodeChar        = item.unicodeChar2;
+                            second.googleDocsPngPaste = item.googleDocsPngPaste;
+                            second.googleDocsPngSize  = item.googleDocsPngSize;
+                            second.shiftHeld          = item.shiftHeld;
+                            second.lShiftHeld         = item.lShiftHeld;
+                            second.rShiftHeld         = item.rShiftHeld;
+                            if (!TryPasteTransparentPngInGoogleDocs(
+                                    ensureUiaInitialized(), second, liveFocus.fgProcLower, physLShiftDown, physRShiftDown)) {
+                                SendUnicodeCharWork(second);
+                            }
+                        } else if (item.unicodeChar != 0 && item.unicodeChar2 == 0 && !item.replayOrigKeyAfterUnicode &&
+                                   TryPasteTransparentPngInGoogleDocs(
                                        item.googleDocsPngPaste ? ensureUiaInitialized() : nullptr,
                                        item, liveFocus.fgProcLower, physLShiftDown, physRShiftDown)) {
+                            // Handled by Google Docs high-res transparent PNG paste fallback
+                        } else {
                             SendUnicodeCharWork(item);
                         }
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {

@@ -21,6 +21,7 @@ struct HookRuntimeState {
     std::atomic<bool> standaloneEnabled{false}; // Used in unit tests without service
     std::atomic<LONG> standaloneGen{1};
     std::atomic<uint32_t> standaloneNfdRenderMode{ static_cast<uint32_t>(kNfdRenderNfcDotted) };
+    std::atomic<LONG>     standaloneNfdIndicatorPacked{ 0 };
     SaeotConfig standaloneConfig{};
 
     // Batched local telemetry counters (flushed every 64 calls -> eliminates cross-core cache-line bouncing!)
@@ -42,6 +43,7 @@ struct HookRuntimeState {
 
     SaeotConfig GetEffectiveConfig() noexcept;
     SaeotNfdRenderMode GetNfdRenderMode() noexcept;
+    SaeotNfdIndicatorConfig GetNfdIndicatorConfig() noexcept;
     LONG GetCurrentGeneration() noexcept;
     void SyncEngineConfig() noexcept;
     void TryReconnectSharedIfNeeded() noexcept;
@@ -83,6 +85,7 @@ enum class HookTlsFlag : uint32_t {
     InFontFallbackHook        = 1u << 19,
     InDWriteFactoryInit       = 1u << 20,
     InGdiPlusDrawString       = 1u << 21,
+    InD2dDrawGlyphRun         = 1u << 22,
 };
 
 // Second Win32 TlsAlloc-backed slot for GDI/UxTheme/Conhost per-thread guards (zero PE .tls).
@@ -106,6 +109,75 @@ int  GetTitlebarReentrancyDepth() noexcept;
 void AdjustTitlebarReentrancyDepth(int delta) noexcept;
 int  GetLoadLibraryDepth() noexcept;
 void AdjustLoadLibraryDepth(int delta) noexcept;
+
+// Captured NFD-origin glyph cell box (in DIPs) collected by NfdObservingTextRendererProxy during
+// ID2D1RenderTarget::DrawText / DrawTextLayout and rendered cleanly after the D2D call returns.
+struct D2dDeferredNfdCell {
+    float leftDip    = 0.0f;
+    float topDip     = 0.0f;
+    float rightDip   = 0.0f;
+    float bottomDip  = 0.0f;
+    bool  hasColor   = false;
+    float colorR     = 0.0f;
+    float colorG     = 0.0f;
+    float colorB     = 0.0f;
+    float colorA     = 1.0f;
+    float brushOp    = 1.0f;
+};
+
+// Stack-allocated per-thread active DirectWrite/Direct2D NFD run context (stored in a Win32 TlsAlloc
+// pointer slot — zero static PE .tls and zero heap allocation on non-NFD paths!).
+struct ActiveDWriteNfdContext {
+    const void*  glyphRun        = nullptr; // DWRITE_GLYPH_RUN const* (optional; matches active draw call)
+    const void*  glyphRunDesc    = nullptr; // DWRITE_GLYPH_RUN_DESCRIPTION const* (exact original UTF-16 & clusterMap)
+    const wchar_t* drawTextStr   = nullptr; // Fallback for ID2D1RenderTarget::DrawText raw string
+    uint32_t     drawTextLen     = 0u;
+    std::vector<D2dDeferredNfdCell>* d2dDeferredCells = nullptr; // Non-null during D2D DrawText / DrawTextLayout
+    const ActiveDWriteNfdContext* prev = nullptr;
+};
+
+const ActiveDWriteNfdContext* GetActiveDWriteNfdContext() noexcept;
+void SetActiveDWriteNfdContext(const ActiveDWriteNfdContext* ctx) noexcept;
+
+struct ScopedActiveDWriteNfdContext {
+    ActiveDWriteNfdContext ctx{};
+    ScopedActiveDWriteNfdContext(
+        const void* run,
+        const void* desc,
+        const wchar_t* str = nullptr,
+        uint32_t len = 0u,
+        std::vector<D2dDeferredNfdCell>* deferredCells = nullptr) noexcept
+    {
+        const ActiveDWriteNfdContext* prev = GetActiveDWriteNfdContext();
+        ctx.glyphRun         = run;
+        ctx.glyphRunDesc     = desc;
+        ctx.drawTextStr      = str;
+        ctx.drawTextLen      = len;
+        ctx.d2dDeferredCells = deferredCells ? deferredCells : (prev ? prev->d2dDeferredCells : nullptr);
+        ctx.prev             = prev;
+        SetActiveDWriteNfdContext(&ctx);
+    }
+    ~ScopedActiveDWriteNfdContext() noexcept {
+        SetActiveDWriteNfdContext(ctx.prev);
+    }
+    ScopedActiveDWriteNfdContext(const ScopedActiveDWriteNfdContext&) = delete;
+    ScopedActiveDWriteNfdContext& operator=(const ScopedActiveDWriteNfdContext&) = delete;
+};
+
+// Cross-module DirectWrite NFD helpers (implemented in dwrite_hook.cpp, used by d2d_gdiplus_hook.cpp).
+bool LookupDwNfdGlyphRunMask(
+    const void* fontFace,
+    const uint16_t* glyphIndices,
+    uint32_t glyphCount,
+    std::vector<uint8_t>& outIsNfd) noexcept;
+bool IsTrackedDWriteNfdTextLayout(const void* textLayout) noexcept;
+
+// One-time render-thread D2D1 vtable hookup for already-running D2D/WinUI apps (implemented in d2d_gdiplus_hook.cpp).
+void EnsureD2DDeviceContextVtableHookedOnRenderThread() noexcept;
+
+// Optional GDI+ foreground text alpha passed through to RenderGdiTextCore_Impl (255 = opaque GDI default).
+uint8_t GetActiveGdiTextAlpha() noexcept;
+void    SetActiveGdiTextAlpha(uint8_t alpha) noexcept;
 
 // Minimum stack headroom required before entering heavy FreeType rasterization frames
 // (FreeType smooth raster pool = 16 KB + CFF/TT interpreter frames up to ~26 KB).

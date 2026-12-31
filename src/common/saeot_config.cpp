@@ -366,6 +366,16 @@ static bool WriteConfigSingleFile(
             std::wstring clipNfdKey = ClipboardNfdModeToKey(general->clipboardNfdMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ClipboardNfdMode",
                 clipNfdKey.c_str(), targetPath.c_str()) != FALSE);
+            const SaeotNfdIndicatorConfig ind = ClampNfdIndicatorConfig(general->nfdIndicator);
+            const std::wstring indStyleKey = NfdIndicatorStyleToKey(ind.style);
+            const std::wstring indOrientKey = NfdLineOrientationToKey(ind.orientation);
+            ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", indStyleKey.c_str(), targetPath.c_str()) != FALSE);
+            ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", indOrientKey.c_str(), targetPath.c_str()) != FALSE);
+            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorHorzPos", ind.horzPosPct, targetPath);
+            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorVertPos", ind.vertPosPct, targetPath);
+            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorDotSize", ind.dotSizePx, targetPath);
+            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorAlpha", ind.alpha, targetPath);
+            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorInheritAlpha", ind.inheritAlpha ? 1u : 0u, targetPath);
         }
 
         ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, targetPath);
@@ -436,6 +446,7 @@ bool LoadConfigFromIni(
         outGeneral->autoGdiScaling    = true;
         outGeneral->nfdRenderMode     = kNfdRenderNfcDotted;
         outGeneral->clipboardNfdMode  = kClipboardNfdNotify;
+        outGeneral->nfdIndicator      = SaeotNfdIndicatorConfig{};
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
         outGeneral->diagSideBySide    = false;
     }
@@ -485,6 +496,19 @@ bool LoadConfigFromIni(
         if (ParseClipboardNfdMode(clipNfdBuf, parsedClipNfd)) {
             outGeneral->clipboardNfdMode = parsedClipNfd;
         }
+        SaeotNfdIndicatorConfig ind{};
+        wchar_t indStyleBuf[64]{};
+        GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", L"line", indStyleBuf, 64, iniPath.c_str());
+        ParseNfdIndicatorStyle(indStyleBuf, ind.style);
+        wchar_t indOrientBuf[64]{};
+        GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", L"horizontal", indOrientBuf, 64, iniPath.c_str());
+        ParseNfdLineOrientation(indOrientBuf, ind.orientation);
+        ind.horzPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorHorzPos", 100, iniPath.c_str())));
+        ind.vertPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorVertPos", 0, iniPath.c_str())));
+        ind.dotSizePx    = static_cast<uint8_t>(std::clamp<UINT>(GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorDotSize", 1, iniPath.c_str()), 1u, 6u));
+        ind.alpha        = static_cast<uint8_t>(std::min<UINT>(255u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorAlpha", 180, iniPath.c_str())));
+        ind.inheritAlpha = (GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorInheritAlpha", 1, iniPath.c_str()) != 0);
+        outGeneral->nfdIndicator = ClampNfdIndicatorConfig(ind);
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kDefaultPreset, iniPath.c_str());
@@ -752,6 +776,91 @@ SaeotClipboardNfdMode LoadClipboardNfdModeFromIni() {
     return ParseClipboardNfdMode(buf, parsed) ? parsed : kClipboardNfdNotify;
 }
 
+bool ParseNfdIndicatorStyle(const std::wstring& raw, SaeotNfdIndicatorStyle& outStyle) {
+    std::wstring s;
+    s.reserve(raw.size());
+    for (wchar_t ch : raw) {
+        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    if (s == L"line" || s == L"0" || s == L"underline") {
+        outStyle = kNfdIndicatorLine;
+        return true;
+    }
+    if (s == L"box" || s == L"rect" || s == L"frame" || s == L"1") {
+        outStyle = kNfdIndicatorBox;
+        return true;
+    }
+    return false;
+}
+
+std::wstring NfdIndicatorStyleToKey(SaeotNfdIndicatorStyle style) {
+    return (style == kNfdIndicatorBox) ? L"box" : L"line";
+}
+
+bool ParseNfdLineOrientation(const std::wstring& raw, SaeotNfdLineOrientation& outOrient) {
+    std::wstring s;
+    s.reserve(raw.size());
+    for (wchar_t ch : raw) {
+        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    if (s == L"horizontal" || s == L"horz" || s == L"h" || s == L"0") {
+        outOrient = kNfdLineHorizontal;
+        return true;
+    }
+    if (s == L"vertical" || s == L"vert" || s == L"v" || s == L"1") {
+        outOrient = kNfdLineVertical;
+        return true;
+    }
+    return false;
+}
+
+std::wstring NfdLineOrientationToKey(SaeotNfdLineOrientation orient) {
+    return (orient == kNfdLineVertical) ? L"vertical" : L"horizontal";
+}
+
+bool SaveNfdIndicatorConfigToIni(const SaeotNfdIndicatorConfig& raw) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const SaeotNfdIndicatorConfig c = ClampNfdIndicatorConfig(raw);
+    const std::wstring styleKey  = NfdIndicatorStyleToKey(c.style);
+    const std::wstring orientKey = NfdLineOrientationToKey(c.orientation);
+    auto writeOne = [&](const std::wstring& p) -> bool {
+        bool ok = true;
+        ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", styleKey.c_str(), p.c_str()) != FALSE);
+        ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", orientKey.c_str(), p.c_str()) != FALSE);
+        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorHorzPos", c.horzPosPct, p);
+        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorVertPos", c.vertPosPct, p);
+        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorDotSize", c.dotSizePx, p);
+        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorAlpha", c.alpha, p);
+        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorInheritAlpha", c.inheritAlpha ? 1u : 0u, p);
+        FlushWin32IniCache(p);
+        return ok;
+    };
+    const bool ok1 = writeOne(GetUserConfigPath());
+    const bool ok2 = writeOne(GetSystemConfigPath());
+    return ok1 || ok2;
+}
+
+SaeotNfdIndicatorConfig LoadNfdIndicatorConfigFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring path = GetDefaultConfigPath();
+    SaeotNfdIndicatorConfig ind{};
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return ind;
+    }
+    wchar_t styleBuf[64]{};
+    GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", L"line", styleBuf, 64, path.c_str());
+    ParseNfdIndicatorStyle(styleBuf, ind.style);
+    wchar_t orientBuf[64]{};
+    GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", L"horizontal", orientBuf, 64, path.c_str());
+    ParseNfdLineOrientation(orientBuf, ind.orientation);
+    ind.horzPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorHorzPos", 100, path.c_str())));
+    ind.vertPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorVertPos", 0, path.c_str())));
+    ind.dotSizePx    = static_cast<uint8_t>(std::clamp<UINT>(GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorDotSize", 1, path.c_str()), 1u, 6u));
+    ind.alpha        = static_cast<uint8_t>(std::min<UINT>(255u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorAlpha", 180, path.c_str())));
+    ind.inheritAlpha = (GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorInheritAlpha", 1, path.c_str()) != 0);
+    return ClampNfdIndicatorConfig(ind);
+}
+
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
     ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const float clamped = static_cast<float>(NormalizeDiagDetailRatio(detailRatio));
@@ -955,6 +1064,7 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         gen.autoGdiScaling    = true;
         gen.nfdRenderMode     = kNfdRenderNfcDotted;
         gen.clipboardNfdMode  = kClipboardNfdNotify;
+        gen.nfdIndicator      = SaeotNfdIndicatorConfig{};
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;

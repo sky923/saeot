@@ -70,6 +70,22 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnClipboardNfdModeChanged(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnNfdIndStyleChanged(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnNfdIndOrientChanged(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnNfdIndSliderChanged(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+    void OnNfdIndInheritAlphaToggled(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnNfdPreviewFrameSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnNfdTestNfcTextChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnNfdTestNfdTextChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnNfdSamplePresetClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -149,6 +165,10 @@ struct MainWindow : MainWindowT<MainWindow> {
                                     winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnMacCharsTriggerChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacCharsDeadKeyModeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacGoogleDocsHeaderTapped(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
     void OnMacGoogleDocsPngChanged(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacGoogleDocsPngSizeChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -327,6 +347,9 @@ private:
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
     void UpdateNfdPreviewUi();
+    void RefreshNfdPreviewBitmap(bool forceRedraw);
+    void InitNfdBidirectionalTestIfNeeded();
+    void UpdateNfdTestMetadataAndPreview(const std::wstring& nfcText, const std::wstring& nfdText);
     void SetOpticalTuningEditUnlocked(bool unlocked);
     void UpdateOpticalTuningLockUi();
     void SelectRenderingSubTab(int tabIdx);
@@ -597,6 +620,16 @@ private:
     int   m_lastPrevH = 0;
     float m_lastPrevScale = 0.0f;
     std::vector<uint8_t> m_previewBgra;
+
+    // Live NFD indicator preview & bidirectional NFC <-> NFD test state
+    int   m_lastNfdPrevW = 0;
+    int   m_lastNfdPrevH = 0;
+    float m_lastNfdPrevScale = 0.0f;
+    std::vector<uint8_t> m_nfdPreviewBgra;
+    std::wstring m_nfdTestSampleNfd;
+    bool  m_nfdTestInitialized = false;
+    bool  m_syncingNfdTest     = false;
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_nfdIndCommitTimer{ nullptr };
 
     // EBDT & Diag cached rows
     std::vector<saeot::EbdtFontInfo> m_ebdtRows;
