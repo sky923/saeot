@@ -76,7 +76,7 @@ flowchart LR
   <img src="docs-site/assets/nfd-en.png" alt="saeot WinUI 3 — 透明 NFD → NFC 算繪與剪貼簿 NFD 偵測" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS 鍵盤輸入支援（實驗性功能）" width="840" />
+  <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS 鍵盤輸入支援" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/brand-icons-showcase.png" alt="saeot 應用程式圖示與 Windows 11 三態系統匣圖示" width="840" />

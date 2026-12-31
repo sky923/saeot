@@ -63,7 +63,7 @@ flowchart LR
 | **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with `*` replacement badges, missing-region fallbacks, in-app copy/paste, and cycle blocking. |
 | **Color Emoji & Platform Symbols** | `COLRv1`/`sbix`/`CBDT` color emoji (ZWJ, skin tones, keycaps) plus **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo, Tux) while active — preserved under Font Substitution. |
 | **HiDPI Titlebars & Shell Icons** | 0px DWM alignment (`100%–600%` DPI, 11 border styles), 1:1 drag tracking, animation-synced DWM handoff, and per-size shortcut arrow / UAC shield icon customization. |
-| **macOS Keyboard Input *(Experimental)*** | 3-tab UI (**Special Characters** · **Subword Navigation** · **Compatibility**): opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (1-tap dead keys, optional Google Docs PNG fallback default OFF), subword (`CamelCase`/symbol) move & delete, unified exclusion toggles/notes & read-only anti-cheat/game catalog. |
+| **macOS Keyboard Input** | 3-tab UI (**Special Characters** · **Subword Navigation** · **Compatibility**): opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (2-step combining accents or 1-tap, optional Google Docs PNG fallback default OFF), subword (`CamelCase`/symbol) move & delete, unified exclusion toggles/notes & read-only anti-cheat/game catalog. |
 | **Controls, Monitor & Auto-Updater** | System theme-colored WinUI 3 UI with always-on scroll depth, unified **Diagnostics & Logs** (Logs · saeot-only Performance Monitor · EBDT), **General** auto-check updates (`release`/`beta` SHA-256), tray red `!` unread-error badge, and 5 built-in languages. |
 | **7-Layer Safety & 0.001s Rollback** | `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation, SEH circuit breaker, plain-language error inspector, and **`Ctrl+Alt+Shift+F12`** instant rollback. |
 
@@ -76,7 +76,7 @@ flowchart LR
   <img src="docs-site/assets/nfd-en.png" alt="saeot WinUI 3 — Transparent NFD to NFC Rendering & Clipboard NFD Detection" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
+  <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS Keyboard Input" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/brand-icons-showcase.png" alt="saeot App Icon & Windows 11 3-State System Tray Icon" width="840" />

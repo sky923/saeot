@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.16.0";
+  const FALLBACK_TAG = "v2.17.0";
   const CACHE_KEY = "saeot_gh_cache_v32";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -86,7 +86,7 @@
       "feat.ui.eyebrow": "LIVE SETTINGS WINDOW · WINUI 3",
       "feat.ui.title": "WinUI 3 실시간 설정 창",
       "feat.ui.sub": "Windows 시스템 테마 컬러를 자동 추적하고 스크롤 깊이 구분으로 렌더링, 폰트 교체, 셸 아이콘, 진단, 업데이트를 한 창에서 관리합니다.",
-      "feat.ui.viewRendering": "렌더링 · 미리보기",
+      "feat.ui.viewRendering": "폰트 렌더링",
       "feat.ui.viewNfd": "NFD → NFC",
       "feat.ui.viewFontSub": "폰트 교체",
       "feat.ui.viewMacChars": "macOS 특수문자 (실험적)",
@@ -101,9 +101,9 @@
       "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 연결형 3탭, 누락 영역 보완 폰트, 인앱 복사·붙여넣기, 순환 차단",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — 연결형 3탭, 다국어 누락 영역 보완, 등록(초록)/미등록·순환(붉은색) 표시",
       "feat.ui.capMacCharsKo": "한국어 UI · macOS 키 입력 (실험적) — 94종 ⌥/⌥+⇧ 단축키, 데드키 1타, 예외 앱",
-      "feat.ui.capMacCharsEn": "English UI · macOS Keyboard Input (Experimental) — 94 ⌥/⌥+⇧ shortcuts, 1-tap dead keys, excluded apps",
+      "feat.ui.capMacCharsEn": "English UI · macOS Keyboard Input — 94 ⌥/⌥+⇧ shortcuts, 2-step combining accents, excluded apps",
       "feat.ui.capMacSubwordKo": "한국어 UI · 서브워드 이동·삭제 (실험적) — CamelCase·기호 이동/삭제, UIA 폴백, 안티치트 해제",
-      "feat.ui.capMacSubwordEn": "English UI · Subword Nav &amp; Delete (Experimental) — CamelCase/symbol stops, UIA fallback, anti-cheat unhook",
+      "feat.ui.capMacSubwordEn": "English UI · Subword Nav &amp; Delete — CamelCase/symbol stops, UIA fallback, anti-cheat unhook",
       "feat.c1.t": "타이틀바 토글 &amp; 상태 배너",
       "feat.c1.d": "상단 토글 스위치로 즉시 켜고 끄며 픽셀 모드, 권한, 설치 상태, 적용 앱 수를 확인합니다.",
       "feat.c2.t": "라이트 · 다크 동시 미리보기",
@@ -191,7 +191,7 @@
       "feat.nfd.c3.t": "클립보드 NFD 감지 &amp; 원클릭 변환",
       "feat.nfd.c3.d": "NFD 텍스트 복사 시 트레이 알림 클릭 한 번으로 NFC 변환(기본값)하거나 즉시 자동 변환할 수 있습니다. 탐색기 파일 복사(<code>CF_HDROP</code>)는 안전하게 제외합니다.",
 
-      "feat.mac.badge": "EXPERIMENTAL · 실험적 기능",
+      "feat.mac.badge": "OPT-IN · macOS 키 입력 지원",
       "feat.mac.title": "macOS 키 입력 지원 (특수문자 94종 · 서브워드 이동·삭제)",
       "feat.mac.sub": "Option(⌥) 특수문자 입력과 CamelCase·기호 단위 커서 이동/삭제를 제공합니다. 기본값은 꺼짐이며 비활성 또는 게임·안티치트 시 키보드 훅을 즉시 해제합니다.",
       "feat.mac.c1.t": "94종 Option(⌥) 특수문자 · 데드키 1타",
@@ -398,7 +398,7 @@
       "faq.q10.q": "CPU와 메모리 사용량은?",
       "faq.q10.a": "유휴 CPU <strong>0.1% 미만</strong>(<code>SetWinEventHook</code> + 500ms 스윕), 서비스·트레이 수 MB입니다. 설정 <strong>진단 · 로그 → 성능</strong>에서 새옷 전용 실시간 CPU·GPU·메모리·I/O 그래프와 <code>saeot 프로세스</code>를 확인할 수 있습니다.",
       "faq.q11.q": "특정 앱에서 글자가 깨지거나 오류가 나면?",
-      "faq.q11.a": "설정 <strong>진단 · 로그 → 로그</strong>에서 오류 해설과 원클릭 예외 추가(빠른 조치)를 확인하거나, <strong>렌더링·미리보기 → 호환성</strong>에서 직접 추가하세요(<code>saeot.ini</code> <code>[ExcludeProcesses]</code> 저장). 미확인 오류는 트레이 아이콘 위 붉은 <code>!</code>로 표시되며, 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 순정 폰트로 전환합니다.",
+      "faq.q11.a": "설정 <strong>진단 · 로그 → 로그</strong>에서 오류 해설과 원클릭 예외 추가(빠른 조치)를 확인하거나, <strong>폰트 렌더링 → 호환성</strong>에서 직접 추가하세요(<code>saeot.ini</code> <code>[ExcludeProcesses]</code> 저장). 미확인 오류는 트레이 아이콘 위 붉은 <code>!</code>로 표시되며, 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 순정 폰트로 전환합니다.",
       "faq.q12.q": "즉시 끄거나 완전히 제거하려면?",
       "faq.q12.a": "<p><strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 복귀합니다(Windows 10 1809+ · 11 지원).</p><ul><li><strong>제거:</strong> Windows 설정 → 앱 → 새옷 제거(<code>saeot_setup.exe /UNINSTALL</code>) 또는 <code>saeot_cli uninstall</code></li><li><strong>설정 선택:</strong> 대화형에서 <code>.ini</code> 삭제 여부 선택, <code>/DELETE-SETTINGS</code>·<code>/KEEP-SETTINGS</code>로 질문 생략</li></ul>",
       "faq.q14.q": "실험적 'macOS 키 입력 지원'은 게임·안티치트에서 안전한가요?",
@@ -451,14 +451,14 @@
       "home.proof.c4.t": "3-Tier Priority Tabs, `*` Replacement Badges &amp; Loop Guard",
       "home.proof.c4.d": "Control Font Group Rules › Windows UI (with font sizes) › Common Styles independently, with `*` active badges, missing-region fallbacks, and cycle blocking.",
       "home.proof.c4.cap": "WinUI 3 Font Substitution — connected 3 tabs, `*` replacement badges, missing-region fallbacks &amp; green/red indicators",
-      "home.proof.c5.b": "macOS Keyboard Input · Experimental",
+      "home.proof.c5.b": "macOS Keyboard Input",
       "home.proof.c5.t": "94 Option (⌥) Special Character Shortcuts (1-Tap Dead Keys)",
       "home.proof.c5.d": "Type 94 symbols (, ⌘, ∞, €) by physical scan code regardless of IME, with 5 1-tap dead keys, per-item toggles, and keyboard auto-detect.",
-      "home.proof.c5.cap": "WinUI 3 macOS Keyboard Input (Experimental) — 94 ⌥/⌥+⇧ toggles, 1-tap dead keys &amp; excluded apps",
-      "home.proof.c6.b": "Subword Nav &amp; Delete · Experimental",
+      "home.proof.c5.cap": "WinUI 3 macOS Keyboard Input — 94 ⌥/⌥+⇧ toggles, combining accents &amp; excluded apps",
+      "home.proof.c6.b": "Subword Nav &amp; Delete",
       "home.proof.c6.t": "CamelCase &amp; Symbol Move/Delete + Anti-Cheat Guard",
       "home.proof.c6.d": "Move/select via Trigger+←/→ (+Shift) and erase via Trigger+Backspace/Delete (default OFF). Auto-unhooks WH_KEYBOARD_LL during games/anti-cheat.",
-      "home.proof.c6.cap": "WinUI 3 Subword Nav &amp; Delete (Experimental) — ←/→/BS/Del, UIA fallback, test box &amp; anti-cheat unhook",
+      "home.proof.c6.cap": "WinUI 3 Subword Nav &amp; Delete — ←/→/BS/Del, UIA fallback, test box &amp; anti-cheat unhook",
       "home.nfd.b": "NEW IN v2.15 · TRANSPARENT NFD → NFC",
       "home.nfd.t": "Display Decomposed NFD Text as NFC Without Mutating Data",
       "home.nfd.d": "Transparently renders decomposed Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, and European NFD text as composed NFC across DirectWrite, Uniscribe, GDI, and GDI+ without altering filenames or buffers. Highlights NFD-origin glyphs with a subtle micro-dotted underline (default ON) and offers one-click clipboard NFD conversion (ignoring file copies).",
@@ -593,7 +593,7 @@
       "feat.nfd.c3.t": "Clipboard NFD Detection &amp; One-Click Convert",
       "feat.nfd.c3.d": "Alerts on copied NFD text so you can convert to NFC with one click (default) or auto-convert immediately. Explorer file copies (<code>CF_HDROP</code>) are strictly ignored.",
 
-      "feat.mac.badge": "EXPERIMENTAL",
+      "feat.mac.badge": "OPT-IN · KEYBOARD INPUT",
       "feat.mac.title": "macOS Keyboard Input (94 ⌥ Shortcuts · Subword Move &amp; Delete)",
       "feat.mac.sub": "Optional Option (⌥) special characters and CamelCase/symbol navigation &amp; deletion. Default OFF; immediately unhooks WH_KEYBOARD_LL when OFF or in games/anti-cheat.",
       "feat.mac.c1.t": "94 Option (⌥) Shortcuts &amp; 1-Tap Dead Keys",
@@ -803,7 +803,7 @@
       "faq.q11.a": "Open <strong>Settings → Diagnostics &amp; Logs → Logs</strong> for error details and one-click Quick Actions, or add the app under <strong>Rendering &amp; Preview → Compatibility</strong> (saved to <code>[ExcludeProcesses]</code> in <code>saeot.ini</code>). Unread errors overlay a red <code>!</code> on the tray icon; hook faults trigger the <strong>SEH circuit breaker</strong>.",
       "faq.q12.q": "How do I turn it off or uninstall completely?",
       "faq.q12.a": "<p>Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> to revert in 0.001s (Windows 10 1809+ &amp; 11).</p><ul><li><strong>Uninstall:</strong> Windows Settings → Apps → Uninstall (<code>saeot_setup.exe /UNINSTALL</code>) or <code>saeot_cli uninstall</code></li><li><strong>Settings choice:</strong> Choose in the dialog or pass <code>/DELETE-SETTINGS</code> / <code>/KEEP-SETTINGS</code> to skip the prompt</li></ul>",
-      "faq.q14.q": "Is experimental 'macOS Keyboard Input' safe with games / anti-cheat?",
+      "faq.q14.q": "Is 'macOS Keyboard Input' safe with games / anti-cheat?",
       "faq.q14.a": "<p>Both <strong>94 Shortcuts</strong> and <strong>Subword Move/Delete</strong> default to <strong>OFF</strong>.</p><ul><li><strong>Shortcuts:</strong> Scan-code based (IME-independent), 5 1-tap dead keys, passthrough when unchecked.</li><li><strong>Anti-Cheat:</strong> Completely unhooks <code>WH_KEYBOARD_LL</code> whenever OFF or in games/anti-cheat; supports per-feature excluded apps.</li></ul>",
       "faq.q13.q": "How do I manually uninstall without the uninstaller?",
       "faq.q13.a": "<p>Zero OS edits, drivers, or SCM services. Remove in 7 steps:</p><ol><li>Press <code>Ctrl+Alt+Shift+F12</code> and end <code>saeot_svc</code>, <code>saeot_tray</code>, <code>saeot_helper32</code></li><li>Delete Task Scheduler <code>\\saeot</code> and <code>HKCU\\...\\Run</code> entries</li><li>Clean <code>Saeot Symbols</code> / <code>(saeot)</code> under <code>HKCU\\...\\Fonts</code> and restart <code>FontCache</code></li><li>Run <code>cttune</code> or restore ClearType &amp; <code>Avalon.Graphics</code> from <code>native_registry_backup.ini</code></li><li>Remove <code>SAEOT-SYMBOLS-BEGIN</code>…<code>END</code> blocks from Firefox profiles</li><li>Delete <code>HKCU\\Software\\saeot</code>, <code>AppUserModelId</code>, <code>HKLM</code> keys, <code>Path</code>, and Start Menu shortcut</li><li>Delete install, data, and build folders, then reboot</li></ol><p>Script &amp; details: <a href=\"./download.html#manual-uninstall\">Manual Uninstall Guide</a></p>",
@@ -908,11 +908,11 @@
     const dict = I18N[currentLang] || I18N.en;
 
     const viewMeta = {
-      rendering:  { prefix: "settings",         w: 1764, h: 1452, capKo: "feat.ui.capKo",           capEn: "feat.ui.capEn",           altKo: "새옷 Windows 11 WinUI 3 렌더링 설정 창 (한국어 UI)",                     altEn: "saeot Windows 11 WinUI 3 Rendering settings window (English UI)" },
-      nfd:        { prefix: "nfd",              w: 1764, h: 1452, capKo: "feat.ui.capNfdKo",        capEn: "feat.ui.capNfdEn",        altKo: "새옷 Windows 11 WinUI 3 NFD → NFC 투명 렌더링 및 클립보드 감지 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 Transparent NFD to NFC & Clipboard Detection (English UI)" },
-      fontsub:    { prefix: "fontsub",          w: 1824, h: 1536, capKo: "feat.ui.capFontSubKo",    capEn: "feat.ui.capFontSubEn",    altKo: "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)",                       altEn: "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)" },
-      macchars:   { prefix: "macinput",         w: 1824, h: 1536, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
-      macsubword: { prefix: "macinput-subword", w: 1824, h: 1536, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 서브워드 이동·삭제 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation & Delete (English UI)" }
+      rendering:  { prefix: "settings",         w: 1572, h: 1251, capKo: "feat.ui.capKo",           capEn: "feat.ui.capEn",           altKo: "새옷 Windows 11 WinUI 3 폰트 렌더링 설정 창 (한국어 UI)",               altEn: "saeot Windows 11 WinUI 3 Font Rendering settings window (English UI)" },
+      nfd:        { prefix: "nfd",              w: 1572, h: 1251, capKo: "feat.ui.capNfdKo",        capEn: "feat.ui.capNfdEn",        altKo: "새옷 Windows 11 WinUI 3 NFD → NFC 투명 렌더링 및 클립보드 감지 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 Transparent NFD to NFC & Clipboard Detection (English UI)" },
+      fontsub:    { prefix: "fontsub",          w: 1572, h: 1251, capKo: "feat.ui.capFontSubKo",    capEn: "feat.ui.capFontSubEn",    altKo: "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)",                       altEn: "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)" },
+      macchars:   { prefix: "macinput",         w: 1572, h: 1251, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
+      macsubword: { prefix: "macinput-subword", w: 1572, h: 1251, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 서브워드 이동·삭제 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation & Delete (English UI)" }
     };
     const meta = viewMeta[currentShotView] || viewMeta.rendering;
 

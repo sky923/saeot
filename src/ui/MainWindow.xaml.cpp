@@ -452,14 +452,6 @@ MainWindow::MainWindow() {
         m_flashedRestoreKey.clear();
     });
 
-    // Debounced INI persist + broadcast timer for NFD indicator sliders (180ms)
-    m_nfdIndCommitTimer = DispatcherTimer();
-    m_nfdIndCommitTimer.Interval(std::chrono::milliseconds(180));
-    m_nfdIndCommitTimer.Tick([this](auto&&, auto&&) {
-        m_nfdIndCommitTimer.Stop();
-        ActionChangeNfdIndicatorConfig(Backend().generalSettings.nfdIndicator, /*broadcastRefresh=*/true);
-    });
-
     // Setup real-time Saeot-scoped Performance Monitor timer (1000ms; active strictly while Perf tab is visible)
     m_perfTimer = DispatcherTimer();
     m_perfTimer.Interval(std::chrono::milliseconds(1000));
@@ -484,8 +476,15 @@ MainWindow::MainWindow() {
         args.Cancel(true);
         // Stop background perf sampling timer while Settings window is hidden (0% idle CPU)
         StopPerfMonitorTimer();
-        // Always re-lock Optical Fine-Tuning when Settings closes so reopening requires clicking [Edit] again!
+        // Always re-lock & collapse Fine-Tuning when Settings closes so reopening starts clean!
         SetOpticalTuningEditUnlocked(false);
+        if (BodyTuning()) {
+            BodyTuning().Visibility(Visibility::Collapsed);
+            if (ChevronTuning()) ChevronTuning().Glyph(L"\xE70D");
+            for (auto& c : m_collapsibleCards) {
+                if (c.body == BodyTuning()) { c.expanded = false; break; }
+            }
+        }
         DismissAllOpenDropdowns();
         CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
         RevertUncommittedPersistentFontBoxes();
@@ -497,9 +496,10 @@ MainWindow::MainWindow() {
 
     // Build the 7 Microsoft Windows UI System Font setting cards & wire sub-tab switcher
     InitializeWinUiFontCards();
+    RegisterCollapsibleCards();
+    InitLivePreviewControls();
     InstallDropdownDismissGuards();
     SelectFontSubSubTab(GetLaunchConfig().fontSubSubTab);
-    m_macIsKr103106 = IsKorean103106Keyboard();
     SelectMacInputSubTab(GetLaunchConfig().macInputSubTab);
 
     // Wire all 3 Common Style replacement font pickers with in-app Copy/Paste, Cancel ("입력 취소"),
@@ -524,14 +524,17 @@ MainWindow::MainWindow() {
     if (auto nav = NavView()) {
         nav.PaneOpened([this](NavigationView const&, IInspectable const&) {
             UpdateNavPaneFooterAndBadges();
+            DisableNavFooterScrollbars();
             UpdateViewportChromeForNavDisplayMode();
         });
         nav.PaneClosed([this](NavigationView const&, IInspectable const&) {
             UpdateNavPaneFooterAndBadges();
+            DisableNavFooterScrollbars();
             UpdateViewportChromeForNavDisplayMode();
         });
         nav.DisplayModeChanged([this](NavigationView const&, NavigationViewDisplayModeChangedEventArgs const&) {
             UpdateNavPaneFooterAndBadges();
+            DisableNavFooterScrollbars();
             UpdateViewportChromeForNavDisplayMode();
         });
     }
@@ -558,6 +561,20 @@ MainWindow::MainWindow() {
         UpdateTitleBarPassthroughRegions();
         UpdateViewportChromeForNavDisplayMode();
         ScheduleScrollDepthShadowUpdate();
+        if (!GetLaunchConfig().scrollToSection.empty() && m_dispatcher) {
+            const std::wstring targetSec = GetLaunchConfig().scrollToSection;
+            m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this, targetSec]() {
+                if (!ScrollRendering()) return;
+                ScrollRendering().UpdateLayout();
+                FrameworkElement target{ nullptr };
+                if (_wcsicmp(targetSec.c_str(), L"nfd") == 0)        target = CardNfdSettings();
+                else if (_wcsicmp(targetSec.c_str(), L"appaa") == 0) target = CardAppAaSettings();
+                if (target) {
+                    auto pt = target.TransformToVisual(RenderingContainer()).TransformPoint({ 0.0f, 0.0f });
+                    ScrollRendering().ChangeView(nullptr, std::max(0.0, static_cast<double>(pt.Y) - 12.0), nullptr, true);
+                }
+            });
+        }
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateTitleBarBrandIconForCurrentDpi();
@@ -590,7 +607,6 @@ MainWindow::~MainWindow() {
     }
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
-    if (m_nfdIndCommitTimer) m_nfdIndCommitTimer.Stop();
     if (m_perfTimer) m_perfTimer.Stop();
     if (m_perfWorker.joinable()) m_perfWorker.join();
     if (m_updWorker.joinable()) m_updWorker.join();
@@ -726,30 +742,10 @@ void MainWindow::UpdateTitleBarPassthroughRegions() {
         const int32_t rightInset = std::max<int32_t>(0, tb.RightInset());
         const int32_t usableRight = std::max<int32_t>(0, barW - rightInset);
 
-        // Collect visible interactive titlebar controls (toggle switch) so clicks always reach them
-        std::vector<std::pair<int32_t, int32_t>> holes;
-        auto collectHole = [&](FrameworkElement const& el) {
-            if (!el || el.Visibility() != Visibility::Visible || el.ActualWidth() <= 0.0 || el.ActualHeight() <= 0.0) return;
-            auto transform = el.TransformToVisual(nullptr);
-            auto bounds = transform.TransformBounds(winrt::Windows::Foundation::Rect{
-                0.0f, 0.0f, static_cast<float>(el.ActualWidth()), static_cast<float>(el.ActualHeight()) });
-            const int32_t l = std::clamp<int32_t>(static_cast<int32_t>(std::floor(bounds.X * scale)), 0, usableRight);
-            const int32_t r = std::clamp<int32_t>(static_cast<int32_t>(std::ceil((bounds.X + bounds.Width) * scale)), l, usableRight);
-            if (r > l) holes.emplace_back(l, r);
-        };
-        collectHole(BtnToggleActive());
-
-        std::sort(holes.begin(), holes.end());
+        // Titlebar is clean brand icon + title only; full width left of caption buttons is draggable
         std::vector<winrt::Windows::Graphics::RectInt32> dragRects;
-        int32_t cursor = 0;
-        for (const auto& [l, r] : holes) {
-            if (l > cursor) {
-                dragRects.push_back({ cursor, 0, l - cursor, barH });
-            }
-            if (r > cursor) cursor = r;
-        }
-        if (usableRight > cursor) {
-            dragRects.push_back({ cursor, 0, usableRight - cursor, barH });
+        if (usableRight > 0) {
+            dragRects.push_back({ 0, 0, usableRight, barH });
         }
 
         if (!dragRects.empty()) {
@@ -833,6 +829,246 @@ void MainWindow::RefreshTitleBarToggleSwitch() {
     winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(btn, W2H(tipText));
 }
 
+void MainWindow::DisableNavFooterScrollbars() {
+    auto disableSv = [](ScrollViewer const& sv) {
+        if (!sv) return;
+        sv.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        sv.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        sv.VerticalScrollMode(ScrollMode::Disabled);
+        sv.HorizontalScrollMode(ScrollMode::Disabled);
+    };
+    try {
+        // 1. Walk UP from NavItemGeneral & NavVersionFooterBorder to disable their enclosing ScrollViewer directly
+        for (DependencyObject start : { DependencyObject(NavItemGeneral()), DependencyObject(NavVersionFooterBorder()) }) {
+            DependencyObject cur = start;
+            for (int depth = 0; cur && depth < 12; ++depth) {
+                if (auto sv = cur.try_as<ScrollViewer>()) {
+                    disableSv(sv);
+                }
+                cur = VisualTreeHelper::GetParent(cur);
+            }
+        }
+        // 2. Also scan NavigationView visual tree for any named Footer ScrollViewer
+        if (auto nav = NavView()) {
+            std::vector<DependencyObject> stack;
+            stack.push_back(nav);
+            while (!stack.empty()) {
+                DependencyObject cur = stack.back();
+                stack.pop_back();
+                if (!cur) continue;
+                if (auto sv = cur.try_as<ScrollViewer>()) {
+                    const std::wstring name(sv.Name().c_str());
+                    if (name.find(L"Footer") != std::wstring::npos ||
+                        name.find(L"footer") != std::wstring::npos) {
+                        disableSv(sv);
+                    }
+                }
+                const int32_t count = VisualTreeHelper::GetChildrenCount(cur);
+                for (int32_t i = 0; i < count; ++i) {
+                    if (auto child = VisualTreeHelper::GetChild(cur, i)) {
+                        if (auto fe = child.try_as<FrameworkElement>()) {
+                            if (fe.Name() == L"PageViewportFrame") continue;
+                        }
+                        stack.push_back(child);
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+}
+
+void MainWindow::OnNavViewLoaded(IInspectable const&, RoutedEventArgs const&) {
+    DisableNavFooterScrollbars();
+    UpdateNavPaneFooterAndBadges();
+    if (m_dispatcher) {
+        m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this]() {
+            DisableNavFooterScrollbars();
+        });
+    }
+}
+
+void MainWindow::RegisterCollapsibleCards() {
+    m_collapsibleCards.clear();
+    auto reg = [&](Button const& btn, FontIcon const& chevron, UIElement const& body, bool initialExpanded) {
+        if (!btn || !chevron || !body) return;
+        CollapsibleCardBinding b{};
+        b.btn      = btn;
+        b.chevron  = chevron;
+        b.body     = body;
+        b.expanded = initialExpanded;
+        body.Visibility(initialExpanded ? Visibility::Visible : Visibility::Collapsed);
+        chevron.Glyph(initialExpanded ? L"\xE70E" : L"\xE70D");
+        m_collapsibleCards.push_back(std::move(b));
+    };
+
+    // Page 1: Font Rendering (Fine-Tuning always collapsed by default!)
+    reg(BtnCollapsePreview(),         ChevronPreview(),         BodyPreviewCard(),         true);
+    reg(BtnCollapseRendProfile(),     ChevronRendProfile(),     BodyRendProfile(),         true);
+    reg(BtnCollapseTuning(),          ChevronTuning(),          BodyTuning(),              false);
+    reg(BtnCollapseFeatureToggles(),  ChevronFeatureToggles(),  GridFeatureToggles(),      true);
+    reg(BtnCollapseNfd(),             ChevronNfd(),             BodyNfdSettings(),         true);
+    reg(BtnCollapseAppAa(),           ChevronAppAa(),           BodyAppAaSettings(),       true);
+
+    // Page 1B: Font Substitution
+    reg(BtnCollapseFontSubPriority(), ChevronFontSubPriority(), BodyFontSubPriority(),     true);
+    reg(BtnCollapseWinUiPreview(),    ChevronWinUiPreview(),    BodyWinUiPreview(),        true);
+
+    // Page 1C: macOS Keyboard Input
+    reg(BtnCollapseMacCharsTrigger(), ChevronMacCharsTrigger(), GridMacCharsTriggerRow(),  true);
+    reg(BtnCollapseMacShortcutList(), ChevronMacShortcutList(), BodyMacShortcutList(),     true);
+    reg(BtnCollapseMacSubwordTrigger(), ChevronMacSubwordTrigger(), BodyMacSubwordTrigger(), true);
+    reg(BtnCollapseMacVsCode(),       ChevronMacVsCode(),       BodyMacVsCode(),           true);
+    reg(BtnCollapseMacJetBrains(),    ChevronMacJetBrains(),    BodyMacJetBrains(),        true);
+    reg(BtnCollapseMacSubwordTest(),  ChevronMacSubwordTest(),  BodyMacSubwordTest(),      true);
+
+    // Page 1D: System Design Settings
+    reg(BtnCollapseSysShortcut(),     ChevronSysShortcut(),     BodySysShortcut(),         true);
+    reg(BtnCollapseSysShield(),       ChevronSysShield(),       BodySysShield(),           true);
+
+    // Page 3: Diagnostics -> Performance
+    reg(BtnCollapsePerfSpecs(),       ChevronPerfSpecs(),       GridPerfSpecs(),           true);
+    reg(BtnCollapsePerfMem(),         ChevronPerfMem(),         BodyPerfMemChart(),        true);
+    reg(BtnCollapsePerfIo(),          ChevronPerfIo(),          BodyPerfIoChart(),         true);
+    reg(BtnCollapsePerfCpuGpu(),      ChevronPerfCpuGpu(),      BodyPerfCpuGpuChart(),     true);
+    reg(BtnCollapsePerfProcs(),       ChevronPerfProcs(),       BodyPerfProcs(),           true);
+
+    // Page 5: General
+    reg(BtnCollapseGenAppearance(),   ChevronGenAppearance(),   GridGenLangTheme(),        true);
+    reg(BtnCollapseUpdHero(),         ChevronUpdHero(),         BodyUpdHero(),             true);
+    reg(BtnCollapseUpdChannel(),      ChevronUpdChannel(),      GridUpdChannelRow(),       true);
+    reg(BtnCollapseGenDevInfo(),      ChevronGenDevInfo(),      BodyGenDevInfo(),          true);
+    reg(BtnCollapseGenTerms(),        ChevronGenTerms(),        BodyGenTerms(),            true);
+}
+
+void MainWindow::OnCardCollapseClick(IInspectable const& sender, RoutedEventArgs const&) {
+    auto btn = sender.try_as<Button>();
+    if (!btn) return;
+    for (auto& c : m_collapsibleCards) {
+        if (c.btn == btn) {
+            c.expanded = !c.expanded;
+            if (c.body) {
+                c.body.Visibility(c.expanded ? Visibility::Visible : Visibility::Collapsed);
+            }
+            if (c.chevron) {
+                c.chevron.Glyph(c.expanded ? L"\xE70E" : L"\xE70D");
+            }
+            if (c.expanded && c.body == BodyPreviewCard()) {
+                RefreshLivePreviewBitmap(true);
+            } else if (c.expanded && c.body == BodyNfdSettings()) {
+                RefreshNfdPreviewBitmap(true);
+            } else if (c.expanded && (c.body == BodyPerfMemChart() || c.body == BodyPerfIoChart() || c.body == BodyPerfCpuGpuChart())) {
+                RedrawPerfCharts();
+            }
+            ScheduleScrollDepthShadowUpdate();
+            break;
+        }
+    }
+}
+
+void MainWindow::InitLivePreviewControls() {
+    if (m_previewControlsInited) return;
+    m_previewControlsInited = true;
+
+    m_previewOpts.text          = GetDefaultLivePreviewText();
+    m_previewOpts.fontFamily.clear();
+    m_previewOpts.fontSizePt    = 14.0f;
+    m_previewOpts.bold          = false;
+    m_previewOpts.italic        = false;
+    m_previewOpts.underline     = false;
+    m_previewOpts.strikethrough = false;
+
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+
+    if (ComboPreviewFont()) {
+        m_previewFontChoices.clear();
+        m_previewFontChoices.push_back(L""); // index 0 = system default preview font
+        auto installed = EnumerateInstalledSystemFonts(false);
+        for (const auto& f : installed) {
+            if (!f.empty()) m_previewFontChoices.push_back(f);
+        }
+        ComboPreviewFont().Items().Clear();
+        ComboPreviewFont().Items().Append(box_value(W2H(i18n::Tr("gui.preview.font_default"))));
+        for (size_t i = 1; i < m_previewFontChoices.size(); ++i) {
+            ComboPreviewFont().Items().Append(box_value(W2H(m_previewFontChoices[i])));
+        }
+        ComboPreviewFont().SelectedIndex(0);
+    }
+
+    static constexpr int kPreviewSizePts[] = { 10, 11, 12, 13, 14, 16, 18, 20, 24, 28 };
+    if (ComboPreviewSize()) {
+        ComboPreviewSize().Items().Clear();
+        for (int pt : kPreviewSizePts) {
+            ComboPreviewSize().Items().Append(box_value(W2H(std::to_wstring(pt) + L" pt")));
+        }
+        ComboPreviewSize().SelectedIndex(4); // 14 pt
+    }
+
+    if (TogglePreviewBold())      TogglePreviewBold().IsChecked(false);
+    if (TogglePreviewItalic())    TogglePreviewItalic().IsChecked(false);
+    if (TogglePreviewUnderline()) TogglePreviewUnderline().IsChecked(false);
+    if (TogglePreviewStrike())    TogglePreviewStrike().IsChecked(false);
+    if (TxtPreviewText())         TxtPreviewText().Text(W2H(m_previewOpts.text));
+
+    m_syncingUi = prevSync;
+}
+
+void MainWindow::OnPreviewOptionsChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    if (ComboPreviewFont()) {
+        const int idx = ComboPreviewFont().SelectedIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < m_previewFontChoices.size()) {
+            m_previewOpts.fontFamily = m_previewFontChoices[static_cast<size_t>(idx)];
+        }
+    }
+    static constexpr float kPreviewSizePts[] = { 10.f, 11.f, 12.f, 13.f, 14.f, 16.f, 18.f, 20.f, 24.f, 28.f };
+    if (ComboPreviewSize()) {
+        const int idx = ComboPreviewSize().SelectedIndex();
+        if (idx >= 0 && idx < static_cast<int>(std::size(kPreviewSizePts))) {
+            m_previewOpts.fontSizePt = kPreviewSizePts[idx];
+        }
+    }
+    RefreshLivePreviewBitmap(true);
+}
+
+void MainWindow::OnPreviewStyleToggled(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    if (TogglePreviewBold())      m_previewOpts.bold          = TogglePreviewBold().IsChecked().Value();
+    if (TogglePreviewItalic())    m_previewOpts.italic        = TogglePreviewItalic().IsChecked().Value();
+    if (TogglePreviewUnderline()) m_previewOpts.underline     = TogglePreviewUnderline().IsChecked().Value();
+    if (TogglePreviewStrike())    m_previewOpts.strikethrough = TogglePreviewStrike().IsChecked().Value();
+    RefreshLivePreviewBitmap(true);
+}
+
+void MainWindow::OnPreviewTextChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_syncingUi || !TxtPreviewText()) return;
+    m_previewOpts.text = TxtPreviewText().Text().c_str();
+    RefreshLivePreviewBitmap(true);
+}
+
+void MainWindow::OnPreviewResetTextClick(IInspectable const&, RoutedEventArgs const&) {
+    m_previewOpts.text          = GetDefaultLivePreviewText();
+    m_previewOpts.fontFamily.clear();
+    m_previewOpts.fontSizePt    = 14.0f;
+    m_previewOpts.bold          = false;
+    m_previewOpts.italic        = false;
+    m_previewOpts.underline     = false;
+    m_previewOpts.strikethrough = false;
+
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    if (ComboPreviewFont() && ComboPreviewFont().Items().Size() > 0) ComboPreviewFont().SelectedIndex(0);
+    if (ComboPreviewSize() && ComboPreviewSize().Items().Size() > 4) ComboPreviewSize().SelectedIndex(4);
+    if (TogglePreviewBold())      TogglePreviewBold().IsChecked(false);
+    if (TogglePreviewItalic())    TogglePreviewItalic().IsChecked(false);
+    if (TogglePreviewUnderline()) TogglePreviewUnderline().IsChecked(false);
+    if (TogglePreviewStrike())    TogglePreviewStrike().IsChecked(false);
+    if (TxtPreviewText())         TxtPreviewText().Text(W2H(m_previewOpts.text));
+    m_syncingUi = prevSync;
+
+    RefreshLivePreviewBitmap(true);
+}
+
 void MainWindow::UpdateNavPaneFooterAndBadges() {
     bool isOpen = true;
     if (auto nav = NavView()) {
@@ -844,19 +1080,67 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
         : i18n::TrFmt("gui.banner.version", kAppVersionW);
     const std::wstring shortVerPill = std::wstring(L"v") + kAppVersionW;
 
+    const GridLength autoLen{ 1.0, GridUnitType::Auto };
+    const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
+
     if (auto bdr = NavVersionFooterBorder()) {
         if (isOpen) {
-            bdr.Margin({ 12, 2, 12, 10 });
-            bdr.Padding({ 10, 5, 10, 5 });
+            bdr.Margin({ 10, 4, 10, 10 });
+            bdr.Padding({ 10, 8, 10, 8 });
+            bdr.CornerRadius({ 10, 10, 10, 10 });
         } else {
-            bdr.Margin({ 4, 2, 4, 10 });
-            bdr.Padding({ 2, 4, 2, 4 });
+            bdr.Margin({ 3, 2, 3, 8 });
+            bdr.Padding({ 2, 5, 2, 5 });
+            bdr.CornerRadius({ 8, 8, 8, 8 });
         }
         ToolTipService::SetToolTip(bdr, box_value(W2H(fullVerPill)));
     }
+    if (auto st = NavFooterGroupStack()) {
+        st.Spacing(isOpen ? 7.0 : 5.0);
+    }
+    if (auto col = ColNavFooterToggle()) {
+        col.Width(isOpen ? autoLen : zeroLen);
+    }
+    if (auto grid = GridNavFooterStatusRow()) {
+        grid.ColumnSpacing(isOpen ? 8.0 : 0.0);
+        grid.RowSpacing(isOpen ? 0.0 : 5.0);
+    }
+    if (auto priv = PanelNavPriv()) {
+        priv.HorizontalAlignment(isOpen ? HorizontalAlignment::Left : HorizontalAlignment::Center);
+    }
+    if (auto lbl = LblNavPrivState()) {
+        lbl.Visibility(isOpen ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (auto btn = BtnToggleActive()) {
+        if (isOpen) {
+            Grid::SetRow(btn, 0);
+            Grid::SetColumn(btn, 1);
+            btn.HorizontalAlignment(HorizontalAlignment::Right);
+        } else {
+            Grid::SetRow(btn, 1);
+            Grid::SetColumn(btn, 0);
+            btn.HorizontalAlignment(HorizontalAlignment::Center);
+        }
+    }
+    if (NavToggleVisualRoot() && TitleToggleTrack()) {
+        const double tw = isOpen ? 40.0 : 34.0;
+        const double th = isOpen ? 22.0 : 19.0;
+        NavToggleVisualRoot().Width(tw);
+        NavToggleVisualRoot().Height(th);
+        TitleToggleTrack().Width(tw);
+        TitleToggleTrack().Height(th);
+        TitleToggleTrack().RadiusX(th * 0.5);
+        TitleToggleTrack().RadiusY(th * 0.5);
+        if (TitleToggleThumb()) {
+            const double thumbSz = isOpen ? 14.0 : 12.0;
+            TitleToggleThumb().Width(thumbSz);
+            TitleToggleThumb().Height(thumbSz);
+            TitleToggleThumb().Margin({ isOpen ? 4.0 : 3.5, 0.0, isOpen ? 4.0 : 3.5, 0.0 });
+        }
+    }
     if (auto txt = NavVersionFooterText()) {
         txt.Text(W2H(isOpen ? fullVerPill : shortVerPill));
-        txt.FontSize(isOpen ? 11.0 : 9.5);
+        txt.FontSize(isOpen ? 11.0 : 9.0);
     }
 
     // Font Substitution nav tab restart-recommended badges: inline amber pill when expanded, Caution InfoBadge when compact
@@ -970,12 +1254,31 @@ void MainWindow::OnContentHostSizeChanged(IInspectable const&, SizeChangedEventA
     ApplyResponsiveLayout(args.NewSize().Width);
 }
 
-void MainWindow::ApplyWinUiCardsGridLayout(bool twoCol) {
+void MainWindow::ApplyWinUiCardsGridLayout(int cols) {
     if (!m_winUiCardsBuilt || !PanelWinUiComponentList() || !ColWinUiCardRight()) return;
     const GridLength starLen{ 1.0, GridUnitType::Star };
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
-    if (twoCol) {
+    if (cols >= 3 && ColWinUiCardThird()) {
         ColWinUiCardRight().Width(starLen);
+        ColWinUiCardThird().Width(starLen);
+        PanelWinUiComponentList().ColumnSpacing(12);
+        // Card 0 (SystemUi) spans all 3 columns cleanly; remaining 6 form 2 balanced rows of 3 (1+2x3 = 7)
+        if (m_winUiCards[0].wrapper) {
+            Grid::SetRow(m_winUiCards[0].wrapper, 0);
+            Grid::SetColumn(m_winUiCards[0].wrapper, 0);
+            Grid::SetColumnSpan(m_winUiCards[0].wrapper, 3);
+        }
+        for (size_t i = 1; i < kWinUiFontComponentCount; ++i) {
+            if (!m_winUiCards[i].wrapper) continue;
+            const int row = static_cast<int>((i - 1) / 3) + 1;
+            const int col = static_cast<int>((i - 1) % 3);
+            Grid::SetRow(m_winUiCards[i].wrapper, row);
+            Grid::SetColumn(m_winUiCards[i].wrapper, col);
+            Grid::SetColumnSpan(m_winUiCards[i].wrapper, 1);
+        }
+    } else if (cols >= 2) {
+        ColWinUiCardRight().Width(starLen);
+        if (ColWinUiCardThird()) ColWinUiCardThird().Width(zeroLen);
         PanelWinUiComponentList().ColumnSpacing(12);
         // Card 0 (SystemUi) spans both columns cleanly; remaining 6 form 3 balanced pairs (1+3x2 = 7)
         if (m_winUiCards[0].wrapper) {
@@ -993,6 +1296,7 @@ void MainWindow::ApplyWinUiCardsGridLayout(bool twoCol) {
         }
     } else {
         ColWinUiCardRight().Width(zeroLen);
+        if (ColWinUiCardThird()) ColWinUiCardThird().Width(zeroLen);
         PanelWinUiComponentList().ColumnSpacing(0);
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             if (!m_winUiCards[i].wrapper) continue;
@@ -1032,9 +1336,9 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     if (DiagContainer())      DiagContainer().Padding({ padX, 16, padX, 18 });
     if (GeneralContainer())   GeneralContainer().Padding({ padX, 16, padX, 24 });
 
-    // Live FreeType preview: side-by-side Light|Dark (162dp) on normal/wide windows, stacked Top/Bottom (260dp) when compact
+    // Live editable FreeType preview: side-by-side Light|Dark (186dp) on normal/wide windows, stacked Top/Bottom (280dp) when compact
     if (PreviewFrame()) {
-        PreviewFrame().Height((tier == 0) ? 260.0 : 162.0);
+        PreviewFrame().Height((tier == 0) ? 280.0 : 186.0);
     }
     if (NfdPreviewFrame()) {
         NfdPreviewFrame().Height((tier == 0) ? 204.0 : 124.0);
@@ -1122,11 +1426,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
             if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
-        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt() }) {
-            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt(),
+                                   InnerTabDiagUnhint(), InnerTabDiagSymbols(), InnerTabDiagOtherCache() }) {
+            if (inner) { inner.Padding({ 4, 6, 4, 8 }); inner.ColumnSpacing(3); }
         }
-        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt() }) {
-            if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
+        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt(),
+                                 LblDiagTabUnhint(), LblDiagTabSymbols(), LblDiagTabOtherCache() }) {
+            if (lbl) { lbl.FontSize(10.5); lbl.MaxLines(3); }
         }
 
         if (ColMacCharsTriggerRight() && FieldMacCharsDeadKeyMode()) {
@@ -1249,11 +1555,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
-        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt() }) {
-            if (inner) { inner.Padding({ 12, 7, 12, 9 }); inner.ColumnSpacing(7); }
+        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt(),
+                                   InnerTabDiagUnhint(), InnerTabDiagSymbols(), InnerTabDiagOtherCache() }) {
+            if (inner) { inner.Padding({ 6, 7, 6, 9 }); inner.ColumnSpacing(4); }
         }
-        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt() }) {
-            if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
+        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt(),
+                                 LblDiagTabUnhint(), LblDiagTabSymbols(), LblDiagTabOtherCache() }) {
+            if (lbl) { lbl.FontSize(11.5); lbl.MaxLines(2); }
         }
 
         if (ColMacCharsTriggerRight() && FieldMacCharsDeadKeyMode()) {
@@ -1338,23 +1646,29 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         }
     }
 
-    // Stack persistent font picker action buttons only when compact OR inside multi-column side-by-side cards:
-    //   - WinUI Card 0 (SystemUi) spans 2 cols at tier >= 3, so it only stacks on narrow windows (tier <= 1)
-    //   - WinUI Cards 1..6 are 2-col at tier >= 3 -> stack on tier <= 1 or tier >= 3
-    //   - Common Style cards are 1-col below 1360dp (tier <= 3) and 3-col ONLY at tier >= 4 -> stack on tier <= 1 or tier >= 4
-    ApplyFontSubInputRowsResponsiveLayout(tier <= 1 || tier >= 3, tier <= 1 || tier >= 4, tier <= 1);
-    ApplyWinUiCardsGridLayout(tier >= 3);
+    // Adaptive 1 / 2 / 3 column grid for BOTH Windows UI System Fonts & Common Style Fonts:
+    //   - tier <= 1 (< 680dp): 1 column
+    //   - tier 2..3 (680..1359dp): 2 columns
+    //   - tier >= 4 (>= 1360dp): 3 columns
+    const int fontSubMultiCols = (tier >= 4) ? 3 : ((tier >= 2) ? 2 : 1);
+    ApplyFontSubInputRowsResponsiveLayout(tier <= 1 || fontSubMultiCols >= 2, tier <= 1 || fontSubMultiCols >= 2, tier <= 1);
+    ApplyWinUiCardsGridLayout(fontSubMultiCols);
 
-    // Common Style 3-column grid requires ultrawide (tier >= 4: >= 1360dp -> >= 412dp per card) so cards
-    // with nested missing-character fallback panels never cramp at standard ~1040..1359dp window widths!
     if (ColCommonCol1() && ColCommonCol2() && GridCommonStyleCards()) {
-        if (tier >= 4) {
+        if (fontSubMultiCols >= 3) {
             ColCommonCol1().Width(starLen);
             ColCommonCol2().Width(starLen);
             GridCommonStyleCards().ColumnSpacing(12);
             Grid::SetRow(WrapCommonSans(),  0); Grid::SetColumn(WrapCommonSans(),  0);
             Grid::SetRow(WrapCommonSerif(), 0); Grid::SetColumn(WrapCommonSerif(), 1);
             Grid::SetRow(WrapCommonMono(),  0); Grid::SetColumn(WrapCommonMono(),  2);
+        } else if (fontSubMultiCols == 2) {
+            ColCommonCol1().Width(starLen);
+            ColCommonCol2().Width(zeroLen);
+            GridCommonStyleCards().ColumnSpacing(12);
+            Grid::SetRow(WrapCommonSans(),  0); Grid::SetColumn(WrapCommonSans(),  0);
+            Grid::SetRow(WrapCommonSerif(), 0); Grid::SetColumn(WrapCommonSerif(), 1);
+            Grid::SetRow(WrapCommonMono(),  1); Grid::SetColumn(WrapCommonMono(),  0);
         } else {
             ColCommonCol1().Width(zeroLen);
             ColCommonCol2().Width(zeroLen);
@@ -1571,16 +1885,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(FieldNfdRenderMode(), 0);    Grid::SetColumn(FieldNfdRenderMode(), 0);
             Grid::SetRow(FieldClipboardNfdMode(), 1); Grid::SetColumn(FieldClipboardNfdMode(), 0);
         }
-        if (ColNfdIndRight() && GridNfdIndControls()) {
-            ColNfdIndRight().Width(zeroLen);
-            GridNfdIndControls().ColumnSpacing(0);
-            Grid::SetRow(FieldNfdIndStyle(), 0);  Grid::SetColumn(FieldNfdIndStyle(), 0);
-            Grid::SetRow(FieldNfdIndOrient(), 1); Grid::SetColumn(FieldNfdIndOrient(), 0);
-            Grid::SetRow(CardNfdIndPos(), 2);     Grid::SetColumn(CardNfdIndPos(), 0);
-            Grid::SetRow(CardNfdIndDotSize(), 3); Grid::SetColumn(CardNfdIndDotSize(), 0);
-            Grid::SetRow(CardNfdIndAlpha(), 4);   Grid::SetColumn(CardNfdIndAlpha(), 0);
-            Grid::SetRow(CardNfdIndInherit(), 5); Grid::SetColumn(CardNfdIndInherit(), 0);
-        }
         if (ColNfdTestRight() && GridNfdTestEditors()) {
             ColNfdTestRight().Width(zeroLen);
             GridNfdTestEditors().ColumnSpacing(0);
@@ -1610,16 +1914,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(FieldNfdRenderMode(), 0);    Grid::SetColumn(FieldNfdRenderMode(), 0);
             Grid::SetRow(FieldClipboardNfdMode(), 0); Grid::SetColumn(FieldClipboardNfdMode(), 1);
         }
-        if (ColNfdIndRight() && GridNfdIndControls()) {
-            ColNfdIndRight().Width(starLen);
-            GridNfdIndControls().ColumnSpacing(16);
-            Grid::SetRow(FieldNfdIndStyle(), 0);  Grid::SetColumn(FieldNfdIndStyle(), 0);
-            Grid::SetRow(FieldNfdIndOrient(), 0); Grid::SetColumn(FieldNfdIndOrient(), 1);
-            Grid::SetRow(CardNfdIndPos(), 1);     Grid::SetColumn(CardNfdIndPos(), 0);
-            Grid::SetRow(CardNfdIndDotSize(), 1); Grid::SetColumn(CardNfdIndDotSize(), 1);
-            Grid::SetRow(CardNfdIndAlpha(), 2);   Grid::SetColumn(CardNfdIndAlpha(), 0);
-            Grid::SetRow(CardNfdIndInherit(), 2); Grid::SetColumn(CardNfdIndInherit(), 1);
-        }
         if (ColNfdTestRight() && GridNfdTestEditors()) {
             ColNfdTestRight().Width(starLen);
             GridNfdTestEditors().ColumnSpacing(14);
@@ -1640,9 +1934,16 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
 }
 
 void MainWindow::ShowAndNavigate(UiNavPage page) {
-    // Re-lock Optical Fine-Tuning whenever the Settings window is freshly opened/re-shown!
+    // Re-lock & collapse Fine-Tuning whenever the Settings window is freshly opened/re-shown!
     if (!AppWindow().IsVisible() && !GetLaunchConfig().demoUnlockTuning) {
         SetOpticalTuningEditUnlocked(false);
+        if (BodyTuning()) {
+            BodyTuning().Visibility(Visibility::Collapsed);
+            if (ChevronTuning()) ChevronTuning().Glyph(L"\xE70D");
+            for (auto& c : m_collapsibleCards) {
+                if (c.body == BodyTuning()) { c.expanded = false; break; }
+            }
+        }
     }
 
     RefreshDiagFailureStatus(false);
@@ -1728,6 +2029,8 @@ void MainWindow::DismissAllOpenDropdowns() {
 void MainWindow::InstallDropdownDismissGuards() {
     // 1. Register every static XAML ComboBox so its popup stays strictly inside Settings window
     //    bounds (ShouldConstrainToRootBounds) and auto-closes whenever the user scrolls or moves/resizes.
+    RegisterManagedComboBox(ComboPreviewFont());
+    RegisterManagedComboBox(ComboPreviewSize());
     RegisterManagedComboBox(ComboPreset());
     RegisterManagedComboBox(ComboPixelMode());
     RegisterManagedComboBox(ComboHinting());
@@ -1736,8 +2039,6 @@ void MainWindow::InstallDropdownDismissGuards() {
     RegisterManagedComboBox(ComboChromiumBoost());
     RegisterManagedComboBox(ComboNfdRenderMode());
     RegisterManagedComboBox(ComboClipboardNfdMode());
-    RegisterManagedComboBox(ComboNfdIndStyle());
-    RegisterManagedComboBox(ComboNfdIndOrient());
     RegisterManagedComboBox(ComboMacCharsTrigger());
     RegisterManagedComboBox(ComboMacCharsDeadKeyMode());
     RegisterManagedComboBox(ComboMacGoogleDocsPngSize());
@@ -1861,6 +2162,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         if (m_renderingActiveTab == 0) {
             UpdateOpticalTuningLockUi();
             RefreshLivePreviewBitmap(false);
+            RefreshAppAaStatusList(false);
         } else {
             ReloadUserExclusionsFromDisk(false);
             SyncCompatExclusionsFromBackend(false);
@@ -1933,9 +2235,10 @@ void MainWindow::SelectPage(UiNavPage page) {
         }
         RefreshDiagFailureStatus(false);
         UpdateDiagTabChrome();
-        if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-        if (PanelDiagPerfTab()) PanelDiagPerfTab().Visibility(m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
-        if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagLogsTab())  PanelDiagLogsTab().Visibility (m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagPerfTab())  PanelDiagPerfTab().Visibility (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagEbdtTab())  PanelDiagEbdtTab().Visibility (m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagCacheTab()) PanelDiagCacheTab().Visibility(m_diagActiveTab >= 3 ? Visibility::Visible : Visibility::Collapsed);
         UpdateDiagEmbeddedPaneHeights();
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
@@ -1943,12 +2246,18 @@ void MainWindow::SelectPage(UiNavPage page) {
             ApplyDiagSplitLayout();
         } else if (m_diagActiveTab == 1) {
             StartPerfMonitorIfVisible();
-        } else {
+        } else if (m_diagActiveTab == 2) {
             StopPerfMonitorTimer();
             if (!Backend().ebdtSummaryLoaded) {
                 RefreshEbdtMirrorStatus(true, false);
             }
             PopulateEbdtList();
+        } else {
+            StopPerfMonitorTimer();
+            const SaeotCacheKind kind = (m_diagActiveTab == 3) ? SaeotCacheKind::UnhintMirror
+                                      : (m_diagActiveTab == 4) ? SaeotCacheKind::SymbolFonts
+                                                               : SaeotCacheKind::IconsAndOther;
+            PopulateGenericCacheTab(kind);
         }
     } else if (page == UiNavPage::General) {
         RefreshTermsAndAbout();
@@ -2048,6 +2357,9 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     UpdateOpticalTuningLockUi();
     UpdateNfdPreviewUi();
+    if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 0) {
+        RefreshAppAaStatusList(false);
+    }
     UpdateRenderingTabChrome();
     UpdateDiagTabChrome();
     UpdateDiagSplitterVisual();
@@ -2094,8 +2406,10 @@ void MainWindow::ApplyTheme(bool isDark) {
         } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
-        } else {
+        } else if (m_diagActiveTab == 2) {
             PopulateEbdtList();
+        } else {
+            PopulateGenericCacheTab(m_genericCacheKind);
         }
     }
     if (m_currentPage == UiNavPage::General) {
@@ -2403,6 +2717,39 @@ void MainWindow::RefreshLocalization() {
     }
     UpdateCompatSummaryAndBadge();
 
+    // Unified page titles & descriptions (macOS Keyboard Input typography)
+    if (LblRendPageTitle())    LblRendPageTitle().Text   (W2H(i18n::Tr("gui.nav.rendering")));
+    if (LblRendPageDesc())     LblRendPageDesc().Text    (W2H(i18n::Tr("gui.page.rendering.desc")));
+    if (LblFontSubPageTitle()) LblFontSubPageTitle().Text(W2H(i18n::Tr("gui.nav.fontsub")));
+    if (LblFontSubPageDesc())  LblFontSubPageDesc().Text (W2H(i18n::Tr("gui.page.fontsub.desc")));
+    if (LblDiagPageTitle())    LblDiagPageTitle().Text   (W2H(i18n::Tr("gui.nav.diag")));
+    if (LblDiagPageDesc())     LblDiagPageDesc().Text    (W2H(i18n::Tr("gui.page.diag.desc")));
+    if (LblGenPageTitle())     LblGenPageTitle().Text    (W2H(i18n::Tr("gui.nav.general")));
+    if (LblGenPageDesc())      LblGenPageDesc().Text     (W2H(i18n::Tr("gui.page.general.desc")));
+
+    // Collapsible card header tooltips
+    const std::wstring collapseTip = i18n::Tr("gui.card.toggle_tip");
+    for (auto const& c : m_collapsibleCards) {
+        if (c.btn) ToolTipService::SetToolTip(c.btn, box_value(W2H(collapseTip)));
+    }
+
+    // Editable Live Preview controls localization
+    if (ComboPreviewFont() && ComboPreviewFont().Items().Size() > 0) {
+        const int savedSel = ComboPreviewFont().SelectedIndex();
+        ComboPreviewFont().Items().SetAt(0, box_value(W2H(i18n::Tr("gui.preview.font_default"))));
+        ComboPreviewFont().SelectedIndex(savedSel >= 0 ? savedSel : 0);
+        ToolTipService::SetToolTip(ComboPreviewFont(), box_value(W2H(i18n::Tr("gui.preview.font_lbl"))));
+    }
+    if (ComboPreviewSize()) {
+        ToolTipService::SetToolTip(ComboPreviewSize(), box_value(W2H(i18n::Tr("gui.preview.size_lbl"))));
+    }
+    if (TogglePreviewBold())      ToolTipService::SetToolTip(TogglePreviewBold(),      box_value(W2H(i18n::Tr("gui.preview.bold_tip"))));
+    if (TogglePreviewItalic())    ToolTipService::SetToolTip(TogglePreviewItalic(),    box_value(W2H(i18n::Tr("gui.preview.italic_tip"))));
+    if (TogglePreviewUnderline()) ToolTipService::SetToolTip(TogglePreviewUnderline(), box_value(W2H(i18n::Tr("gui.preview.underline_tip"))));
+    if (TogglePreviewStrike())    ToolTipService::SetToolTip(TogglePreviewStrike(),    box_value(W2H(i18n::Tr("gui.preview.strike_tip"))));
+    if (BtnPreviewResetText())    SetButtonLabel(BtnPreviewResetText(), i18n::Tr("gui.preview.reset_text"));
+    if (TxtPreviewText())         TxtPreviewText().PlaceholderText(W2H(i18n::Tr("gui.preview.edit_ph")));
+
     LblPreviewHeading().Text  (W2H(i18n::Tr("gui.sec.preview")));
     LblSectionRendering().Text(W2H(i18n::Tr("gui.sec.rendering")));
     LblSectionTuning().Text   (W2H(i18n::Tr("gui.sec.tuning")));
@@ -2441,13 +2788,6 @@ void MainWindow::RefreshLocalization() {
     if (LblFootnoteNfdRender())    LblFootnoteNfdRender().Text(W2H(i18n::Tr("gui.footnote.nfd_render")));
     if (LblClipboardNfdMode())     LblClipboardNfdMode().Text(W2H(i18n::Tr("gui.lbl.nfd_clip")));
     if (LblFootnoteClipboardNfd()) LblFootnoteClipboardNfd().Text(W2H(i18n::Tr("gui.footnote.nfd_clip")));
-    if (LblNfdIndHeader())         LblNfdIndHeader().Text(W2H(i18n::Tr("gui.nfd.ind.header")));
-    if (LblNfdIndStyle())          LblNfdIndStyle().Text(W2H(i18n::Tr("gui.nfd.ind.style")));
-    if (LblNfdIndOrient())         LblNfdIndOrient().Text(W2H(i18n::Tr("gui.nfd.ind.orient")));
-    if (LblNfdIndDotSize())        LblNfdIndDotSize().Text(W2H(i18n::Tr("gui.nfd.ind.dot_size")));
-    if (LblNfdIndAlpha())          LblNfdIndAlpha().Text(W2H(i18n::Tr("gui.nfd.ind.alpha")));
-    if (ToggleNfdIndInheritAlpha()) SetToggleHeader(ToggleNfdIndInheritAlpha(), i18n::Tr("gui.nfd.ind.inherit_alpha"));
-    if (LblNfdIndInheritDesc())    LblNfdIndInheritDesc().Text(W2H(i18n::Tr("gui.nfd.ind.inherit_desc")));
     if (LblNfdPreviewCaption())    LblNfdPreviewCaption().Text(W2H(i18n::Tr("gui.nfd.preview.caption")));
     if (LblNfdTestHeader())        LblNfdTestHeader().Text(W2H(i18n::Tr("gui.nfd.test.header")));
     if (LblNfdTestDesc())          LblNfdTestDesc().Text(W2H(i18n::Tr("gui.nfd.test.desc")));
@@ -2459,6 +2799,16 @@ void MainWindow::RefreshLocalization() {
     if (BtnNfdSampleJa())          SetButtonLabel(BtnNfdSampleJa(), i18n::Tr("gui.nfd.test.sample_ja"));
     if (BtnNfdSampleEu())          SetButtonLabel(BtnNfdSampleEu(), i18n::Tr("gui.nfd.test.sample_eu"));
     if (BtnNfdSampleMix())         SetButtonLabel(BtnNfdSampleMix(), i18n::Tr("gui.nfd.test.sample_mix"));
+
+    // Per-App Antialiasing (Grayscale) section localization
+    if (LblSectionAppAa())         LblSectionAppAa().Text(W2H(i18n::Tr("gui.sec.app_aa")));
+    if (LblAppAaDesc())            LblAppAaDesc().Text(W2H(i18n::Tr("gui.app_aa.desc")));
+    if (BtnAppAaSwitchAll())       SetButtonLabel(BtnAppAaSwitchAll(), i18n::Tr("gui.app_aa.btn_all_gray"));
+    if (BtnAppAaRevertAll())       SetButtonLabel(BtnAppAaRevertAll(), i18n::Tr("gui.app_aa.btn_all_revert"));
+    if (BtnAppAaRefresh())         SetButtonLabel(BtnAppAaRefresh(),   i18n::Tr("gui.app_aa.btn_refresh"));
+    if (LblAppAaEmpty())           LblAppAaEmpty().Text(W2H(i18n::Tr("gui.app_aa.empty")));
+    if (LblAppAaFootnote())        LblAppAaFootnote().Text(W2H(i18n::Tr("gui.app_aa.footnote")));
+    if (m_appAaScanned)            RefreshAppAaStatusList(false);
 
     SetButtonLabel(BtnApply(),     i18n::Tr("gui.btn.apply"));
     SetButtonLabel(BtnReset(),     i18n::Tr("gui.btn.reset"));
@@ -2519,18 +2869,6 @@ void MainWindow::RefreshLocalization() {
             i18n::Tr("nfd.clip.off"),
             i18n::Tr("nfd.clip.notify"),
             i18n::Tr("nfd.clip.auto")
-        });
-    }
-    if (ComboNfdIndStyle()) {
-        refillCombo(ComboNfdIndStyle(), {
-            i18n::Tr("gui.nfd.ind.style_line"),
-            i18n::Tr("gui.nfd.ind.style_box")
-        });
-    }
-    if (ComboNfdIndOrient()) {
-        refillCombo(ComboNfdIndOrient(), {
-            i18n::Tr("gui.nfd.ind.orient_horz"),
-            i18n::Tr("gui.nfd.ind.orient_vert")
         });
     }
     refillCombo(ComboUpdateChannel(), {
@@ -2674,7 +3012,6 @@ void MainWindow::RefreshLocalization() {
     RefreshFontSubPriorityAndPreviews();
 
     // Page 1C macOS Keyboard Input labels (Top Tabs: Special Chars | Subword | Compatibility)
-    m_macIsKr103106 = IsKorean103106Keyboard();
     if (LblMacInputPageTitle()) LblMacInputPageTitle().Text(W2H(i18n::Tr("gui.macinput.page_title")));
     if (LblMacInputExpDesc())   LblMacInputExpDesc().Text(W2H(i18n::Tr("gui.macinput.exp_desc")));
     if (LblMacInputTabCompat()) LblMacInputTabCompat().Text(W2H(i18n::Tr("gui.macinput.top.compat")));
@@ -2732,7 +3069,6 @@ void MainWindow::RefreshLocalization() {
     LblMacCharsDesc().Text       (W2H(i18n::Tr("gui.macinput.chars.desc")));
     LblMacCharsTrigger().Text    (W2H(i18n::Tr("gui.macinput.chars.trigger_lbl")));
     if (LblMacCharsDeadKeyMode()) LblMacCharsDeadKeyMode().Text(W2H(i18n::Tr("gui.macinput.chars.deadkey_lbl")));
-    LblMacCharsKbDetect().Text   (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.chars.kb_badge_kr106" : "gui.macinput.chars.kb_badge_std")));
     if (LblMacCharsCapsAdvantage()) LblMacCharsCapsAdvantage().Text(W2H(i18n::Tr("gui.macinput.chars.capslock_note")));
     LblMacGoogleDocsPngTitle().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_title")));
     if (LblMacGoogleDocsExpBadge()) LblMacGoogleDocsExpBadge().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_exp_badge")));
@@ -2756,7 +3092,6 @@ void MainWindow::RefreshLocalization() {
     LblMacSubwordTitle().Text       (W2H(i18n::Tr("gui.macinput.subword.title")));
     LblMacSubwordDesc().Text        (W2H(i18n::Tr("gui.macinput.subword.desc")));
     LblMacSubwordTrigger().Text     (W2H(i18n::Tr("gui.macinput.subword.trigger_lbl")));
-    LblMacSubwordKbDetect().Text    (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.kb_badge_kr106" : "gui.macinput.kb_badge_std")));
     if (LblMacSubwordCapsAdvantage()) LblMacSubwordCapsAdvantage().Text(W2H(i18n::Tr("gui.macinput.capslock_advantage")));
     if (LblMacSubwordIdeSyncNote())   LblMacSubwordIdeSyncNote().Text(W2H(i18n::Tr("gui.macinput.subword.ide_sync_note")));
     LblMacSubwordFallback().Text    (W2H(i18n::Tr("gui.macinput.subword.fallback_lbl")));
@@ -2814,13 +3149,12 @@ void MainWindow::RefreshLocalization() {
         });
     }
     refillCombo(ComboMacSubwordTrigger(), {
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CapsLock, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::Auto, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::LeftAlt, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightAlt, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::BothAlt, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightCtrl, m_macIsKr103106),
-        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CtrlAlt, m_macIsKr103106),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CapsLock),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::LeftAlt),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightAlt),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::BothAlt),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightCtrl),
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CtrlAlt),
     });
     refillCombo(ComboMacSubwordFallback(), {
         MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode::FallbackCtrlWord),
@@ -2905,13 +3239,29 @@ void MainWindow::RefreshLocalization() {
     ColEbdtVerify().Text    (W2H(i18n::Tr("gui.ebdt.col_verify")));
     LblEbdtDetailHdr().Text (W2H(i18n::Tr("gui.ebdt.detail_hdr")));
 
-    // Page 3 Diag labels (Connected Sub-Tabs: Logs | Performance | EBDT Mirror Cache)
-    if (LblDiagTabLogs()) LblDiagTabLogs().Text(W2H(i18n::Tr("gui.diag.tab.logs")));
-    if (LblDiagTabPerf()) LblDiagTabPerf().Text(W2H(i18n::Tr("gui.diag.tab.perf")));
-    if (LblDiagTabEbdt()) LblDiagTabEbdt().Text(W2H(i18n::Tr("gui.nav.ebdt")));
-    if (BtnDiagTabLogs()) ToolTipService::SetToolTip(BtnDiagTabLogs(), box_value(W2H(i18n::Tr("gui.diag.tab.logs"))));
-    if (BtnDiagTabPerf()) ToolTipService::SetToolTip(BtnDiagTabPerf(), box_value(W2H(i18n::Tr("gui.diag.tab.perf"))));
-    if (BtnDiagTabEbdt()) ToolTipService::SetToolTip(BtnDiagTabEbdt(), box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
+    // Page 3 Diag labels (Connected Sub-Tabs: Logs | Performance | EBDT | Unhinted | Symbol Fonts | Other Caches)
+    if (LblDiagTabLogs())       LblDiagTabLogs().Text      (W2H(i18n::Tr("gui.diag.tab.logs")));
+    if (LblDiagTabPerf())       LblDiagTabPerf().Text      (W2H(i18n::Tr("gui.diag.tab.perf")));
+    if (LblDiagTabEbdt())       LblDiagTabEbdt().Text      (W2H(i18n::Tr("gui.nav.ebdt")));
+    if (LblDiagTabUnhint())     LblDiagTabUnhint().Text    (W2H(i18n::Tr("gui.diag.tab.unhint")));
+    if (LblDiagTabSymbols())    LblDiagTabSymbols().Text   (W2H(i18n::Tr("gui.diag.tab.symbols")));
+    if (LblDiagTabOtherCache()) LblDiagTabOtherCache().Text(W2H(i18n::Tr("gui.diag.tab.other_cache")));
+    if (BtnDiagTabLogs())       ToolTipService::SetToolTip(BtnDiagTabLogs(),       box_value(W2H(i18n::Tr("gui.diag.tab.logs"))));
+    if (BtnDiagTabPerf())       ToolTipService::SetToolTip(BtnDiagTabPerf(),       box_value(W2H(i18n::Tr("gui.diag.tab.perf"))));
+    if (BtnDiagTabEbdt())       ToolTipService::SetToolTip(BtnDiagTabEbdt(),       box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
+    if (BtnDiagTabUnhint())     ToolTipService::SetToolTip(BtnDiagTabUnhint(),     box_value(W2H(i18n::Tr("gui.diag.tab.unhint"))));
+    if (BtnDiagTabSymbols())    ToolTipService::SetToolTip(BtnDiagTabSymbols(),    box_value(W2H(i18n::Tr("gui.diag.tab.symbols"))));
+    if (BtnDiagTabOtherCache()) ToolTipService::SetToolTip(BtnDiagTabOtherCache(), box_value(W2H(i18n::Tr("gui.diag.tab.other_cache"))));
+    if (BtnCacheRefresh())      SetButtonLabel(BtnCacheRefresh(), i18n::Tr("gui.cache.btn.refresh"));
+    if (BtnCacheOpenDir())      SetButtonLabel(BtnCacheOpenDir(), i18n::Tr("gui.cache.btn.open_dir"));
+    if (BtnCacheClear())        SetButtonLabel(BtnCacheClear(),   i18n::Tr("gui.cache.btn.clear"));
+    if (ColCacheCategory())     ColCacheCategory().Text   (W2H(i18n::Tr("gui.cache.col.category")));
+    if (ColCacheName())         ColCacheName().Text       (W2H(i18n::Tr("gui.cache.col.name")));
+    if (ColCacheSize())         ColCacheSize().Text       (W2H(i18n::Tr("gui.cache.col.size")));
+    if (ColCacheModified())     ColCacheModified().Text   (W2H(i18n::Tr("gui.cache.col.modified")));
+    if (ColCachePath())         ColCachePath().Text       (W2H(i18n::Tr("gui.cache.col.path")));
+    if (LblGenericCacheEmpty()) LblGenericCacheEmpty().Text(W2H(i18n::Tr("gui.cache.empty")));
+    if (LblCacheDetailHdr())    LblCacheDetailHdr().Text  (W2H(i18n::Tr("gui.ebdt.detail_hdr")));
     if (LblPerfBannerTitle()) LblPerfBannerTitle().Text(W2H(i18n::Tr("gui.perf.banner.title")));
     if (LblPerfBannerSub())   LblPerfBannerSub().Text  (W2H(i18n::Tr("gui.perf.banner.sub")));
     if (BtnPerfRefreshNow())  SetButtonLabel(BtnPerfRefreshNow(), i18n::Tr("gui.perf.btn.refresh"));
@@ -3035,8 +3385,10 @@ void MainWindow::RefreshLocalization() {
         } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
-        } else {
+        } else if (m_diagActiveTab == 2) {
             PopulateEbdtList();
+        } else {
+            PopulateGenericCacheTab(m_genericCacheKind);
         }
     }
     if (m_currentPage == UiNavPage::General) {
@@ -3083,8 +3435,10 @@ void MainWindow::RefreshFromBackend() {
         } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
-        } else {
+        } else if (m_diagActiveTab == 2) {
             PopulateEbdtList();
+        } else {
+            PopulateGenericCacheTab(m_genericCacheKind);
         }
     }
     if (m_currentPage == UiNavPage::General) {
@@ -3109,27 +3463,6 @@ void MainWindow::SyncControlsFromEditingConfig() {
     }
     if (ComboClipboardNfdMode()) {
         ComboClipboardNfdMode().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.clipboardNfdMode), 2u)));
-    }
-    {
-        const SaeotNfdIndicatorConfig ind = ClampNfdIndicatorConfig(gen.nfdIndicator);
-        if (ComboNfdIndStyle()) {
-            ComboNfdIndStyle().SelectedIndex(ind.style == kNfdIndicatorBox ? 1 : 0);
-        }
-        if (ComboNfdIndOrient()) {
-            ComboNfdIndOrient().SelectedIndex(ind.orientation == kNfdLineVertical ? 1 : 0);
-        }
-        if (SliderNfdIndPos()) {
-            SliderNfdIndPos().Value(ind.orientation == kNfdLineVertical ? ind.vertPosPct : ind.horzPosPct);
-        }
-        if (SliderNfdIndDotSize()) {
-            SliderNfdIndDotSize().Value(ind.dotSizePx);
-        }
-        if (SliderNfdIndAlpha()) {
-            SliderNfdIndAlpha().Value(ind.alpha);
-        }
-        if (ToggleNfdIndInheritAlpha()) {
-            ToggleNfdIndInheritAlpha().IsOn(ind.inheritAlpha);
-        }
     }
     InitNfdBidirectionalTestIfNeeded();
     ComboUpdateChannel().SelectedIndex(gen.updateChannel == kUpdateChannelBeta ? 1 : 0);
@@ -3282,6 +3615,9 @@ void MainWindow::RefreshHeroAndBadges() {
             }
         }
         const std::wstring privTip = i18n::Tr(isAdmin ? "gui.priv.admin_tip" : "gui.priv.user_tip");
+        if (LblNavPrivState()) {
+            LblNavPrivState().Text(W2H(i18n::Tr(isAdmin ? "tray.priv.admin" : "tray.priv.user")));
+        }
         ToolTipService::SetToolTip(TitlePrivPill(), box_value(W2H(privTip)));
         winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(TitlePrivPill(), W2H(privTip));
     }
@@ -3373,7 +3709,7 @@ void MainWindow::RefreshLivePreviewBitmap(bool forceRedraw) {
     double logicalW = PreviewFrame().ActualWidth();
     double logicalH = PreviewFrame().ActualHeight();
     if (logicalW < 200.0) logicalW = 760.0;
-    if (logicalH < 80.0)  logicalH = 162.0;
+    if (logicalH < 80.0)  logicalH = 186.0;
 
     float scale = 1.0f;
     if (auto xr = RootGrid().XamlRoot()) {
@@ -3385,7 +3721,7 @@ void MainWindow::RefreshLivePreviewBitmap(bool forceRedraw) {
     if (scale < 0.75f) scale = 1.0f;
 
     const int pxW = std::clamp(static_cast<int>(std::lround(logicalW * scale)), 320, 3840);
-    const int pxH = std::clamp(static_cast<int>(std::lround(logicalH * scale)), 120, 800);
+    const int pxH = std::clamp(static_cast<int>(std::lround(logicalH * scale)), 120, 900);
 
     if (!forceRedraw && pxW == m_lastPrevW && pxH == m_lastPrevH && std::fabs(scale - m_lastPrevScale) < 0.01f) {
         return;
@@ -3395,7 +3731,10 @@ void MainWindow::RefreshLivePreviewBitmap(bool forceRedraw) {
     m_lastPrevH = pxH;
     m_lastPrevScale = scale;
 
-    RenderSplitPreviewBGRA(pxW, pxH, scale, m_previewBgra);
+    if (!m_previewControlsInited) {
+        m_previewOpts.text = GetDefaultLivePreviewText();
+    }
+    RenderSplitPreviewBGRA(pxW, pxH, scale, m_previewOpts, m_previewBgra);
 
     WriteableBitmap bmp(pxW, pxH);
     auto pixelBuf = bmp.PixelBuffer();
@@ -3669,50 +4008,6 @@ void MainWindow::UpdateNfdPreviewUi() {
     if (!LblNfdPreviewNote()) return;
 
     const SaeotNfdRenderMode mode = Backend().generalSettings.nfdRenderMode;
-    const SaeotNfdIndicatorConfig ind = ClampNfdIndicatorConfig(Backend().generalSettings.nfdIndicator);
-    const bool dottedActive = (mode == kNfdRenderNfcDotted);
-    const bool isBox        = (ind.style == kNfdIndicatorBox);
-    const bool isVert       = (!isBox && ind.orientation == kNfdLineVertical);
-
-    if (BorderNfdIndicatorConfig()) {
-        BorderNfdIndicatorConfig().Opacity(dottedActive ? 1.0 : 0.48);
-    }
-    if (ComboNfdIndStyle())        ComboNfdIndStyle().IsEnabled(dottedActive);
-    if (ComboNfdIndOrient())       ComboNfdIndOrient().IsEnabled(dottedActive && !isBox);
-    if (FieldNfdIndOrient())       FieldNfdIndOrient().Opacity((dottedActive && !isBox) ? 1.0 : 0.45);
-    if (SliderNfdIndPos())         SliderNfdIndPos().IsEnabled(dottedActive && !isBox);
-    if (CardNfdIndPos())           CardNfdIndPos().Opacity((dottedActive && !isBox) ? 1.0 : 0.45);
-    if (SliderNfdIndDotSize())     SliderNfdIndDotSize().IsEnabled(dottedActive);
-    if (SliderNfdIndAlpha())       SliderNfdIndAlpha().IsEnabled(dottedActive);
-    if (ToggleNfdIndInheritAlpha()) ToggleNfdIndInheritAlpha().IsEnabled(dottedActive);
-
-    const uint8_t posPct = isVert ? ind.vertPosPct : ind.horzPosPct;
-    if (LblNfdIndPos()) {
-        LblNfdIndPos().Text(W2H(i18n::Tr(isVert ? "gui.nfd.ind.pos_vert" : "gui.nfd.ind.pos_horz")));
-    }
-    if (LblNfdIndPosMin()) {
-        LblNfdIndPosMin().Text(W2H(i18n::Tr(isVert ? "gui.nfd.ind.pos_left" : "gui.nfd.ind.pos_top")));
-    }
-    if (LblNfdIndPosMax()) {
-        LblNfdIndPosMax().Text(W2H(i18n::Tr(isVert ? "gui.nfd.ind.pos_right" : "gui.nfd.ind.pos_bottom")));
-    }
-    if (LblNfdIndPosVal()) {
-        wchar_t buf[24]{};
-        swprintf_s(buf, L"%u%%", static_cast<unsigned>(posPct));
-        LblNfdIndPosVal().Text(buf);
-    }
-    if (LblNfdIndDotSizeVal()) {
-        wchar_t buf[24]{};
-        swprintf_s(buf, L"%u px", static_cast<unsigned>(ind.dotSizePx));
-        LblNfdIndDotSizeVal().Text(buf);
-    }
-    if (LblNfdIndAlphaVal()) {
-        const unsigned pct = static_cast<unsigned>(std::lround(static_cast<double>(ind.alpha) * 100.0 / 255.0));
-        wchar_t buf[32]{};
-        swprintf_s(buf, L"%u (%u%%)", static_cast<unsigned>(ind.alpha), pct);
-        LblNfdIndAlphaVal().Text(buf);
-    }
-
     if (mode == kNfdRenderOff) {
         LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_off")));
     } else if (mode == kNfdRenderNfcOnly) {
@@ -3753,66 +4048,6 @@ void MainWindow::OnClipboardNfdModeChanged(IInspectable const&, SelectionChanged
     int idx = ComboClipboardNfdMode().SelectedIndex();
     if (idx < 0 || idx > 2) return;
     ActionChangeClipboardNfdMode(static_cast<SaeotClipboardNfdMode>(idx));
-}
-
-void MainWindow::OnNfdIndStyleChanged(IInspectable const&, SelectionChangedEventArgs const&) {
-    if (m_syncingUi || !ComboNfdIndStyle()) return;
-    const int idx = ComboNfdIndStyle().SelectedIndex();
-    if (idx < 0 || idx > 1) return;
-    if (m_nfdIndCommitTimer) m_nfdIndCommitTimer.Stop();
-    SaeotNfdIndicatorConfig cfg = ClampNfdIndicatorConfig(Backend().generalSettings.nfdIndicator);
-    cfg.style = (idx == 1) ? kNfdIndicatorBox : kNfdIndicatorLine;
-    ActionChangeNfdIndicatorConfig(cfg, /*broadcastRefresh=*/true);
-    UpdateNfdPreviewUi();
-}
-
-void MainWindow::OnNfdIndOrientChanged(IInspectable const&, SelectionChangedEventArgs const&) {
-    if (m_syncingUi || !ComboNfdIndOrient()) return;
-    const int idx = ComboNfdIndOrient().SelectedIndex();
-    if (idx < 0 || idx > 1) return;
-    if (m_nfdIndCommitTimer) m_nfdIndCommitTimer.Stop();
-    SaeotNfdIndicatorConfig cfg = ClampNfdIndicatorConfig(Backend().generalSettings.nfdIndicator);
-    cfg.orientation = (idx == 1) ? kNfdLineVertical : kNfdLineHorizontal;
-    m_syncingUi = true;
-    if (SliderNfdIndPos()) {
-        SliderNfdIndPos().Value(cfg.orientation == kNfdLineVertical ? cfg.vertPosPct : cfg.horzPosPct);
-    }
-    m_syncingUi = false;
-    ActionChangeNfdIndicatorConfig(cfg, /*broadcastRefresh=*/true);
-    UpdateNfdPreviewUi();
-}
-
-void MainWindow::OnNfdIndSliderChanged(IInspectable const&, RangeBaseValueChangedEventArgs const&) {
-    if (m_syncingUi || !SliderNfdIndPos() || !SliderNfdIndDotSize() || !SliderNfdIndAlpha()) return;
-    SaeotNfdIndicatorConfig cfg = ClampNfdIndicatorConfig(Backend().generalSettings.nfdIndicator);
-    const uint8_t posVal = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(SliderNfdIndPos().Value())), 0, 100));
-    if (cfg.orientation == kNfdLineVertical) {
-        cfg.vertPosPct = posVal;
-    } else {
-        cfg.horzPosPct = posVal;
-    }
-    cfg.dotSizePx = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(SliderNfdIndDotSize().Value())), 1, 6));
-    cfg.alpha     = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(SliderNfdIndAlpha().Value())), 0, 255));
-
-    // Update live state & shared IPC immediately (lock-free), debounce disk INI + WM_SETTINGCHANGE broadcast
-    Backend().generalSettings.nfdIndicator = cfg;
-    if (Backend().shared.IsValid() && !Backend().shared.IsReadOnly()) {
-        Backend().shared.SetNfdIndicatorConfig(cfg);
-    }
-    UpdateNfdPreviewUi();
-    if (m_nfdIndCommitTimer) {
-        m_nfdIndCommitTimer.Stop();
-        m_nfdIndCommitTimer.Start();
-    }
-}
-
-void MainWindow::OnNfdIndInheritAlphaToggled(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi || !ToggleNfdIndInheritAlpha()) return;
-    if (m_nfdIndCommitTimer) m_nfdIndCommitTimer.Stop();
-    SaeotNfdIndicatorConfig cfg = ClampNfdIndicatorConfig(Backend().generalSettings.nfdIndicator);
-    cfg.inheritAlpha = ToggleNfdIndInheritAlpha().IsOn();
-    ActionChangeNfdIndicatorConfig(cfg, /*broadcastRefresh=*/true);
-    UpdateNfdPreviewUi();
 }
 
 void MainWindow::OnNfdTestNfcTextChanged(IInspectable const&, TextChangedEventArgs const&) {
@@ -3875,6 +4110,221 @@ void MainWindow::OnNfdSamplePresetClick(IInspectable const& sender, RoutedEventA
     TxtNfdTestNfd().Text(W2H(nfdText));
     m_syncingNfdTest = false;
     UpdateNfdTestMetadataAndPreview(nfcText, nfdText);
+}
+
+void MainWindow::ShowAppAaFeedback(const std::wstring& msg, const wchar_t* tone) {
+    if (!BorderAppAaFeedback() || !LblAppAaFeedback()) return;
+    if (msg.empty()) {
+        BorderAppAaFeedback().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const ToneBrushes tb = GetToneBrushes(tone, Backend().uiDarkMode);
+    BorderAppAaFeedback().Background(tb.bg);
+    BorderAppAaFeedback().BorderBrush(tb.border);
+    LblAppAaFeedback().Foreground(tb.title);
+    LblAppAaFeedback().Text(W2H(msg));
+    BorderAppAaFeedback().Visibility(Visibility::Visible);
+}
+
+void MainWindow::RefreshAppAaStatusList(bool rescan) {
+    if (!PanelAppAaRows()) return;
+    if (rescan || !m_appAaScanned) {
+        m_appAaEntries = DiscoverAppAaStatuses();
+        m_appAaScanned = true;
+    }
+
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush rowBg     = dark ? MakeBrush(32, 34, 40)     : MakeBrush(248, 250, 252);
+    const SolidColorBrush rowBorder = dark ? MakeBrush(56, 60, 70)     : MakeBrush(226, 232, 240);
+    const SolidColorBrush mutedFg   = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
+
+    size_t grayCount = 0;
+    size_t nonGrayCount = 0;
+    size_t modifiedCount = 0;
+    for (const auto& e : m_appAaEntries) {
+        if (e.currentMode == AppAaMode::Grayscale) ++grayCount;
+        else ++nonGrayCount;
+        if (!(e.currentMode == AppAaMode::Subpixel && e.isImplicitDefault)) ++modifiedCount;
+    }
+
+    if (BadgeAppAaSummary() && LblAppAaSummary()) {
+        const ToneBrushes& sumTb = m_appAaEntries.empty()
+            ? slateTb
+            : ((grayCount == m_appAaEntries.size()) ? emeraldTb : amberTb);
+        BadgeAppAaSummary().Background(sumTb.bg);
+        BadgeAppAaSummary().BorderBrush(sumTb.border);
+        LblAppAaSummary().Foreground(sumTb.title);
+        LblAppAaSummary().Text(W2H(i18n::TrFmt("gui.app_aa.summary_fmt",
+            m_appAaEntries.size(), grayCount, m_appAaEntries.size())));
+    }
+    if (BtnAppAaSwitchAll()) BtnAppAaSwitchAll().IsEnabled(nonGrayCount > 0);
+    if (BtnAppAaRevertAll()) BtnAppAaRevertAll().IsEnabled(modifiedCount > 0);
+
+    PanelAppAaRows().Children().Clear();
+    if (m_appAaEntries.empty()) {
+        if (BorderAppAaEmpty()) BorderAppAaEmpty().Visibility(Visibility::Visible);
+        return;
+    }
+    if (BorderAppAaEmpty()) BorderAppAaEmpty().Visibility(Visibility::Collapsed);
+
+    for (size_t idx = 0; idx < m_appAaEntries.size(); ++idx) {
+        const AppAaEntry entry = m_appAaEntries[idx];
+
+        Border rowCard;
+        rowCard.CornerRadius({ 8, 8, 8, 8 });
+        rowCard.BorderThickness({ 1, 1, 1, 1 });
+        rowCard.Padding({ 12, 9, 12, 9 });
+        rowCard.Background(rowBg);
+        rowCard.BorderBrush(rowBorder);
+
+        Grid g;
+        g.ColumnSpacing(12);
+        ColumnDefinition c0; c0.Width(GridLength{ 1.0, GridUnitType::Star });
+        ColumnDefinition c1; c1.Width(GridLength{ 1.0, GridUnitType::Auto });
+        g.ColumnDefinitions().Append(c0);
+        g.ColumnDefinitions().Append(c1);
+
+        StackPanel left;
+        left.Spacing(3);
+        left.VerticalAlignment(VerticalAlignment::Center);
+
+        winrt::SaeotWinUI::WrapPanel titleWrap;
+        titleWrap.HorizontalSpacing(8);
+        titleWrap.VerticalSpacing(4);
+
+        TextBlock nameTb;
+        nameTb.Text(W2H(entry.displayName));
+        nameTb.FontSize(12.5);
+        nameTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        nameTb.VerticalAlignment(VerticalAlignment::Center);
+        titleWrap.Children().Append(nameTb);
+
+        // Mode pill badge
+        const ToneBrushes* modeTb = &amberTb;
+        std::wstring modeLabel;
+        switch (entry.currentMode) {
+            case AppAaMode::Grayscale:
+                modeTb    = &emeraldTb;
+                modeLabel = i18n::Tr("gui.app_aa.mode_gray");
+                break;
+            case AppAaMode::Aliased:
+                modeTb    = &slateTb;
+                modeLabel = i18n::Tr("gui.app_aa.mode_aliased");
+                break;
+            case AppAaMode::Mixed:
+                modeTb    = &blueTb;
+                modeLabel = i18n::Tr("gui.app_aa.mode_mixed");
+                break;
+            case AppAaMode::Subpixel:
+            default:
+                modeTb    = &amberTb;
+                modeLabel = i18n::Tr(entry.isImplicitDefault ? "gui.app_aa.mode_subpixel_def" : "gui.app_aa.mode_subpixel");
+                break;
+        }
+        Border modeBadge;
+        modeBadge.CornerRadius({ 6, 6, 6, 6 });
+        modeBadge.BorderThickness({ 1, 1, 1, 1 });
+        modeBadge.Padding({ 7, 1, 7, 1 });
+        modeBadge.Background(modeTb->bg);
+        modeBadge.BorderBrush(modeTb->border);
+        modeBadge.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock modeTbText;
+        modeTbText.Text(W2H(modeLabel));
+        modeTbText.FontSize(10.5);
+        modeTbText.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        modeTbText.Foreground(modeTb->title);
+        modeBadge.Child(modeTbText);
+        titleWrap.Children().Append(modeBadge);
+
+        // Apply timing tag (Instant vs App restart)
+        TextBlock timingTb;
+        timingTb.Text(W2H(i18n::Tr(entry.requiresAppRestart ? "gui.app_aa.hint_restart" : "gui.app_aa.hint_instant")));
+        timingTb.FontSize(10.5);
+        timingTb.Foreground(mutedFg);
+        timingTb.VerticalAlignment(VerticalAlignment::Center);
+        titleWrap.Children().Append(timingTb);
+
+        left.Children().Append(titleWrap);
+
+        TextBlock detailTb;
+        detailTb.Text(W2H(entry.rawDetail + L"  ·  " + entry.configPath));
+        detailTb.FontSize(11.0);
+        detailTb.FontFamily(Media::FontFamily(L"Consolas"));
+        detailTb.Foreground(mutedFg);
+        detailTb.TextTrimming(TextTrimming::CharacterEllipsis);
+        detailTb.MaxLines(1);
+        ToolTipService::SetToolTip(detailTb, box_value(W2H(entry.configPath)));
+        left.Children().Append(detailTb);
+
+        Grid::SetColumn(left, 0);
+        g.Children().Append(left);
+
+        Button actBtn;
+        actBtn.Padding({ 11, 5, 11, 5 });
+        actBtn.MinHeight(30);
+        actBtn.VerticalAlignment(VerticalAlignment::Center);
+        if (entry.currentMode != AppAaMode::Grayscale) {
+            SetButtonLabel(actBtn, i18n::Tr("gui.app_aa.btn_to_gray"));
+            actBtn.Click([this, entry](IInspectable const&, RoutedEventArgs const&) {
+                std::wstring err;
+                if (SetAppAaEntryToGrayscale(entry, &err)) {
+                    RefreshAppAaStatusList(true);
+                    ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_switched_one", entry.displayName.c_str()), L"Emerald");
+                } else {
+                    ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_err", err.c_str()), L"Red");
+                }
+            });
+        } else {
+            SetButtonLabel(actBtn, i18n::Tr("gui.app_aa.btn_revert"));
+            actBtn.Click([this, entry](IInspectable const&, RoutedEventArgs const&) {
+                std::wstring err;
+                if (RevertAppAaEntryToDefault(entry, &err)) {
+                    RefreshAppAaStatusList(true);
+                    ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_reverted_one", entry.displayName.c_str()), L"Blue");
+                } else {
+                    ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_err", err.c_str()), L"Red");
+                }
+            });
+        }
+        Grid::SetColumn(actBtn, 1);
+        g.Children().Append(actBtn);
+
+        rowCard.Child(g);
+        PanelAppAaRows().Children().Append(rowCard);
+    }
+}
+
+void MainWindow::OnAppAaSwitchAllClick(IInspectable const&, RoutedEventArgs const&) {
+    std::wstring summary;
+    const int n = SetAllDetectedAppsToGrayscale(&m_appAaEntries, &summary);
+    m_appAaScanned = true;
+    RefreshAppAaStatusList(false);
+    if (n > 0) {
+        ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_switched_all", n, summary.c_str()), L"Emerald");
+    } else {
+        ShowAppAaFeedback(i18n::Tr("gui.app_aa.fb_none_needed"), L"Slate");
+    }
+}
+
+void MainWindow::OnAppAaRevertAllClick(IInspectable const&, RoutedEventArgs const&) {
+    std::wstring summary;
+    const int n = RevertAllDetectedAppsToDefault(&m_appAaEntries, &summary);
+    m_appAaScanned = true;
+    RefreshAppAaStatusList(false);
+    if (n > 0) {
+        ShowAppAaFeedback(i18n::TrFmt("gui.app_aa.fb_reverted_all", n, summary.c_str()), L"Blue");
+    } else {
+        ShowAppAaFeedback(i18n::Tr("gui.app_aa.fb_none_needed"), L"Slate");
+    }
+}
+
+void MainWindow::OnAppAaRefreshClick(IInspectable const&, RoutedEventArgs const&) {
+    ShowAppAaFeedback({}, L"Slate");
+    RefreshAppAaStatusList(true);
 }
 
 void MainWindow::OnToggleActiveClick(IInspectable const&, RoutedEventArgs const&) {
@@ -4462,6 +4912,12 @@ void MainWindow::UpdateDiagEmbeddedPaneHeights() {
             EbdtListCard().Height(targetEbdtH);
         }
     }
+    if (CacheListCard()) {
+        const double targetCacheH = std::clamp(vpH - 310.0, 240.0, 520.0);
+        if (std::fabs(CacheListCard().Height() - targetCacheH) > 1.0) {
+            CacheListCard().Height(targetCacheH);
+        }
+    }
 }
 
 void MainWindow::FinishDiagSplitterDrag(bool persist) {
@@ -4561,13 +5017,15 @@ void MainWindow::OnDiagDetailExpandClick(IInspectable const&, RoutedEventArgs co
 }
 
 // ============================================================================
-// PAGE 3B: Diagnostics Connected Sub-Tabs (Logs | Performance | EBDT Mirror Cache)
+// PAGE 3B: Diagnostics Connected Sub-Tabs
+//   0 = Logs | 1 = Performance | 2 = EBDT Mirror | 3 = Unhinted | 4 = Symbol Fonts | 5 = Other Caches
 // ============================================================================
 void MainWindow::SelectDiagSubTab(int tabIdx) {
-    m_diagActiveTab = (tabIdx == 1) ? 1 : (tabIdx == 2 ? 2 : 0);
-    if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-    if (PanelDiagPerfTab()) PanelDiagPerfTab().Visibility(m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
-    if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+    m_diagActiveTab = (tabIdx >= 0 && tabIdx <= 5) ? tabIdx : 0;
+    if (PanelDiagLogsTab())  PanelDiagLogsTab().Visibility (m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelDiagPerfTab())  PanelDiagPerfTab().Visibility (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelDiagEbdtTab())  PanelDiagEbdtTab().Visibility (m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelDiagCacheTab()) PanelDiagCacheTab().Visibility(m_diagActiveTab >= 3 ? Visibility::Visible : Visibility::Collapsed);
     UpdateDiagTabChrome();
     if (PageDiag()) {
         PageDiag().ChangeView(nullptr, 0.0, nullptr, true);
@@ -4579,12 +5037,19 @@ void MainWindow::SelectDiagSubTab(int tabIdx) {
         ApplyDiagSplitLayout();
     } else if (m_diagActiveTab == 1) {
         StartPerfMonitorIfVisible();
-    } else {
+    } else if (m_diagActiveTab == 2) {
         StopPerfMonitorTimer();
         if (!Backend().ebdtSummaryLoaded) {
             RefreshEbdtMirrorStatus(true, false);
         }
         PopulateEbdtList();
+    } else {
+        StopPerfMonitorTimer();
+        const SaeotCacheKind kind = (m_diagActiveTab == 3) ? SaeotCacheKind::UnhintMirror
+                                  : (m_diagActiveTab == 4) ? SaeotCacheKind::SymbolFonts
+                                                           : SaeotCacheKind::IconsAndOther;
+        if (LblCacheActionStatus()) LblCacheActionStatus().Visibility(Visibility::Collapsed);
+        PopulateGenericCacheTab(kind);
     }
     ScheduleScrollDepthShadowUpdate();
 }
@@ -4594,6 +5059,7 @@ void MainWindow::UpdateDiagTabChrome() {
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
     const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
@@ -4655,22 +5121,26 @@ void MainWindow::UpdateDiagTabChrome() {
         }
     };
 
-    styleTab(TabDiagLogs(), AccentTabDiagLogs(), IconTabDiagLogs(), LblDiagTabLogs(), 0, blueTb);
-    styleTab(TabDiagPerf(), AccentTabDiagPerf(), IconTabDiagPerf(), LblDiagTabPerf(), 1, emeraldTb);
-    styleTab(TabDiagEbdt(), AccentTabDiagEbdt(), IconTabDiagEbdt(), LblDiagTabEbdt(), 2, amberTb);
+    styleTab(TabDiagLogs(),       AccentTabDiagLogs(),       IconTabDiagLogs(),       LblDiagTabLogs(),       0, blueTb);
+    styleTab(TabDiagPerf(),       AccentTabDiagPerf(),       IconTabDiagPerf(),       LblDiagTabPerf(),       1, emeraldTb);
+    styleTab(TabDiagEbdt(),       AccentTabDiagEbdt(),       IconTabDiagEbdt(),       LblDiagTabEbdt(),       2, amberTb);
+    styleTab(TabDiagUnhint(),     AccentTabDiagUnhint(),     IconTabDiagUnhint(),     LblDiagTabUnhint(),     3, blueTb);
+    styleTab(TabDiagSymbols(),    AccentTabDiagSymbols(),    IconTabDiagSymbols(),    LblDiagTabSymbols(),    4, emeraldTb);
+    styleTab(TabDiagOtherCache(), AccentTabDiagOtherCache(), IconTabDiagOtherCache(), LblDiagTabOtherCache(), 5, slateTb);
 
-    if (SepDiagTab01()) {
-        SepDiagTab01().Background(sepBrush);
-        const bool show01 = (m_diagActiveTab != 0 && m_diagActiveTab != 1 &&
-                             m_diagHoveredTab != 0 && m_diagHoveredTab != 1);
-        SepDiagTab01().Opacity(show01 ? 1.0 : 0.0);
-    }
-    if (SepDiagTab12()) {
-        SepDiagTab12().Background(sepBrush);
-        const bool show12 = (m_diagActiveTab != 1 && m_diagActiveTab != 2 &&
-                             m_diagHoveredTab != 1 && m_diagHoveredTab != 2);
-        SepDiagTab12().Opacity(show12 ? 1.0 : 0.0);
-    }
+    auto styleSep = [&](Border const& sep, int leftIdx, int rightIdx) {
+        if (!sep) return;
+        sep.Background(sepBrush);
+        const bool show = (m_diagActiveTab != leftIdx && m_diagActiveTab != rightIdx &&
+                           m_diagHoveredTab != leftIdx && m_diagHoveredTab != rightIdx);
+        sep.Opacity(show ? 1.0 : 0.0);
+    };
+    styleSep(SepDiagTab01(), 0, 1);
+    styleSep(SepDiagTab12(), 1, 2);
+    styleSep(SepDiagTab23(), 2, 3);
+    styleSep(SepDiagTab34(), 3, 4);
+    styleSep(SepDiagTab45(), 4, 5);
+
     if (BadgeDiagLogCount() && LblDiagLogCount()) {
         BadgeDiagLogCount().Background(redTb.bg);
         BadgeDiagLogCount().BorderBrush(redTb.border);
@@ -4688,6 +5158,160 @@ void MainWindow::OnDiagTabPerfClick(IInspectable const&, RoutedEventArgs const&)
 
 void MainWindow::OnDiagTabEbdtClick(IInspectable const&, RoutedEventArgs const&) {
     if (m_diagActiveTab != 2) SelectDiagSubTab(2);
+}
+
+void MainWindow::OnDiagTabUnhintClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 3) SelectDiagSubTab(3);
+}
+
+void MainWindow::OnDiagTabSymbolsClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 4) SelectDiagSubTab(4);
+}
+
+void MainWindow::OnDiagTabOtherCacheClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 5) SelectDiagSubTab(5);
+}
+
+static std::wstring FormatCacheSizeShort(uint64_t bytes) {
+    wchar_t buf[64]{};
+    if (bytes >= 1024ull * 1024ull) {
+        swprintf_s(buf, L"%.2f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else if (bytes >= 1024ull) {
+        swprintf_s(buf, L"%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else {
+        swprintf_s(buf, L"%llu B", static_cast<unsigned long long>(bytes));
+    }
+    return buf;
+}
+
+void MainWindow::PopulateGenericCacheTab(SaeotCacheKind kind) {
+    m_genericCacheKind    = kind;
+    m_genericCacheSummary = InspectSaeotCache(kind);
+
+    const char* titleKey = "gui.cache.banner.unhint_title";
+    const char* descKey  = "gui.cache.banner.unhint_desc";
+    const wchar_t* tone  = L"Blue";
+    if (kind == SaeotCacheKind::SymbolFonts) {
+        titleKey = "gui.cache.banner.symbols_title";
+        descKey  = "gui.cache.banner.symbols_desc";
+        tone     = L"Emerald";
+    } else if (kind == SaeotCacheKind::IconsAndOther) {
+        titleKey = "gui.cache.banner.other_title";
+        descKey  = "gui.cache.banner.other_desc";
+        tone     = L"Slate";
+    }
+    if (m_genericCacheSummary.fileCount == 0) tone = L"Slate";
+
+    if (CacheBannerCard() && LblCacheBannerTitle()) {
+        ApplySemanticCardStyle(CacheBannerCard(), LblCacheBannerTitle(), tone);
+        LblCacheBannerTitle().Text(W2H(i18n::Tr(titleKey)));
+    }
+    if (LblCacheBannerDesc()) {
+        LblCacheBannerDesc().Text(W2H(i18n::Tr(descKey)));
+    }
+    if (LblCacheBannerSummary()) {
+        const std::wstring sizeStr = FormatCacheSizeShort(m_genericCacheSummary.totalBytes);
+        std::wstring pathInfo = m_genericCacheSummary.primaryDir;
+        if (!m_genericCacheSummary.secondaryDir.empty()) {
+            pathInfo += L"  |  " + m_genericCacheSummary.secondaryDir;
+        }
+        LblCacheBannerSummary().Text(W2H(i18n::TrFmt(
+            "gui.cache.summary_fmt",
+            m_genericCacheSummary.fileCount,
+            sizeStr.c_str(),
+            pathInfo.c_str())));
+    }
+    if (BtnCacheClear()) {
+        BtnCacheClear().IsEnabled(m_genericCacheSummary.fileCount > 0);
+    }
+
+    if (!ListGenericCache()) return;
+    ListGenericCache().Items().Clear();
+
+    const bool dark = Backend().uiDarkMode;
+    const SolidColorBrush mutedFg = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const SolidColorBrush catFg   = dark ? MakeBrush(147, 197, 253) : MakeBrush(29, 78, 216);
+
+    auto makeColDef = [](double w, bool star) {
+        ColumnDefinition cd;
+        cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
+        return cd;
+    };
+
+    for (const auto& entry : m_genericCacheSummary.entries) {
+        Grid row;
+        row.ColumnSpacing(8);
+        row.Padding({ 4, 6, 4, 6 });
+        row.ColumnDefinitions().Append(makeColDef(120, false));
+        row.ColumnDefinitions().Append(makeColDef(210, false));
+        row.ColumnDefinitions().Append(makeColDef(86, false));
+        row.ColumnDefinitions().Append(makeColDef(148, false));
+        row.ColumnDefinitions().Append(makeColDef(0, true));
+
+        auto addCell = [&](int col, const std::wstring& txt, SolidColorBrush fg = nullptr, bool right = false, bool bold = false) {
+            TextBlock tb;
+            tb.Text(W2H(txt));
+            tb.FontSize(12);
+            tb.TextTrimming(TextTrimming::CharacterEllipsis);
+            tb.VerticalAlignment(VerticalAlignment::Center);
+            if (right) tb.HorizontalAlignment(HorizontalAlignment::Right);
+            if (bold)  tb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            if (fg)    tb.Foreground(fg);
+            Grid::SetColumn(tb, col);
+            row.Children().Append(tb);
+        };
+
+        addCell(0, entry.category, catFg, false, true);
+        addCell(1, entry.name);
+        addCell(2, FormatCacheSizeShort(entry.sizeBytes), nullptr, true);
+        addCell(3, entry.modifiedTime, mutedFg);
+        addCell(4, entry.fullPath, mutedFg);
+
+        ListGenericCache().Items().Append(row);
+    }
+
+    const bool hasItems = !m_genericCacheSummary.entries.empty();
+    if (LblGenericCacheEmpty()) {
+        LblGenericCacheEmpty().Visibility(hasItems ? Visibility::Collapsed : Visibility::Visible);
+    }
+    if (hasItems) {
+        ListGenericCache().SelectedIndex(0);
+    } else if (TxtCacheDetail()) {
+        TxtCacheDetail().Text(W2H(i18n::Tr("gui.cache.empty")));
+    }
+}
+
+void MainWindow::OnGenericCacheRefreshClick(IInspectable const&, RoutedEventArgs const&) {
+    if (LblCacheActionStatus()) LblCacheActionStatus().Visibility(Visibility::Collapsed);
+    PopulateGenericCacheTab(m_genericCacheKind);
+}
+
+void MainWindow::OnGenericCacheOpenDirClick(IInspectable const&, RoutedEventArgs const&) {
+    OpenSaeotCacheDirectoryInExplorer(m_genericCacheKind);
+}
+
+void MainWindow::OnGenericCacheClearClick(IInspectable const&, RoutedEventArgs const&) {
+    const size_t removed = ActionClearSaeotCache(m_genericCacheKind);
+    PopulateGenericCacheTab(m_genericCacheKind);
+    if (LblCacheActionStatus()) {
+        LblCacheActionStatus().Text(W2H(i18n::TrFmt("gui.cache.cleared_fmt", removed)));
+        LblCacheActionStatus().Visibility(Visibility::Visible);
+    }
+}
+
+void MainWindow::OnGenericCacheSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (!ListGenericCache() || !TxtCacheDetail()) return;
+    const int idx = ListGenericCache().SelectedIndex();
+    if (idx < 0 || static_cast<size_t>(idx) >= m_genericCacheSummary.entries.size()) {
+        TxtCacheDetail().Text(W2H(i18n::Tr("gui.cache.empty")));
+        return;
+    }
+    const auto& e = m_genericCacheSummary.entries[static_cast<size_t>(idx)];
+    std::wstring detail;
+    detail += e.name + L"  [" + e.category + L"]\r\n";
+    detail += FormatCacheSizeShort(e.sizeBytes) + L"  (" + std::to_wstring(e.sizeBytes) + L" bytes)  ·  " + e.modifiedTime + L"\r\n";
+    detail += e.fullPath;
+    TxtCacheDetail().Text(W2H(detail));
 }
 
 void MainWindow::OnDiagTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
@@ -7210,10 +7834,11 @@ void MainWindow::InitializeWinUiFontCards() {
 
     m_winUiCardsBuilt = true;
     PopulateWinUiSizeComboItems();
-    ApplyWinUiCardsGridLayout(m_lastCompactTier >= 3);
+    const int initCols = (m_lastCompactTier >= 4) ? 3 : ((m_lastCompactTier >= 2) ? 2 : 1);
+    ApplyWinUiCardsGridLayout(initCols);
     ApplyFontSubInputRowsResponsiveLayout(
-        m_lastCompactTier <= 1 || m_lastCompactTier >= 3,
-        m_lastCompactTier <= 1 || m_lastCompactTier >= 4,
+        m_lastCompactTier <= 1 || initCols >= 2,
+        m_lastCompactTier <= 1 || initCols >= 2,
         m_lastCompactTier <= 1);
 }
 
@@ -7875,9 +8500,16 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
         GetLaunchConfig().demoRebootNotice;
 
     const bool showAsterisk = (activeCount > 0) || rebootPending;
-    StyleFontSubAsteriskBadge(
-        BadgeFontSubFootnoteAsterisk(), IconFontSubFootnoteAsterisk(),
-        showAsterisk, dark, i18n::Tr("gui.fontsub.replaced_badge_tip"));
+    // Footnote uses a clean bare '*' (no surrounding circle) so it reads naturally alongside the restart notice.
+    if (BadgeFontSubFootnoteAsterisk()) {
+        BadgeFontSubFootnoteAsterisk().Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+        BadgeFontSubFootnoteAsterisk().BorderBrush(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+        if (IconFontSubFootnoteAsterisk()) {
+            IconFontSubFootnoteAsterisk().Stroke(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+        }
+        ToolTipService::SetToolTip(BadgeFontSubFootnoteAsterisk(), box_value(W2H(i18n::Tr("gui.fontsub.replaced_badge_tip"))));
+        BadgeFontSubFootnoteAsterisk().Visibility(showAsterisk ? Visibility::Visible : Visibility::Collapsed);
+    }
 
     if (m_fontSubDirty) {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.footnote.dirty")));
@@ -9980,9 +10612,9 @@ void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs co
 // ============================================================================
 // Page 1C: macOS Keyboard Input Support (Special Characters + Subword Nav)
 // ============================================================================
-static int TriggerKeyToCharsComboIdx(MacInputTriggerKey k, bool isKr103106) noexcept {
+static int TriggerKeyToCharsComboIdx(MacInputTriggerKey k) noexcept {
     if (k == MacInputTriggerKey::Auto) {
-        k = ResolveEffectiveTriggerKey(k, isKr103106);
+        k = ResolveEffectiveTriggerKey(k);
     }
     switch (k) {
         case MacInputTriggerKey::CapsLock:  return 0;
@@ -10006,14 +10638,16 @@ static MacInputTriggerKey CharsComboIdxToTriggerKey(int idx) noexcept {
 }
 
 static int TriggerKeyToSubwordComboIdx(MacInputTriggerKey k) noexcept {
+    if (k == MacInputTriggerKey::Auto) {
+        k = ResolveEffectiveTriggerKey(k);
+    }
     switch (k) {
         case MacInputTriggerKey::CapsLock:  return 0;
-        case MacInputTriggerKey::Auto:      return 1;
-        case MacInputTriggerKey::LeftAlt:   return 2;
-        case MacInputTriggerKey::RightAlt:  return 3;
-        case MacInputTriggerKey::BothAlt:   return 4;
-        case MacInputTriggerKey::RightCtrl: return 5;
-        case MacInputTriggerKey::CtrlAlt:   return 6;
+        case MacInputTriggerKey::LeftAlt:   return 1;
+        case MacInputTriggerKey::RightAlt:  return 2;
+        case MacInputTriggerKey::BothAlt:   return 3;
+        case MacInputTriggerKey::RightCtrl: return 4;
+        case MacInputTriggerKey::CtrlAlt:   return 5;
         default:                            return 0;
     }
 }
@@ -10021,12 +10655,11 @@ static int TriggerKeyToSubwordComboIdx(MacInputTriggerKey k) noexcept {
 static MacInputTriggerKey SubwordComboIdxToTriggerKey(int idx) noexcept {
     switch (idx) {
         case 0: return MacInputTriggerKey::CapsLock;
-        case 1: return MacInputTriggerKey::Auto;
-        case 2: return MacInputTriggerKey::LeftAlt;
-        case 3: return MacInputTriggerKey::RightAlt;
-        case 4: return MacInputTriggerKey::BothAlt;
-        case 5: return MacInputTriggerKey::RightCtrl;
-        case 6: return MacInputTriggerKey::CtrlAlt;
+        case 1: return MacInputTriggerKey::LeftAlt;
+        case 2: return MacInputTriggerKey::RightAlt;
+        case 3: return MacInputTriggerKey::BothAlt;
+        case 4: return MacInputTriggerKey::RightCtrl;
+        case 5: return MacInputTriggerKey::CtrlAlt;
         default: return MacInputTriggerKey::CapsLock;
     }
 }
@@ -10099,20 +10732,10 @@ void MainWindow::UpdateMacInputTabChrome() {
         if (LblMacInputSafetyDesc()) LblMacInputSafetyDesc().Foreground(blueTb.title);
         if (IconMacInputSafety())    IconMacInputSafety().Foreground(blueTb.title);
     }
-    if (BadgeMacCharsKbDetect() && LblMacCharsKbDetect()) {
-        BadgeMacCharsKbDetect().Background(emeraldTb.bg);
-        BadgeMacCharsKbDetect().BorderBrush(emeraldTb.border);
-        LblMacCharsKbDetect().Foreground(emeraldTb.title);
-    }
     if (BadgeMacCharsCapsAdvantage() && LblMacCharsCapsAdvantage()) {
         BadgeMacCharsCapsAdvantage().Background(emeraldTb.bg);
         BadgeMacCharsCapsAdvantage().BorderBrush(emeraldTb.border);
         LblMacCharsCapsAdvantage().Foreground(emeraldTb.title);
-    }
-    if (BadgeMacSubwordKbDetect() && LblMacSubwordKbDetect()) {
-        BadgeMacSubwordKbDetect().Background(blueTb.bg);
-        BadgeMacSubwordKbDetect().BorderBrush(blueTb.border);
-        LblMacSubwordKbDetect().Foreground(blueTb.title);
     }
     if (BadgeMacSubwordCapsAdvantage() && LblMacSubwordCapsAdvantage()) {
         BadgeMacSubwordCapsAdvantage().Background(emeraldTb.bg);
@@ -10349,7 +10972,7 @@ void MainWindow::SyncMacInputFromBackend(bool forceResetDraft) {
         ComboMacGoogleDocsPngSize().SelectedIndex(GoogleDocsPngSizeToComboIdx(m_macInputDraft.googleDocsPngSize));
         ComboMacGoogleDocsPngSize().IsEnabled(m_macInputDraft.googleDocsPngPaste);
     }
-    if (ComboMacCharsTrigger())     ComboMacCharsTrigger().SelectedIndex(TriggerKeyToCharsComboIdx(m_macInputDraft.specialCharsTrigger, m_macIsKr103106));
+    if (ComboMacCharsTrigger())     ComboMacCharsTrigger().SelectedIndex(TriggerKeyToCharsComboIdx(m_macInputDraft.specialCharsTrigger));
     if (ComboMacCharsDeadKeyMode()) {
         ComboMacCharsDeadKeyMode().SelectedIndex(
             m_macInputDraft.specialCharsDeadKeyMode == MacDeadKeyMode::CombineActive ? 1 : 0);
@@ -10385,7 +11008,7 @@ void MainWindow::RefreshMacInputShortcutTilesUi() {
     const ToneBrushes amberTb        = GetToneBrushes(L"Amber", dark);
     const ToneBrushes blueTb         = GetToneBrushes(L"Blue", dark);
 
-    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.specialCharsTrigger, m_macIsKr103106);
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.specialCharsTrigger);
     const std::wstring trigLbl = MacInputTriggerKeyShortLabel(effTrig);
     const bool combineOn = (m_macInputDraft.specialCharsDeadKeyMode == MacDeadKeyMode::CombineActive);
     const std::wstring deadTxt = i18n::Tr(combineOn ? "gui.macinput.list.deadkey_combine_badge" : "gui.macinput.list.deadkey_badge");
@@ -11407,7 +12030,7 @@ void MainWindow::OnMacSubwordVsCodeChanged(IInspectable const&, SelectionChanged
 }
 
 void MainWindow::OnMacVsCodeInstallClick(IInspectable const&, RoutedEventArgs const&) {
-    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger);
     std::wstring summary;
     const int n = InstallAllDetectedVsCodeBridges(effTrig, &summary);
     if (LblMacVsCodeActionFeedback()) {
@@ -11477,7 +12100,7 @@ void MainWindow::OnMacSubwordJetBrainsChanged(IInspectable const&, SelectionChan
 }
 
 void MainWindow::OnMacJetBrainsInstallClick(IInspectable const&, RoutedEventArgs const&) {
-    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger);
     std::wstring summary;
     const int n = InstallAllDetectedJetBrainsBridges(effTrig, &summary);
     if (LblMacJetBrainsActionFeedback()) {
@@ -11548,7 +12171,7 @@ void MainWindow::OnMacSubwordSandboxPreviewKeyDown(IInspectable const&, KeyRoute
     const bool shift    = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     if (win) return;
 
-    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger);
     bool trigMatches = false;
     switch (effTrig) {
         case MacInputTriggerKey::CapsLock:  trigMatches = (capsDown && !lAlt && !rAlt && !lCtrl && !rCtrl); break;
@@ -11622,7 +12245,7 @@ void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs c
     }
     if (ActionSaveMacInput(m_macInputDraft, true)) {
         // Automatically update already-registered VS Code & JetBrains IDE keybindings whenever trigger key changed!
-        const MacInputTriggerKey effSubTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+        const MacInputTriggerKey effSubTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger);
         int vscSynced = 0, jbSynced = 0;
         std::wstring vscNames, jbNames;
         if (m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||

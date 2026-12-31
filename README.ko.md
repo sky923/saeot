@@ -76,7 +76,7 @@ flowchart LR
   <img src="docs-site/assets/nfd-ko.png" alt="새옷 WinUI 3 — NFD → NFC 투명 렌더링 및 클립보드 NFD 감지" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-ko.png" alt="새옷 WinUI 3 — macOS 키 입력 지원 (실험적 기능)" width="840" />
+  <img src="docs-site/assets/macinput-ko.png" alt="새옷 WinUI 3 — macOS 키 입력 지원" width="840" />
 </p>
 <p align="center">
   <img src="docs-site/assets/brand-icons-showcase.png" alt="새옷 앱 아이콘 및 Windows 11 3상태 시스템 트레이 아이콘" width="840" />

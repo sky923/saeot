@@ -126,15 +126,15 @@ struct FastRuntimeConfig {
     std::vector<std::wstring> subwordExcluded;
 };
 
-FastRuntimeConfig CompileRuntimeConfig(const MacInputSettings& s, bool isKr103106) {
+FastRuntimeConfig CompileRuntimeConfig(const MacInputSettings& s) {
     FastRuntimeConfig r{};
     r.specialCharsEnabled     = s.specialCharsEnabled;
-    r.effCharsTrigger         = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
+    r.effCharsTrigger         = ResolveEffectiveTriggerKey(s.specialCharsTrigger);
     r.specialCharsDeadKeyMode = s.specialCharsDeadKeyMode;
     r.googleDocsPngPaste      = s.googleDocsPngPaste;
     r.googleDocsPngSize    = NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize);
     r.subwordNavEnabled    = s.subwordNavEnabled;
-    r.effSubwordTrigger    = ResolveEffectiveTriggerKey(s.subwordTrigger, isKr103106);
+    r.effSubwordTrigger    = ResolveEffectiveTriggerKey(s.subwordTrigger);
     r.subwordFallbackMode  = s.subwordFallbackMode;
     r.subwordVsCodeMode    = s.subwordVsCodeMode;
     r.subwordJetBrainsMode = s.subwordJetBrainsMode;
@@ -2616,7 +2616,6 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, const std::
 struct MacInputEngine::Impl {
     std::mutex        cfgMutex;
     FastRuntimeConfig rtCfg{};
-    bool              isKr103106 = false;
 
     std::mutex        focusMutex;
     CachedFocusState  focusCache{};
@@ -3684,7 +3683,6 @@ MacInputEngine::Impl* MacInputEngine::Impl::s_activeInstance = nullptr;
 // MacInputEngine Public API
 // ============================================================================
 MacInputEngine::MacInputEngine() : m_impl(new Impl()) {
-    m_impl->isKr103106 = IsKorean103106Keyboard();
 }
 
 MacInputEngine::~MacInputEngine() {
@@ -3699,11 +3697,9 @@ void MacInputEngine::ReloadAndSync(bool saeotEnabled, bool interactiveDesktopMod
     MacInputSettings settings{};
     LoadMacInputSettings(settings);
 
-    const bool isKr = IsKorean103106Keyboard();
     {
         std::lock_guard<std::mutex> lock(m_impl->cfgMutex);
-        m_impl->isKr103106 = isKr;
-        m_impl->rtCfg      = CompileRuntimeConfig(settings, isKr);
+        m_impl->rtCfg = CompileRuntimeConfig(settings);
     }
 
     if (!settings.IsAnyFeatureEnabled()) {

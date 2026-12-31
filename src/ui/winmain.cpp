@@ -86,6 +86,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_launchCfg.macInputSubTab = 0;
         } else if (_wcsicmp(argv[i], L"--subtab=subword") == 0) {
             g_launchCfg.macInputSubTab = 1;
+        } else if (_wcsnicmp(argv[i], L"--scroll-to=", 12) == 0) {
+            g_launchCfg.scrollToSection = argv[i] + 12;
         } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
             g_launchCfg.forceStartSvc = true;
         }

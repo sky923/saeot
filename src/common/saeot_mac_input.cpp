@@ -595,52 +595,11 @@ void MacInputSettings::ClearExcludedApps(bool forSubword) {
 }
 
 // ============================================================================
-// Keyboard Detection & Trigger Key Helpers
+// Trigger Key Helpers
 // ============================================================================
-bool IsKorean103106Keyboard() noexcept {
-    // Win32 GetKeyboardType(0)==8 is Korean keyboard; subtype 6 is PC/AT 103/106-Key (kbd103.dll).
-    // Subtypes 3/4/5 are 101-key Korean Type 1/2/3.
-    const int kbType = GetKeyboardType(0);
-    const int kbSub  = GetKeyboardType(1);
-    if (kbType == 8) {
-        if (kbSub == 6) return true;
-        if (kbSub == 3 || kbSub == 4 || kbSub == 5) return false;
-    }
-
-    // Registry check for USB HID hardware keyboard layout override (Windows 10/11).
-    const wchar_t* kReg = L"SYSTEM\\CurrentControlSet\\Services\\i8042prt\\Parameters";
-    DWORD ovType = 0, ovSub = 0;
-    DWORD sz = sizeof(DWORD);
-    const bool hasType = (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"OverrideKeyboardType",
-                                       RRF_RT_REG_DWORD, nullptr, &ovType, &sz) == ERROR_SUCCESS);
-    sz = sizeof(DWORD);
-    const bool hasSub  = (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"OverrideKeyboardSubtype",
-                                       RRF_RT_REG_DWORD, nullptr, &ovSub, &sz) == ERROR_SUCCESS);
-    if (hasType && ovType == 8) {
-        if (hasSub && ovSub == 6) return true;
-        if (hasSub && (ovSub == 3 || ovSub == 4 || ovSub == 5)) return false;
-    }
-
-    wchar_t layerKor[64]{};
-    DWORD lsz = sizeof(layerKor);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"LayerDriver KOR",
-                     RRF_RT_REG_SZ, nullptr, layerKor, &lsz) == ERROR_SUCCESS) {
-        if (_wcsicmp(layerKor, L"kbd103.dll") == 0) {
-            HKL layouts[16]{};
-            const int n = GetKeyboardLayoutList(16, layouts);
-            for (int i = 0; i < n; ++i) {
-                if (PRIMARYLANGID(LOWORD(reinterpret_cast<uintptr_t>(layouts[i]))) == LANG_KOREAN) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured, bool isKorean103106) noexcept {
+MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured) noexcept {
     if (configured == MacInputTriggerKey::Auto) {
-        return isKorean103106 ? MacInputTriggerKey::LeftAlt : MacInputTriggerKey::BothAlt;
+        return MacInputTriggerKey::LeftAlt;
     }
     return configured;
 }
@@ -691,11 +650,9 @@ bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey
     return false;
 }
 
-std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKorean103106) {
-    switch (key) {
+std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key) {
+    switch (ResolveEffectiveTriggerKey(key)) {
         case MacInputTriggerKey::CapsLock:  return i18n::Tr("macinput.trigger.capslock");
-        case MacInputTriggerKey::Auto:
-            return i18n::Tr(isKorean103106 ? "macinput.trigger.auto_kr106" : "macinput.trigger.auto_std");
         case MacInputTriggerKey::LeftAlt:   return i18n::Tr("macinput.trigger.lalt");
         case MacInputTriggerKey::RightAlt:  return i18n::Tr("macinput.trigger.ralt");
         case MacInputTriggerKey::BothAlt:   return i18n::Tr("macinput.trigger.bothalt");

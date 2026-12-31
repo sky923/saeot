@@ -8,6 +8,9 @@
 #include <commoncontrols.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
+#include <d2d1_3.h>
+#include <d3d11.h>
+#include <dxgi.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <ole2.h>
@@ -25,6 +28,7 @@
 #include "../src/common/saeot_gsub_dlig_guard.h"
 #include "../src/common/saeot_mac_input.h"
 #include "../src/common/saeot_ide_bridge.h"
+#include "../src/common/saeot_app_aa.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_psreadline_compat.h"
 #include "../src/common/saeot_safety.h"
@@ -17917,12 +17921,13 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             sx.find("x:Name=\"CardNfdSettings\"") != std::string::npos &&
             sx.find("x:Name=\"ComboNfdRenderMode\"") != std::string::npos &&
             sx.find("x:Name=\"ComboClipboardNfdMode\"") != std::string::npos &&
-            sx.find("x:Name=\"ComboNfdIndStyle\"") != std::string::npos &&
-            sx.find("x:Name=\"ComboNfdIndOrient\"") != std::string::npos &&
-            sx.find("x:Name=\"SliderNfdIndPos\"") != std::string::npos &&
-            sx.find("x:Name=\"SliderNfdIndDotSize\"") != std::string::npos &&
-            sx.find("x:Name=\"SliderNfdIndAlpha\"") != std::string::npos &&
-            sx.find("x:Name=\"ToggleNfdIndInheritAlpha\"") != std::string::npos &&
+            sx.find("x:Name=\"BorderNfdIndicatorConfig\"") == std::string::npos &&
+            sx.find("x:Name=\"ComboNfdIndStyle\"") == std::string::npos &&
+            sx.find("x:Name=\"ComboNfdIndOrient\"") == std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndPos\"") == std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndDotSize\"") == std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndAlpha\"") == std::string::npos &&
+            sx.find("x:Name=\"ToggleNfdIndInheritAlpha\"") == std::string::npos &&
             sx.find("x:Name=\"ImgNfdLivePreview\"") != std::string::npos &&
             sx.find("x:Name=\"TxtNfdTestNfc\"") != std::string::npos &&
             sx.find("x:Name=\"TxtNfdTestNfd\"") != std::string::npos &&
@@ -17932,7 +17937,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             sb.find("IsClipboardFormatAvailable(CF_HDROP)") != std::string::npos &&
             sb.find("NIN_BALLOONUSERCLICK") != std::string::npos &&
             sb.find("kCmdNormalizeClipNfd") != std::string::npos;
-        CHECK(wiringOk, "MainWindow NFD section (indicator options, live FreeType preview, bidirectional NFC<->NFD editor) & TrayBackend wiring verified");
+        CHECK(wiringOk, "MainWindow NFD section (streamlined without dotted-indicator options, live FreeType preview, bidirectional NFC<->NFD editor) & TrayBackend wiring verified");
 
         // v2.15.1 UI polish contracts:
         // 1) Titlebar brand: standalone "새옷" (ko) / "Saeot" (non-ko); Start Menu shortcut: "새옷 (Saeot).lnk"
@@ -17971,7 +17976,523 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
     }
 }
 
+// ============================================================================
+// Test 32: Direct2D 1.2/1.4 Vtable Compatibility (wt.exe 0xC0000002 regression),
+//          Editable Multilingual Live Preview, Multi-Cache Inspector & UI Redesign
+// ============================================================================
+static void TestD2D12DeviceVtableCompatAndUiRedesign() {
+    printf("\n[Test 32] Direct2D 1.2/1.4 Vtable Compatibility (wt.exe) & UI Redesign Contracts\n");
+
+    // 1. Live subprocess probe with saeot_hook*.dll actively installed:
+    //    verifies ID2D1Device2::GetDxgiDevice (slot 14) and ID2D1Device4::GetMaximumColorGlyphCacheMemory (slot 18)
+    //    are NOT corrupted by CreateDeviceContext hooks (correct slots: 12 and 16)!
+    {
+        wchar_t selfExe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, selfExe, MAX_PATH);
+        std::wstring cmd = std::wstring(L"\"") + selfExe + L"\" --test-d2d12-compat";
+        STARTUPINFOW si{ sizeof(si) };
+        PROCESS_INFORMATION pi{};
+        BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                 CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        DWORD exitCode = 0xDEADBEEFu;
+        if (ok) {
+            WaitForSingleObject(pi.hProcess, 15000);
+            GetExitCodeProcess(pi.hProcess, &exitCode);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        CHECK(ok && exitCode == 0,
+              "Live saeot_hook DLL preserves ID2D1Device2::GetDxgiDevice & ID2D1Device4::GetMaximumColorGlyphCacheMemory (zero 0xC0000002 crash in wt.exe/WinUI)");
+    }
+
+    // 2. Source-level Direct2D vtable slot & DWrite WARP-gating guard
+    {
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        auto readUtf8File = [](const std::wstring& p) -> std::string {
+            if (p.empty()) return {};
+            std::ifstream f(p, std::ios::binary);
+            if (!f) return {};
+            return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        };
+        const std::string d2dSrc = readUtf8File(findRepoFile(L"src\\hook\\d2d_gdiplus_hook.cpp"));
+        const std::string dwSrc  = readUtf8File(findRepoFile(L"src\\hook\\dwrite_hook.cpp"));
+        const bool d2dSlotsOk =
+            d2dSrc.find("tryHookDevSlot(__uuidof(ID2D1Device2), 12)") != std::string::npos &&
+            d2dSrc.find("tryHookDevSlot(__uuidof(ID2D1Device4), 16)") != std::string::npos &&
+            d2dSrc.find("tryHookDevSlot(__uuidof(ID2D1Device2), 14)") == std::string::npos &&
+            d2dSrc.find("tryHookDevSlot(__uuidof(ID2D1Device4), 18)") == std::string::npos &&
+            d2dSrc.find("IsAddressInD2DModule") != std::string::npos &&
+            dwSrc.find("if (wantObserve)") != std::string::npos;
+        CHECK(d2dSlotsOk,
+              "d2d_gdiplus_hook uses exact ID2D1Device2(slot 12)/ID2D1Device4(slot 16) vtable indices + d2d1.dll address guard & DWrite gates WARP behind wantObserve");
+
+        // 3. 5-language i18n checks for all updated & added UI strings
+        const std::wstring prevLang = i18n::GetLanguagePreference();
+        static constexpr const wchar_t* kLangs5[5] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        static constexpr const char* kNewKeys[] = {
+            "gui.nav.rendering", "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning",
+            "macinput.trigger.capslock", "macinput.trigger_sym.capslock",
+            "gui.page.rendering.desc", "gui.page.fontsub.desc", "gui.page.diag.desc", "gui.page.general.desc",
+            "gui.preview.font_default", "gui.preview.font_lbl", "gui.preview.size_lbl",
+            "gui.preview.bold_tip", "gui.preview.italic_tip", "gui.preview.underline_tip", "gui.preview.strike_tip",
+            "gui.preview.reset_text", "gui.preview.edit_ph", "gui.card.toggle_tip",
+            "gui.diag.tab.unhint", "gui.diag.tab.symbols", "gui.diag.tab.other_cache",
+            "gui.cache.banner.unhint_title", "gui.cache.banner.unhint_desc",
+            "gui.cache.banner.symbols_title", "gui.cache.banner.symbols_desc",
+            "gui.cache.banner.other_title", "gui.cache.banner.other_desc",
+            "gui.cache.summary_fmt", "gui.cache.btn.refresh", "gui.cache.btn.open_dir", "gui.cache.btn.clear",
+            "gui.cache.col.category", "gui.cache.col.name", "gui.cache.col.size", "gui.cache.col.modified", "gui.cache.col.path",
+            "gui.cache.empty", "gui.cache.cleared_fmt"
+        };
+        bool i18nAllOk = true;
+        for (const wchar_t* lc : kLangs5) {
+            i18n::SetLanguage(lc);
+            for (const char* k : kNewKeys) {
+                const std::wstring v = i18n::Tr(k);
+                if (v.empty() || v == std::wstring(k, k + std::strlen(k))) {
+                    printf("    [DIAG Test32] missing i18n key %ls:%s\n", lc, k);
+                    i18nAllOk = false;
+                }
+            }
+            // CapsLock trigger labels must NOT carry the old "(기본·권장...)" or "(Default...)" parenthetical
+            const std::wstring capLbl = i18n::Tr("macinput.trigger.capslock");
+            const std::wstring capSym = i18n::Tr("macinput.trigger_sym.capslock");
+            if (capLbl != L"CapsLock" || capSym != L"\u21EA") {
+                printf("    [DIAG Test32] CapsLock label unexpected for %ls: '%ls' / '%ls'\n", lc, capLbl.c_str(), capSym.c_str());
+                i18nAllOk = false;
+            }
+        }
+        i18n::SetLanguage(L"ko");
+        const bool koLabelsOk =
+            i18n::Tr("gui.nav.rendering") == L"\xD3F0\xD2B8 \xB80C\xB354\xB9C1" &&
+            i18n::Tr("gui.sec.preview")   == L"\xC2E4\xC2DC\xAC04 \xBBF8\xB9AC\xBCF4\xAE30" &&
+            i18n::Tr("gui.sec.rendering") == L"\xB80C\xB354\xB9C1 \xD504\xB85C\xD30C\xC77C" &&
+            i18n::Tr("gui.sec.tuning")    == L"\xBBF8\xC138 \xC870\xC815";
+        i18n::SetLanguage(prevLang);
+        const bool macCoreOk =
+            ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto) == MacInputTriggerKey::LeftAlt &&
+            ResolveEffectiveTriggerKey(MacInputTriggerKey::CapsLock) == MacInputTriggerKey::CapsLock &&
+            MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CapsLock) == L"CapsLock";
+        CHECK(i18nAllOk && koLabelsOk && macCoreOk,
+              "All 40 UI redesign i18n keys exist across 5 languages, CapsLock label is bare 'CapsLock'/'⇪' & Korean labels match spec");
+
+        // 4. Comprehensive XAML / MainWindow / TrayBackend structural contracts
+        const std::string sx = readUtf8File(findRepoFile(L"src\\ui\\MainWindow.xaml"));
+        const std::string sc = readUtf8File(findRepoFile(L"src\\ui\\MainWindow.xaml.cpp"));
+        const std::string sb = readUtf8File(findRepoFile(L"src\\ui\\TrayBackend.cpp"));
+
+        const size_t posTitleBar    = sx.find("x:Name=\"AppTitleBar\"");
+        const size_t posNavView     = sx.find("x:Name=\"NavView\"");
+        const size_t posFootMenu    = sx.find("<NavigationView.FooterMenuItems>");
+        const size_t posFootMenuEnd = sx.find("</NavigationView.FooterMenuItems>");
+        const size_t posPageRend    = sx.find("x:Name=\"PageRendering\"");
+        const size_t posPageDiag    = sx.find("x:Name=\"PageDiag\"");
+        const size_t posDiagLogs    = sx.find("x:Name=\"PanelDiagLogsTab\"");
+        const size_t posHeroCard    = sx.find("x:Name=\"HeroStatusCard\"");
+        const size_t posDiagBanner  = sx.find("x:Name=\"DiagBannerCard\"");
+
+        const std::string titleBarSlice = (posTitleBar != std::string::npos && posNavView != std::string::npos && posNavView > posTitleBar)
+            ? sx.substr(posTitleBar, posNavView - posTitleBar) : std::string{};
+        const std::string footMenuSlice = (posFootMenu != std::string::npos && posFootMenuEnd != std::string::npos && posFootMenuEnd > posFootMenu)
+            ? sx.substr(posFootMenu, posFootMenuEnd - posFootMenu) : std::string{};
+        const size_t posGeneralInFoot = footMenuSlice.find("x:Name=\"NavItemGeneral\"");
+        const size_t posVerInFoot     = footMenuSlice.find("x:Name=\"NavVersionFooterBorder\"");
+
+        const bool titleBarAndFooterOk =
+            !titleBarSlice.empty() &&
+            titleBarSlice.find("TitlePrivPill") == std::string::npos &&
+            titleBarSlice.find("BtnToggleActive") == std::string::npos &&
+            !footMenuSlice.empty() &&
+            posGeneralInFoot != std::string::npos &&
+            posVerInFoot != std::string::npos &&
+            posVerInFoot > posGeneralInFoot &&
+            footMenuSlice.find("TitlePrivPill") != std::string::npos &&
+            footMenuSlice.find("BtnToggleActive") != std::string::npos &&
+            footMenuSlice.find("NavVersionFooterText") != std::string::npos &&
+            sc.find("DisableNavFooterScrollbars") != std::string::npos;
+
+        const bool heroMovedOk =
+            posPageRend != std::string::npos && posPageDiag != std::string::npos &&
+            posDiagLogs != std::string::npos && posHeroCard != std::string::npos && posDiagBanner != std::string::npos &&
+            posHeroCard > posDiagLogs && posHeroCard < posDiagBanner;
+
+        const bool previewEditableOk =
+            sx.find("x:Name=\"ComboPreviewFont\"") != std::string::npos &&
+            sx.find("x:Name=\"ComboPreviewSize\"") != std::string::npos &&
+            sx.find("x:Name=\"TogglePreviewBold\"") != std::string::npos &&
+            sx.find("x:Name=\"TogglePreviewItalic\"") != std::string::npos &&
+            sx.find("x:Name=\"TogglePreviewUnderline\"") != std::string::npos &&
+            sx.find("x:Name=\"TogglePreviewStrike\"") != std::string::npos &&
+            sx.find("x:Name=\"BtnPreviewResetText\"") != std::string::npos &&
+            sx.find("x:Name=\"TxtPreviewText\"") != std::string::npos &&
+            sb.find("GetDefaultLivePreviewText") != std::string::npos &&
+            sb.find("ShapeArabicRunsForPreview") != std::string::npos &&
+            sb.find("\\u4E2D\\u6587") != std::string::npos &&
+            sb.find("\\u65E5\\u672C\\u8A9E") != std::string::npos &&
+            sb.find("\\u0645\\u0639\\u0627\\u064A\\u0646\\u0629") != std::string::npos;
+
+        const bool cleanupsAndGridsOk =
+            sx.find("BadgeMacCharsKbDetect") == std::string::npos &&
+            sx.find("BadgeMacSubwordKbDetect") == std::string::npos &&
+            sc.find("IsKorean103106Keyboard") == std::string::npos &&
+            sx.find("SysIconsBannerCard") == std::string::npos &&
+            sx.find("x:Name=\"LblRendPageTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"LblFontSubPageTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"LblMacInputPageTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"LblSysBannerTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"LblDiagPageTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"LblGenPageTitle\"") != std::string::npos &&
+            sx.find("x:Name=\"BadgeFontSubFootnoteAsterisk\" Grid.Column=\"0\" Width=\"12\" Height=\"16\"\r\n                                            Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
+            sx.find("x:Name=\"BodyTuning\" Spacing=\"12\" Visibility=\"Collapsed\"") != std::string::npos &&
+            sx.find("x:Name=\"ColWinUiCardThird\"") != std::string::npos &&
+            sc.find("ApplyWinUiCardsGridLayout(int cols)") != std::string::npos &&
+            sc.find("fontSubMultiCols == 2") != std::string::npos &&
+            sc.find("RegisterCollapsibleCards()") != std::string::npos;
+
+        const bool cachesAndDiagTabsOk =
+            sx.find("x:Name=\"TabDiagLogs\"") != std::string::npos &&
+            sx.find("x:Name=\"TabDiagPerf\"") != std::string::npos &&
+            sx.find("x:Name=\"TabDiagEbdt\"") != std::string::npos &&
+            sx.find("x:Name=\"TabDiagUnhint\"") != std::string::npos &&
+            sx.find("x:Name=\"TabDiagSymbols\"") != std::string::npos &&
+            sx.find("x:Name=\"TabDiagOtherCache\"") != std::string::npos &&
+            sx.find("x:Name=\"PanelDiagCacheTab\"") != std::string::npos &&
+            sb.find("InspectSaeotCache") != std::string::npos &&
+            sb.find("ActionClearSaeotCache") != std::string::npos;
+
+        CHECK(titleBarAndFooterOk && heroMovedOk && previewEditableOk && cleanupsAndGridsOk && cachesAndDiagTabsOk,
+              "UI redesign contracts verified: unified PaneFooter (shield+toggle+version, zero scrollbar), moved HeroStatusCard, editable ZH/JA/AR preview, collapsible cards, collapsed Fine-Tuning, 1/2/3-col FontSub grids, bare '*' footnote & 6 Diag cache tabs");
+    }
+}
+
+// ============================================================================
+// Test 33: Per-App Grayscale Antialiasing Detector/Switcher & Clean Log Labels
+// ============================================================================
+static void TestPerAppGrayscaleAntialiasingAndCleanLogLabels() {
+    printf("\n[Test 33] Per-App Grayscale Antialiasing Detector/Switcher & Clean Log Labels\n");
+
+    wchar_t tmpRootBuf[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmpRootBuf);
+    const std::wstring sbRoot = std::wstring(tmpRootBuf) + L"saeot_app_aa_test_" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring roaming = sbRoot + L"\\Roaming";
+    const std::wstring local   = sbRoot + L"\\Local";
+
+    auto makeDirRec = [](const std::wstring& dir) {
+        for (size_t i = 0; i < dir.size(); ++i) {
+            if ((dir[i] == L'\\' || dir[i] == L'/') && i > 0 && dir[i - 1] != L':') {
+                CreateDirectoryW(dir.substr(0, i).c_str(), nullptr);
+            }
+        }
+        CreateDirectoryW(dir.c_str(), nullptr);
+    };
+    auto writeText = [&](const std::wstring& p, const std::string& content) {
+        const size_t sl = p.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) makeDirRec(p.substr(0, sl));
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(content.data(), static_cast<std::streamsize>(content.size()));
+    };
+    auto readText = [](const std::wstring& p) -> std::string {
+        std::ifstream f(p, std::ios::binary);
+        if (!f) return {};
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+
+    // 1. Seed JetBrains Rider, Android Studio, Windows Terminal, Sublime Text, and Mozilla Firefox
+    const std::wstring jbPath = roaming + L"\\JetBrains\\Rider2026.3\\options\\ui.lnf.xml";
+    writeText(jbPath,
+        "<application>\n"
+        "  <component name=\"UISettings\">\n"
+        "    <option name=\"SHOW_PREVIEW_IN_SEARCH_EVERYWHERE\" value=\"true\" />\n"
+        "  </component>\n"
+        "</application>\n");
+
+    const std::wstring asPath = roaming + L"\\Google\\AndroidStudio2026.1\\options\\ui.lnf.xml";
+    writeText(asPath,
+        "<application>\n"
+        "  <component name=\"UISettings\">\n"
+        "    <option name=\"IDE_AA_TYPE\" value=\"Greyscale\" />\n"
+        "  </component>\n"
+        "</application>\n");
+
+    const std::wstring wtPath = local + L"\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json";
+    writeText(wtPath,
+        "{\n"
+        "    // User comment must be preserved\n"
+        "    \"profiles\": {\n"
+        "        \"defaults\": {\n"
+        "            \"font\": { \"face\": \"Jetendard\" }\n"
+        "        },\n"
+        "        \"list\": [\n"
+        "            { \"name\": \"PowerShell\" }\n"
+        "        ]\n"
+        "    }\n"
+        "}\n");
+
+    const std::wstring stPath = roaming + L"\\Sublime Text\\Packages\\User\\Preferences.sublime-settings";
+    writeText(stPath,
+        "{\n"
+        "\t// Sublime comment\n"
+        "\t\"font_options\": [\"directwrite\", \"subpixel_antialias\"],\n"
+        "\t\"index_files\": true,\n"
+        "}\n");
+
+    const std::wstring ffDir = roaming + L"\\Mozilla\\Firefox";
+    const std::wstring ffProfDir = ffDir + L"\\Profiles\\abc123.default-release";
+    writeText(ffDir + L"\\profiles.ini",
+        "[InstallTEST]\n"
+        "Default=Profiles/abc123.default-release\n"
+        "\n"
+        "[Profile0]\n"
+        "Name=default-release\n"
+        "IsRelative=1\n"
+        "Path=Profiles/abc123.default-release\n"
+        "Default=1\n");
+    writeText(ffProfDir + L"\\prefs.js",
+        "user_pref(\"browser.startup.homepage\", \"about:home\");\n"
+        "user_pref(\"gfx.font_rendering.cleartype_params.cleartype_level\", 100);\n");
+    writeText(ffProfDir + L"\\user.js", "// custom user pref\nuser_pref(\"ui.prefersReducedMotion\", 0);\n");
+
+    AppAaDiscoveryRoots roots{};
+    roots.appDataRoaming = roaming;
+    roots.appDataLocal   = local;
+    roots.puttyRegSubKey = L"-";
+
+    const auto initial = DiscoverAppAaStatuses(&roots);
+    bool discOk = (initial.size() == 5u);
+    auto findById = [](const std::vector<AppAaEntry>& v, const std::wstring& id) -> const AppAaEntry* {
+        for (const auto& e : v) if (e.id == id) return &e;
+        return nullptr;
+    };
+    const auto* jb0 = findById(initial, L"jb:JetBrains Rider2026.3");
+    const auto* as0 = findById(initial, L"jb:Google AndroidStudio2026.1");
+    const auto* wt0 = findById(initial, L"wt:stable");
+    const auto* st0 = findById(initial, L"st:4");
+    const auto* ff0 = findById(initial, L"ff:default-release");
+    discOk = discOk &&
+             jb0 && jb0->currentMode == AppAaMode::Subpixel && jb0->isImplicitDefault &&
+             as0 && as0->currentMode == AppAaMode::Mixed &&
+             wt0 && wt0->currentMode == AppAaMode::Subpixel && !wt0->requiresAppRestart &&
+             st0 && st0->currentMode == AppAaMode::Subpixel && !st0->requiresAppRestart &&
+             ff0 && ff0->currentMode == AppAaMode::Subpixel && ff0->requiresAppRestart;
+    CHECK(discOk, "DiscoverAppAaStatuses detects JetBrains, Android Studio (Mixed), Windows Terminal, Sublime Text & Firefox accurately");
+
+    // 2. Batch switch ALL 5 detected apps to Grayscale & verify lossless preservation
+    std::vector<AppAaEntry> afterGray;
+    std::wstring graySummary;
+    const int switched = SetAllDetectedAppsToGrayscale(&afterGray, &graySummary, &roots);
+    bool allGrayOk = (switched == 5 && afterGray.size() == 5u);
+    for (const auto& e : afterGray) {
+        if (e.currentMode != AppAaMode::Grayscale) allGrayOk = false;
+    }
+    const std::string jbAfter = readText(jbPath);
+    const std::string wtAfter = readText(wtPath);
+    const std::string stAfter = readText(stPath);
+    const std::string ffUserAfter = readText(ffProfDir + L"\\user.js");
+    const bool preservedOk =
+        jbAfter.find("SHOW_PREVIEW_IN_SEARCH_EVERYWHERE") != std::string::npos &&
+        jbAfter.find("IDE_AA_TYPE\" value=\"Greyscale\"") != std::string::npos &&
+        jbAfter.find("EDITOR_AA_TYPE\" value=\"Greyscale\"") != std::string::npos &&
+        wtAfter.find("// User comment must be preserved") != std::string::npos &&
+        wtAfter.find("\"antialiasingMode\": \"grayscale\"") != std::string::npos &&
+        stAfter.find("// Sublime comment") != std::string::npos &&
+        stAfter.find("\"directwrite\"") != std::string::npos &&
+        stAfter.find("\"gray_antialias\"") != std::string::npos &&
+        stAfter.find("subpixel_antialias") == std::string::npos &&
+        ffUserAfter.find("ui.prefersReducedMotion") != std::string::npos &&
+        ffUserAfter.find("cleartype_level\", 0") != std::string::npos;
+    // Idempotency: second call should change 0
+    const int switchedAgain = SetAllDetectedAppsToGrayscale(nullptr, nullptr, &roots);
+    CHECK(allGrayOk && preservedOk && switchedAgain == 0,
+          "SetAllDetectedAppsToGrayscale switches all 5 apps idempotently to Grayscale while preserving existing settings & comments");
+
+    // 3. Batch revert ALL 5 back to stock defaults cleanly
+    std::vector<AppAaEntry> afterRev;
+    const int reverted = RevertAllDetectedAppsToDefault(&afterRev, nullptr, &roots);
+    bool allRevOk = (reverted == 5 && afterRev.size() == 5u);
+    for (const auto& e : afterRev) {
+        if (e.currentMode != AppAaMode::Subpixel) allRevOk = false;
+    }
+    const std::string jbRev = readText(jbPath);
+    const std::string stRev = readText(stPath);
+    const std::string ffUserRev = readText(ffProfDir + L"\\user.js");
+    const std::string ffPrefsRev = readText(ffProfDir + L"\\prefs.js");
+    const bool revCleanOk =
+        jbRev.find("SHOW_PREVIEW_IN_SEARCH_EVERYWHERE") != std::string::npos &&
+        jbRev.find("IDE_AA_TYPE") == std::string::npos &&
+        stRev.find("\"directwrite\"") != std::string::npos &&
+        stRev.find("gray_antialias") == std::string::npos &&
+        ffUserRev.find("ui.prefersReducedMotion") != std::string::npos &&
+        ffUserRev.find("cleartype_level") == std::string::npos &&
+        ffPrefsRev.find("cleartype_level") == std::string::npos;
+    CHECK(allRevOk && revCleanOk,
+          "RevertAllDetectedAppsToDefault cleanly restores all 5 apps to stock defaults without disturbing user preferences");
+
+    // Best-effort temp sandbox cleanup
+    std::wstring cmdRm = L"cmd /c rd /s /q \"" + sbRoot + L"\"";
+    STARTUPINFOW siRm{ sizeof(siRm) };
+    PROCESS_INFORMATION piRm{};
+    if (CreateProcessW(nullptr, cmdRm.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &siRm, &piRm)) {
+        WaitForSingleObject(piRm.hProcess, 5000);
+        CloseHandle(piRm.hThread);
+        CloseHandle(piRm.hProcess);
+    }
+
+    // 4. Clean trace-log labels (no saeot_diag.jsonl / no verbose default-off text) + 5-language App AA keys + XAML wiring
+    const std::wstring prevLang = i18n::GetLanguagePreference();
+    static constexpr const wchar_t* kLangs5[5] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+    static constexpr const char* kAppAaKeys[] = {
+        "gui.sec.app_aa", "gui.app_aa.desc", "gui.app_aa.summary_fmt",
+        "gui.app_aa.btn_all_gray", "gui.app_aa.btn_all_revert", "gui.app_aa.btn_refresh",
+        "gui.app_aa.btn_to_gray", "gui.app_aa.btn_revert",
+        "gui.app_aa.mode_gray", "gui.app_aa.mode_subpixel", "gui.app_aa.mode_subpixel_def",
+        "gui.app_aa.mode_aliased", "gui.app_aa.mode_mixed", "gui.app_aa.empty",
+        "gui.app_aa.hint_instant", "gui.app_aa.hint_restart",
+        "gui.app_aa.fb_switched_one", "gui.app_aa.fb_reverted_one",
+        "gui.app_aa.fb_switched_all", "gui.app_aa.fb_reverted_all",
+        "gui.app_aa.fb_none_needed", "gui.app_aa.fb_err", "gui.app_aa.footnote"
+    };
+    bool i18nOk = true;
+    for (const wchar_t* lc : kLangs5) {
+        i18n::SetLanguage(lc);
+        const std::wstring tl = i18n::Tr("gui.chk.trace_log");
+        const std::wstring de = i18n::Tr("gui.diag.detail_empty");
+        if (tl.find(L"saeot_diag.jsonl") != std::wstring::npos ||
+            de.find(L"saeot_diag.jsonl") != std::wstring::npos ||
+            tl.find(L"기본 꺼짐") != std::wstring::npos ||
+            tl.find(L"off by default") != std::wstring::npos) {
+            printf("    [DIAG Test33] verbose trace_log/detail_empty remains in %ls\n", lc);
+            i18nOk = false;
+        }
+        for (const char* k : kAppAaKeys) {
+            const std::wstring v = i18n::Tr(k);
+            if (v.empty() || v == std::wstring(k, k + std::strlen(k))) {
+                printf("    [DIAG Test33] missing key %ls:%s\n", lc, k);
+                i18nOk = false;
+            }
+        }
+    }
+    i18n::SetLanguage(prevLang);
+
+    auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+        std::wstring dir = GetExecutableDirectory();
+        for (int up = 0; up < 5; ++up) {
+            std::wstring cand = dir + L"\\" + rel;
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+            size_t sl = dir.find_last_of(L"\\/");
+            if (sl == std::wstring::npos) break;
+            dir.resize(sl);
+        }
+        return {};
+    };
+    const std::string sx = readText(findRepoFile(L"src\\ui\\MainWindow.xaml"));
+    const std::string sc = readText(findRepoFile(L"src\\ui\\MainWindow.xaml.cpp"));
+    const bool uiWiredOk =
+        sx.find("x:Name=\"CardAppAaSettings\"") != std::string::npos &&
+        sx.find("x:Name=\"BtnCollapseAppAa\"") != std::string::npos &&
+        sx.find("x:Name=\"BtnAppAaSwitchAll\"") != std::string::npos &&
+        sx.find("x:Name=\"BtnAppAaRevertAll\"") != std::string::npos &&
+        sx.find("x:Name=\"PanelAppAaRows\"") != std::string::npos &&
+        sc.find("DiscoverAppAaStatuses()") != std::string::npos &&
+        sc.find("SetAllDetectedAppsToGrayscale") != std::string::npos;
+
+    CHECK(i18nOk && uiWiredOk,
+          "Verbose saeot_diag.jsonl / default-off trace log wording removed & all 23 Per-App AA i18n keys + XAML wiring verified across 5 languages");
+}
+
 int main(int argc, char** argv) {
+    // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
+    if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        if (!hHook) return 10;
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShutdown = void(WINAPI*)();
+        auto pInstall   = reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit"));
+        auto pUninstall = reinterpret_cast<FnHookShutdown>(GetProcAddress(hHook, "SaeotHookShutdown"));
+        if (!pInstall) { FreeLibrary(hHook); return 11; }
+        pInstall(TRUE);
+
+        HMODULE hD3D = LoadLibraryW(L"d3d11.dll");
+        HMODULE hD2D = LoadLibraryW(L"d2d1.dll");
+        if (!hD3D || !hD2D) { if (pUninstall) pUninstall(); FreeLibrary(hHook); return 12; }
+
+        using FnD3D11CreateDevice = HRESULT(WINAPI*)(
+            IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+            ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+        using FnD2D1CreateFactory = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
+        auto pD3DCreate = reinterpret_cast<FnD3D11CreateDevice>(GetProcAddress(hD3D, "D3D11CreateDevice"));
+        auto pD2DCreate = reinterpret_cast<FnD2D1CreateFactory>(GetProcAddress(hD2D, "D2D1CreateFactory"));
+        if (!pD3DCreate || !pD2DCreate) { if (pUninstall) pUninstall(); FreeLibrary(hHook); return 13; }
+
+        ID3D11Device* d3d = nullptr;
+        IDXGIDevice*  dxgi = nullptr;
+        ID2D1Factory7* fac7 = nullptr;
+        ID2D1Device6*  dev6 = nullptr;
+        ID2D1Device2*  dev2 = nullptr;
+        ID2D1Device4*  dev4 = nullptr;
+        IDXGIDevice*   dxgiOut = nullptr;
+        ID2D1DeviceContext2* dc2 = nullptr;
+        ID2D1DeviceContext4* dc4 = nullptr;
+
+        int rc = 0;
+        HRESULT hr = pD3DCreate(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, nullptr);
+        if (FAILED(hr) || !d3d) rc = 20;
+        if (rc == 0 && (FAILED(d3d->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi))) || !dxgi)) rc = 21;
+        if (rc == 0 && (FAILED(pD2DCreate(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory7), nullptr, reinterpret_cast<void**>(&fac7))) || !fac7)) rc = 22;
+        if (rc == 0 && (FAILED(fac7->CreateDevice(dxgi, &dev6)) || !dev6)) rc = 23;
+        if (rc == 0 && (FAILED(dev6->QueryInterface(__uuidof(ID2D1Device2), reinterpret_cast<void**>(&dev2))) || !dev2)) rc = 24;
+        if (rc == 0 && (FAILED(dev6->QueryInterface(__uuidof(ID2D1Device4), reinterpret_cast<void**>(&dev4))) || !dev4)) rc = 25;
+
+        // Exact crash sequence from Windows Terminal (wt.exe) under v2.16.0:
+        if (rc == 0) {
+            hr = dev2->GetDxgiDevice(&dxgiOut);
+            if (FAILED(hr) || dxgiOut != dxgi) rc = 30;
+        }
+        if (rc == 0) {
+            hr = dev2->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc2);
+            if (FAILED(hr) || !dc2) rc = 31;
+        }
+        if (rc == 0) {
+            const UINT64 maxMem = dev4->GetMaximumColorGlyphCacheMemory();
+            if (maxMem == 0) rc = 32;
+        }
+        if (rc == 0) {
+            hr = dev4->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc4);
+            if (FAILED(hr) || !dc4) rc = 33;
+        }
+
+        if (dc4) dc4->Release();
+        if (dc2) dc2->Release();
+        if (dxgiOut) dxgiOut->Release();
+        if (dev4) dev4->Release();
+        if (dev2) dev2->Release();
+        if (dev6) dev6->Release();
+        if (fac7) fac7->Release();
+        if (dxgi) dxgi->Release();
+        if (d3d) d3d->Release();
+        if (pUninstall) pUninstall();
+        FreeLibrary(hHook);
+        return rc;
+    }
+
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
         using FnSetProcessMitigationPolicy = BOOL(WINAPI*)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
@@ -18245,6 +18766,8 @@ int main(int argc, char** argv) {
     TestErrorNotificationDedupRedBadgeAndQuickExclude();
     TestSettingsUiConsolidationSoftRestartAndAutoUpdate();
     TestTransparentNfdToNfcRenderingAndClipboard();
+    TestD2D12DeviceVtableCompatAndUiRedesign();
+    TestPerAppGrayscaleAntialiasingAndCleanLogLabels();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

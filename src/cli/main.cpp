@@ -1614,11 +1614,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         {
             MacInputSettings mi{};
             LoadMacInputSettings(mi);
-            const bool isKr106 = IsKorean103106Keyboard();
-            const std::wstring charsTrig = MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106);
-            const std::wstring subTrig   = MacInputTriggerKeyToDisplayName(mi.subwordTrigger, isKr106);
+            const std::wstring charsTrig = MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger);
+            const std::wstring subTrig   = MacInputTriggerKeyToDisplayName(mi.subwordTrigger);
             const std::wstring subFb     = MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode);
-            PrintW(ko ? L"\n[macOS 키 입력 지원 · 실험적 기능]\n" : L"\n[macOS Keyboard Input · Experimental]\n");
+            PrintW(ko ? L"\n[macOS 키 입력 지원]\n" : L"\n[macOS Keyboard Input]\n");
             PrintW(ko ? L"  특수문자 단축키: %s | 트리거: %s | 활성 단축키: %zu/94 | 예외 앱: %zu개\n"
                       : L"  Special Chars:  %s | Trigger: %s | Enabled: %zu/94 | Excluded: %zu\n",
                    mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
@@ -2854,7 +2853,6 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
 
         MacInputSettings mi{};
         LoadMacInputSettings(mi);
-        const bool isKr106 = IsKorean103106Keyboard();
 
         auto joinApps = [](const std::vector<std::wstring>& apps, bool isKo) -> std::wstring {
             if (apps.empty()) return isKo ? L"(없음)" : L"(none)";
@@ -2869,11 +2867,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         if (sub == L"status" || sub == L"show" || sub == L"list") {
             std::wstring acProc;
             const bool acRunning = IsAnyActiveAntiCheatOrGameRunning(&acProc);
-            PrintW(ko ? L"\n[새옷 (saeot) macOS 키 입력 지원 (실험적 기능)]\n" : L"\n[saeot macOS Keyboard Input Settings (Experimental)]\n");
+            PrintW(ko ? L"\n[새옷 (saeot) macOS 키 입력 지원]\n" : L"\n[saeot macOS Keyboard Input Settings]\n");
             PrintW(ko ? L"  설정 파일:       %s\n" : L"  Config File:     %s\n", GetDefaultMacInputConfigPath().c_str());
-            PrintW(ko ? L"  감지된 키보드:   %s\n" : L"  Keyboard Type:   %s\n",
-                   isKr106 ? (ko ? L"한국어 103/106키 (자동 기본값: 왼쪽 Alt)" : L"Korean 103/106-key (Auto default: Left Alt)")
-                           : (ko ? L"표준 키보드 (자동 기본값: 양쪽 Alt)" : L"Standard Keyboard (Auto default: Both Alt)"));
             PrintW(ko ? L"  안티치트 보호:   %s\n" : L"  Anti-Cheat Guard:%s\n",
                    acRunning ? ((ko ? L"⚠ 감지됨 (" : L" ⚠ Active (") + acProc + (ko ? L") — 키보드 훅 자동 해제됨" : L") — hook suspended")).c_str()
                              : (ko ? L"● 대기 (안티치트·보호 게임 미실행)" : L" ● Ready (no anti-cheat/game running)"));
@@ -2883,7 +2878,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      상태:        %s\n" : L"      State:       %s\n",
                    mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
-                   MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
+                   MacInputTriggerKeyToSymbolDisplayName(mi.specialCharsTrigger).c_str(),
                    MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
             PrintW(ko ? L"      결합 부호:   %s (%s)\n" : L"      Combining:   %s (%s)\n",
                    MacDeadKeyModeToDisplayName(mi.specialCharsDeadKeyMode).c_str(),
@@ -2903,7 +2898,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      상태:        %s\n" : L"      State:       %s\n",
                    mi.subwordNavEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
-                   MacInputTriggerKeyToDisplayName(mi.subwordTrigger, isKr106).c_str(),
+                   MacInputTriggerKeyToDisplayName(mi.subwordTrigger).c_str(),
                    MacInputTriggerKeyToIniKey(mi.subwordTrigger));
             PrintW(ko ? L"      UIA 불가 시: %s (%s)\n" : L"      UIA Fallback:%s (%s)\n",
                    MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode).c_str(),
@@ -3100,7 +3095,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"install" || op == L"register") {
-                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger);
                     std::wstring names;
                     const int n = InstallAllDetectedVsCodeBridges(eff, &names);
                     SignalConfigSyncEvent();
@@ -3153,7 +3148,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"install" || op == L"register") {
-                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger);
                     std::wstring names;
                     const int n = InstallAllDetectedJetBrainsBridges(eff, &names);
                     PrintW(ko ? L"[saeot] %d개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다 (IDE 재시작 필요): %s\n"
@@ -3226,7 +3221,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     std::wstring filter = (argc >= 6) ? std::wstring(argv[5]) : L"";
                     std::transform(filter.begin(), filter.end(), filter.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
                     const auto& tbl = GetAllMacOptionShortcuts();
-                    const std::wstring trigShort = MacInputTriggerKeyShortLabel(ResolveEffectiveTriggerKey(mi.specialCharsTrigger, isKr106));
+                    const std::wstring trigShort = MacInputTriggerKeyShortLabel(ResolveEffectiveTriggerKey(mi.specialCharsTrigger));
                     PrintW(ko ? L"\n[macOS 특수문자 단축키 목록 (%zu/%zu 활성)]\n"
                               : L"\n[macOS Special Character Shortcuts (%zu/%zu enabled)]\n",
                            mi.EnabledShortcutCount(), tbl.size());
@@ -3337,24 +3332,24 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             if (act == L"trigger") {
                 if (argc < 5) {
-                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt\n"
-                                 : L"[Error] Specify trigger key: capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt\n");
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | lalt | ralt | bothalt | rctrl | ctrlalt\n"
+                                 : L"[Error] Specify trigger key: capslock | lalt | ralt | bothalt | rctrl | ctrlalt\n");
                     return 1;
                 }
                 MacInputTriggerKey tk = MacInputTriggerKey::CapsLock;
                 if (!ParseMacInputTriggerKey(argv[4], tk)) {
-                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n"
-                              : L"[Error] Unsupported trigger key '%s' (capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n", argv[4]);
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | lalt | ralt | bothalt | rctrl | ctrlalt)\n"
+                              : L"[Error] Unsupported trigger key '%s' (capslock | lalt | ralt | bothalt | rctrl | ctrlalt)\n", argv[4]);
                     return 1;
                 }
                 mi.subwordTrigger = tk;
                 saveAndSyncMacInput(mi);
                 PrintW(ko ? L"[saeot] 서브워드 이동 트리거 키 저장 및 적용 완료: %s\n"
                           : L"[saeot] Subword navigation trigger key saved & applied: %s\n",
-                       MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+                       MacInputTriggerKeyToDisplayName(tk).c_str());
 
                 // Auto-sync already-registered VS Code & JetBrains IDE bridges to match the new trigger key!
-                const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(tk, isKr106);
+                const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(tk);
                 std::wstring vscNames, jbNames;
                 const int nVsc = (mi.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
                                   mi.subwordVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge)
@@ -3414,7 +3409,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"install" || op == L"register") {
-                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger);
                     std::wstring names;
                     const int n = InstallAllDetectedVsCodeBridges(eff, &names);
                     SignalConfigSyncEvent();
@@ -3467,7 +3462,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"install" || op == L"register") {
-                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger);
                     std::wstring names;
                     const int n = InstallAllDetectedJetBrainsBridges(eff, &names);
                     PrintW(ko ? L"[saeot] %d개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다 (IDE 재시작 필요): %s\n"
