@@ -299,7 +299,7 @@ const std::vector<MacOptionShortcutDef>& GetAllMacOptionShortcuts() {
     static const std::vector<MacOptionShortcutDef> kTable = {
         // ---- Layer 1: Option + Key (47 entries) ----
         // Row 0: Number / Top row (13)
-        { "opt_grave",     0x29, false, true,  0x0060u, L"`",  L"억음 부호(백틱 · 1타)",     L"Grave Accent (1-tap)",        0 },
+        { "opt_grave",     0x29, false, true,  0x0060u, L"`",  L"억음 부호 (백틱)",          L"Grave Accent",                0 },
         { "opt_1",         0x02, false, false, 0x00A1u, L"1",  L"거꾸로 된 느낌표",          L"Inverted Exclamation Mark",   0 },
         { "opt_2",         0x03, false, false, 0x2122u, L"2",  L"상표 기호 (TM)",            L"Trade Mark Sign",             0 },
         { "opt_3",         0x04, false, false, 0x00A3u, L"3",  L"파운드 기호",               L"Pound Sign",                  0 },
@@ -316,12 +316,12 @@ const std::vector<MacOptionShortcutDef>& GetAllMacOptionShortcuts() {
         // Row 1: QWERTY row (13)
         { "opt_q",         0x10, false, false, 0x0153u, L"Q",  L"라틴 소문자 합자 oe",       L"Latin Small Ligature oe",     1 },
         { "opt_w",         0x11, false, false, 0x2211u, L"W",  L"합계 기호 (시그마)",        L"N-Ary Summation",             1 },
-        { "opt_e",         0x12, false, true,  0x00B4u, L"E",  L"양음 부호 (1타)",           L"Acute Accent (1-tap)",        1 },
+        { "opt_e",         0x12, false, true,  0x00B4u, L"E",  L"양음 부호",                 L"Acute Accent",                1 },
         { "opt_r",         0x13, false, false, 0x00AEu, L"R",  L"등록 상표 기호",            L"Registered Sign",             1 },
         { "opt_t",         0x14, false, false, 0x2020u, L"T",  L"칼표 (Dagger)",             L"Dagger",                      1 },
         { "opt_y",         0x15, false, false, 0x00A5u, L"Y",  L"엔화 기호",                 L"Yen Sign",                    1 },
-        { "opt_u",         0x16, false, true,  0x00A8u, L"U",  L"분음 부호 · 움라우트 (1타)", L"Diaeresis (1-tap)",           1 },
-        { "opt_i",         0x17, false, true,  0x02C6u, L"I",  L"곡절 악센트 (1타)",         L"Circumflex Accent (1-tap)",   1 },
+        { "opt_u",         0x16, false, true,  0x00A8u, L"U",  L"분음 부호 (움라우트)",      L"Diaeresis",                   1 },
+        { "opt_i",         0x17, false, true,  0x02C6u, L"I",  L"곡절 악센트",               L"Circumflex Accent",           1 },
         { "opt_o",         0x18, false, false, 0x00F8u, L"O",  L"사선 o (소문자)",           L"Latin Small Letter o Stroke", 1 },
         { "opt_p",         0x19, false, false, 0x03C0u, L"P",  L"원주율 파이",               L"Greek Small Letter Pi",       1 },
         { "opt_lbracket",  0x1A, false, false, 0x201Cu, L"[",  L"여는 큰따옴표",             L"Left Double Quotation Mark",  1 },
@@ -347,7 +347,7 @@ const std::vector<MacOptionShortcutDef>& GetAllMacOptionShortcuts() {
         { "opt_c",         0x2E, false, false, 0x00E7u, L"C",  L"세디유 소문자 c",           L"Latin Small c with Cedilla",  3 },
         { "opt_v",         0x2F, false, false, 0x221Au, L"V",  L"제곱근 기호 (루트)",        L"Square Root",                 3 },
         { "opt_b",         0x30, false, false, 0x222Bu, L"B",  L"적분 기호",                 L"Integral",                    3 },
-        { "opt_n",         0x31, false, true,  0x02DCu, L"N",  L"작은 물결표 (1타)",         L"Small Tilde (1-tap)",         3 },
+        { "opt_n",         0x31, false, true,  0x02DCu, L"N",  L"작은 물결표",               L"Small Tilde",                 3 },
         { "opt_m",         0x32, false, false, 0x00B5u, L"M",  L"마이크로 기호",             L"Micro Sign",                  3 },
         { "opt_comma",     0x33, false, false, 0x2264u, L",",  L"작거나 같음",               L"Less-Than or Equal To",       3 },
         { "opt_period",    0x34, false, false, 0x2265u, L".",  L"크거나 같음",               L"Greater-Than or Equal To",    3 },
@@ -705,16 +705,233 @@ std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKore
     }
 }
 
+std::wstring MacInputTriggerKeyToSymbolDisplayName(MacInputTriggerKey key) {
+    switch (key) {
+        case MacInputTriggerKey::CapsLock:  return i18n::Tr("macinput.trigger_sym.capslock");
+        case MacInputTriggerKey::LeftAlt:   return i18n::Tr("macinput.trigger_sym.lalt");
+        case MacInputTriggerKey::RightAlt:  return i18n::Tr("macinput.trigger_sym.ralt");
+        case MacInputTriggerKey::BothAlt:   return i18n::Tr("macinput.trigger_sym.bothalt");
+        case MacInputTriggerKey::RightCtrl: return i18n::Tr("macinput.trigger_sym.rctrl");
+        case MacInputTriggerKey::CtrlAlt:   return i18n::Tr("macinput.trigger_sym.ctrlalt");
+        default:                            return i18n::Tr("macinput.trigger_sym.capslock");
+    }
+}
+
 std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey) {
     switch (effectiveKey) {
-        case MacInputTriggerKey::CapsLock:  return L"Caps";
-        case MacInputTriggerKey::LeftAlt:   return L"L\u2325";
-        case MacInputTriggerKey::RightAlt:  return L"R\u2325";
-        case MacInputTriggerKey::BothAlt:   return L"\u2325";
-        case MacInputTriggerKey::RightCtrl: return L"RCtrl";
-        case MacInputTriggerKey::CtrlAlt:   return L"Ctrl+\u2325";
-        default:                            return L"Caps";
+        case MacInputTriggerKey::CapsLock:  return L"\u21EA";          // ⇪
+        case MacInputTriggerKey::LeftAlt:   return L"L\u2325";         // L⌥
+        case MacInputTriggerKey::RightAlt:  return L"R\u2325";         // R⌥
+        case MacInputTriggerKey::BothAlt:   return L"\u2325";          // ⌥
+        case MacInputTriggerKey::RightCtrl: return L"R\u2303";         // R⌃
+        case MacInputTriggerKey::CtrlAlt:   return L"\u2303+\u2325";   // ⌃+⌥
+        default:                            return L"\u21EA";
     }
+}
+
+const wchar_t* MacDeadKeyModeToIniKey(MacDeadKeyMode mode) noexcept {
+    return (mode == MacDeadKeyMode::CombineActive) ? L"combine" : L"none";
+}
+
+bool ParseMacDeadKeyMode(const std::wstring& raw, MacDeadKeyMode& outMode) noexcept {
+    const std::wstring v = ToLowerW(TrimW(raw));
+    if (v == L"none" || v == L"off" || v == L"direct" || v == L"nocombine" || v == L"no_combine" || v == L"0" || v == L"false") {
+        outMode = MacDeadKeyMode::NoCombine;
+        return true;
+    }
+    if (v == L"combine" || v == L"on" || v == L"deadkey" || v == L"dead_key" || v == L"active" || v == L"1" || v == L"true") {
+        outMode = MacDeadKeyMode::CombineActive;
+        return true;
+    }
+    return false;
+}
+
+std::wstring MacDeadKeyModeToDisplayName(MacDeadKeyMode mode) {
+    return i18n::Tr(mode == MacDeadKeyMode::CombineActive
+        ? "macinput.deadkey.combine"
+        : "macinput.deadkey.none");
+}
+
+MacDeadKeyKind ScanCodeToMacDeadKeyKind(uint16_t scanCode) noexcept {
+    switch (scanCode) {
+        case 0x29: return MacDeadKeyKind::Grave;      // `
+        case 0x12: return MacDeadKeyKind::Acute;      // E
+        case 0x16: return MacDeadKeyKind::Diaeresis;  // U
+        case 0x17: return MacDeadKeyKind::Circumflex; // I
+        case 0x31: return MacDeadKeyKind::Tilde;      // N
+        default:   return MacDeadKeyKind::None;
+    }
+}
+
+wchar_t MacDeadKeyStandaloneChar(MacDeadKeyKind kind) noexcept {
+    switch (kind) {
+        case MacDeadKeyKind::Grave:      return 0x0060; // `
+        case MacDeadKeyKind::Acute:      return 0x00B4; // ´
+        case MacDeadKeyKind::Diaeresis:  return 0x00A8; // ¨
+        case MacDeadKeyKind::Circumflex: return 0x02C6; // ˆ
+        case MacDeadKeyKind::Tilde:      return 0x02DC; // ˜
+        default:                         return 0;
+    }
+}
+
+wchar_t ComposeMacDeadKeyByScan(MacDeadKeyKind kind, uint16_t baseScanCode, bool upper) noexcept {
+    switch (kind) {
+        case MacDeadKeyKind::Grave:
+            switch (baseScanCode) {
+                case 0x1E: return upper ? 0x00C0 : 0x00E0; // À / à
+                case 0x12: return upper ? 0x00C8 : 0x00E8; // È / è
+                case 0x17: return upper ? 0x00CC : 0x00EC; // Ì / ì
+                case 0x18: return upper ? 0x00D2 : 0x00F2; // Ò / ò
+                case 0x16: return upper ? 0x00D9 : 0x00F9; // Ù / ù
+                default:   return 0;
+            }
+        case MacDeadKeyKind::Acute:
+            switch (baseScanCode) {
+                case 0x1E: return upper ? 0x00C1 : 0x00E1; // Á / á
+                case 0x12: return upper ? 0x00C9 : 0x00E9; // É / é
+                case 0x17: return upper ? 0x00CD : 0x00ED; // Í / í
+                case 0x18: return upper ? 0x00D3 : 0x00F3; // Ó / ó
+                case 0x16: return upper ? 0x00DA : 0x00FA; // Ú / ú
+                default:   return 0;
+            }
+        case MacDeadKeyKind::Diaeresis:
+            switch (baseScanCode) {
+                case 0x1E: return upper ? 0x00C4 : 0x00E4; // Ä / ä
+                case 0x12: return upper ? 0x00CB : 0x00EB; // Ë / ë
+                case 0x17: return upper ? 0x00CF : 0x00EF; // Ï / ï
+                case 0x18: return upper ? 0x00D6 : 0x00F6; // Ö / ö
+                case 0x16: return upper ? 0x00DC : 0x00FC; // Ü / ü
+                case 0x15: return upper ? 0x0178 : 0x00FF; // Ÿ / ÿ
+                default:   return 0;
+            }
+        case MacDeadKeyKind::Circumflex:
+            switch (baseScanCode) {
+                case 0x1E: return upper ? 0x00C2 : 0x00E2; // Â / â
+                case 0x12: return upper ? 0x00CA : 0x00EA; // Ê / ê
+                case 0x17: return upper ? 0x00CE : 0x00EE; // Î / î
+                case 0x18: return upper ? 0x00D4 : 0x00F4; // Ô / ô
+                case 0x16: return upper ? 0x00DB : 0x00FB; // Û / û
+                default:   return 0;
+            }
+        case MacDeadKeyKind::Tilde:
+            switch (baseScanCode) {
+                case 0x1E: return upper ? 0x00C3 : 0x00E3; // Ã / ã
+                case 0x31: return upper ? 0x00D1 : 0x00F1; // Ñ / ñ
+                case 0x18: return upper ? 0x00D5 : 0x00F5; // Õ / õ
+                default:   return 0;
+            }
+        default:
+            return 0;
+    }
+}
+
+MacDeadKeyStepResult MacDeadKeyStateMachine::OnMatchedShortcut(
+    uint16_t scanCode,
+    bool shiftLayer,
+    wchar_t mappedChar,
+    bool combineEnabled,
+    uintptr_t liveHwnd,
+    ULONGLONG nowTick) noexcept
+{
+    if (IsPending() &&
+        ((liveHwnd != 0 && pendingHwnd != 0 && liveHwnd != pendingHwnd) ||
+         (nowTick >= armedTick && (nowTick - armedTick) > kPendingTimeoutMs))) {
+        Clear();
+    }
+
+    const MacDeadKeyKind newDead = (!shiftLayer && combineEnabled)
+        ? ScanCodeToMacDeadKeyKind(scanCode)
+        : MacDeadKeyKind::None;
+
+    if (!IsPending()) {
+        if (newDead != MacDeadKeyKind::None) {
+            pending     = newDead;
+            pendingHwnd = liveHwnd;
+            armedTick   = nowTick;
+            return { MacDeadKeyAction::ArmedSwallow, 0, 0 };
+        }
+        return { MacDeadKeyAction::EmitSingle, mappedChar, 0 };
+    }
+
+    const wchar_t prevAccent = MacDeadKeyStandaloneChar(pending);
+    if (newDead == pending) {
+        // Same dead key pressed twice -> emit standalone accent once & exit dead state
+        Clear();
+        return { MacDeadKeyAction::EmitSingle, prevAccent, 0 };
+    }
+    if (newDead != MacDeadKeyKind::None) {
+        // Different dead key pressed -> flush previous accent & arm the new dead key
+        pending     = newDead;
+        pendingHwnd = liveHwnd;
+        armedTick   = nowTick;
+        return { MacDeadKeyAction::EmitSingle, prevAccent, 0 };
+    }
+
+    // Non-dead macOS shortcut while a dead key was pending -> flush accent then shortcut symbol
+    Clear();
+    return { MacDeadKeyAction::EmitPair, prevAccent, mappedChar };
+}
+
+MacDeadKeyStepResult MacDeadKeyStateMachine::OnFollowUpKeyDown(
+    WORD vk,
+    uint16_t scanCode,
+    bool isExt,
+    bool upper,
+    bool ctrlHeld,
+    bool altHeld,
+    bool winHeld,
+    uintptr_t liveHwnd,
+    ULONGLONG nowTick) noexcept
+{
+    if (!IsPending()) {
+        return { MacDeadKeyAction::None, 0, 0 };
+    }
+
+    if ((liveHwnd != 0 && pendingHwnd != 0 && liveHwnd != pendingHwnd) ||
+        (nowTick >= armedTick && (nowTick - armedTick) > kPendingTimeoutMs)) {
+        Clear();
+        return { MacDeadKeyAction::CancelPassthrough, 0, 0 };
+    }
+
+    if (ctrlHeld || altHeld || winHeld) {
+        Clear();
+        return { MacDeadKeyAction::CancelPassthrough, 0, 0 };
+    }
+
+    if (vk == VK_ESCAPE || vk == VK_BACK) {
+        Clear();
+        return { MacDeadKeyAction::CancelSwallow, 0, 0 };
+    }
+
+    if (vk == VK_SPACE) {
+        const wchar_t standalone = MacDeadKeyStandaloneChar(pending);
+        Clear();
+        return { MacDeadKeyAction::EmitSingle, standalone, 0 };
+    }
+
+    const bool isControlOrNav =
+        isExt ||
+        vk == VK_RETURN || vk == VK_TAB || vk == VK_PAUSE || vk == VK_SNAPSHOT ||
+        vk == VK_SCROLL || vk == VK_NUMLOCK || vk == VK_APPS || vk == VK_SLEEP ||
+        vk == VK_INSERT || vk == VK_DELETE || vk == VK_HELP ||
+        (vk >= VK_PRIOR && vk <= VK_DOWN) ||
+        (vk >= VK_F1 && vk <= VK_F24) ||
+        (vk >= VK_KANA && vk <= VK_KANJI) ||
+        (vk >= VK_CONVERT && vk <= VK_MODECHANGE) ||
+        vk == VK_PROCESSKEY ||
+        (vk >= VK_BROWSER_BACK && vk <= VK_LAUNCH_APP2);
+    if (isControlOrNav || scanCode >= 128u) {
+        Clear();
+        return { MacDeadKeyAction::CancelPassthrough, 0, 0 };
+    }
+
+    const wchar_t composed   = ComposeMacDeadKeyByScan(pending, scanCode, upper);
+    const wchar_t standalone = MacDeadKeyStandaloneChar(pending);
+    Clear();
+    if (composed != 0) {
+        return { MacDeadKeyAction::EmitSingle, composed, 0 };
+    }
+    return { MacDeadKeyAction::EmitAndReplayOrigKey, standalone, 0 };
 }
 
 const wchar_t* MacSubwordFallbackModeToIniKey(MacSubwordFallbackMode mode) noexcept {
@@ -986,6 +1203,7 @@ static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& sIn) {
     buf += L"[SpecialChars]\r\n";
     buf += L"Enabled=" + std::wstring(s.specialCharsEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.specialCharsTrigger)) + L"\r\n";
+    buf += L"DeadKeyMode=" + std::wstring(MacDeadKeyModeToIniKey(s.specialCharsDeadKeyMode)) + L"\r\n";
     buf += L"GoogleDocsPngPaste=" + std::wstring(s.googleDocsPngPaste ? L"1" : L"0") + L"\r\n";
     buf += L"GoogleDocsPngSize=" + std::to_wstring(NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize)) + L"\r\n";
     writeEntries(s.specialCharsExcludedApps, s.specialCharsExclusionEntries);
@@ -1107,6 +1325,11 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 MacInputTriggerKey tk = MacInputTriggerKey::Auto;
                 if (ParseMacInputTriggerKey(val, tk)) {
                     out.specialCharsTrigger = tk;
+                }
+            } else if (_wcsicmp(key.c_str(), L"DeadKeyMode") == 0) {
+                MacDeadKeyMode dm = MacDeadKeyMode::NoCombine;
+                if (ParseMacDeadKeyMode(val, dm)) {
+                    out.specialCharsDeadKeyMode = dm;
                 }
             } else if (_wcsicmp(key.c_str(), L"GoogleDocsPngPaste") == 0) {
                 out.googleDocsPngPaste = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);

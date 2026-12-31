@@ -328,7 +328,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.nav.fontsub"]        = L"フォント置換";
     m["gui.nav.macinput"]       = L"macOS キー入力支援";
     m["gui.nav.macinput.exp_short"] = L"実験的";
-    m["gui.nav.macinput.tip"]   = L"macOS キー入力支援 (実験的機能)";
+    m["gui.nav.macinput.tip"]   = L"macOS キー入力支援";
     m["gui.nav.ebdt"]           = L"EBDT ミラーキャッシュ";
     m["gui.nav.diag"]           = L"診断・ログ";
     m["gui.nav.updates"]        = L"アップデート";
@@ -570,7 +570,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
         L"  saeot_cli lcdfilter <モード> LCD フィルター: light|default|none      [標準権限]\n"
         L"  saeot_cli ebdt <オプション> EBDT 無視: on|off|list|cache|refresh     [標準権限]\n"
         L"  saeot_cli fontsub [コマンド] フォント置換設定の確認と編集            [標準権限]\n"
-        L"  saeot_cli macinput [コマンド] macOS キー入力 (実験的: 特殊文字・サブワード) 設定/制御 [標準権限]\n"
+        L"  saeot_cli macinput [コマンド] macOS キー入力 (特殊文字・サブワード) 設定/制御 [標準権限]\n"
         L"  saeot_cli chromium-boost <m> Chromium ブースト: off|hanja|all        [標準権限]\n"
         L"  saeot_cli channel <ch>      アップデートチャンネル: release|beta     [標準権限]\n"
         L"  saeot_cli diagnose [フィルタ] 実行中アプリのサブシステム・エンジン・フック診断 [標準権限]\n"
@@ -758,14 +758,14 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
         L"  saeot_cli fontsub clear                                      すべてのカスタム置換ルールを削除\n"
         L"  saeot_cli fontsub installed [検索語]                         システム登録済みフォント名を検索・一覧表示\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
-    m["menu.macinput.chars"]            = L"macOS 特殊文字ショートカット (実験的)";
-    m["menu.macinput.subword"]          = L"macOS 風サブワードカーソル移動 (実験的)";
+    // macOS Keyboard Input (Special Characters + Subword Navigation)
+    m["menu.macinput.chars"]            = L"macOS 特殊文字ショートカット";
+    m["menu.macinput.subword"]          = L"macOS 風サブワードカーソル移動";
     m["balloon.macinput_saved.title"]   = L"macOS キー入力設定を適用しました";
     m["balloon.macinput_saved.msg"]     = L"特殊文字ショートカット: %s · サブワード移動: %s";
     m["gui.macinput.page_title"]        = L"macOS キー入力支援";
-    m["gui.macinput.exp_badge"]         = L"実験的機能";
-    m["gui.macinput.exp_desc"]          = L"macOS の Option 特殊文字ショートカットと、CamelCase・記号区切りのサブワード移動・削除を Windows 上で実験的に提供します。アプリや IME 環境に応じて挙動が改善・変更される場合があります。";
+    m["gui.macinput.exp_badge"]         = L"実験的";
+    m["gui.macinput.exp_desc"]          = L"macOS の ⌥ 特殊文字ショートカットと、CamelCase・記号区切りのサブワード移動・削除を Windows 上で提供します。";
     m["macinput.trigger.capslock"]      = L"CapsLock (既定 · 推奨 · 単押しで元の CapsLock 切替を維持)";
     m["macinput.trigger.auto_kr106"]    = L"自動 (韓国語 103/106 キー検出 → 左 Alt)";
     m["macinput.trigger.auto_std"]      = L"自動 (標準キーボード検出 → 左右 Alt)";
@@ -774,19 +774,32 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["macinput.trigger.bothalt"]       = L"左右 Alt (Left / Right Alt)";
     m["macinput.trigger.rctrl"]         = L"右 Ctrl (Right Ctrl)";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 同時押し";
+    m["macinput.trigger_sym.capslock"]  = L"⇪ (既定 · 推奨 · 単押しで元の ⇪ 切替を維持)";
+    m["macinput.trigger_sym.lalt"]      = L"左 ⌥";
+    m["macinput.trigger_sym.ralt"]      = L"右 ⌥";
+    m["macinput.trigger_sym.bothalt"]   = L"左右 ⌥";
+    m["macinput.trigger_sym.rctrl"]     = L"右 ⌃";
+    m["macinput.trigger_sym.ctrlalt"]   = L"⌃ + ⌥";
+    m["macinput.deadkey.none"]          = L"結合なし";
+    m["macinput.deadkey.combine"]       = L"結合記号入力を有効化";
     m["gui.macinput.capslock_advantage"]= L"CapsLock をトリガーキーにすると左手のホームポジションからすぐに押せ、Windows・ブラウザー・IDE の既存 Alt/Ctrl ショートカットと一切競合しません。他キーを組み合わせず単押し・長押しした場合は、元の CapsLock 動作もそのまま維持されます。";
+    m["gui.macinput.chars.capslock_note"]= L"⇪ をトリガーキーにすると左手のホームポジションからすぐに押せ、既存の ⌥/⌃ ショートカットと競合しません。単独での単押し・長押し時は元の ⇪ 動作もそのまま維持されます。";
     m["macinput.fallback.ctrl"]         = L"Windows の単語移動・削除 (Ctrl+←/→/BS/Del) へフォールバック";
     m["macinput.fallback.passthrough"]  = L"元の入力 (トリガーキー + ←/→/BS/Del) をそのまま通す";
     m["gui.macinput.safety_title"]      = L"アンチチート・ゲーム自動保護およびフック即時解除";
     m["gui.macinput.safety_desc"]       = L"どちらの機能も既定ではオフです。有効な機能がない場合やアンチチート・保護対象ゲームが起動すると、キーボードフック (WH_KEYBOARD_LL) はシステムから完全に解除されます。";
     m["gui.macinput.tab.chars"]         = L"macOS 特殊文字ショートカット";
     m["gui.macinput.tab.subword"]       = L"macOS 風サブワード移動";
-    m["gui.macinput.chars.title"]       = L"macOS Option 特殊文字ショートカット (94種 · 物理キー位置基準)";
-    m["gui.macinput.chars.desc"]        = L"IME の入力状態に関わらず、物理キー位置基準で macOS の特殊文字を入力します。デッドキー 5種 (` · e · u · i · n) は合成待ちなしで 1 打で即時出力され、チェックを外した項目は元のトリガーキー + キー入力としてそのまま通過します。";
+    m["gui.macinput.chars.title"]       = L"macOS ⌥ 特殊文字ショートカット (94種 · 物理キー位置基準)";
+    m["gui.macinput.chars.desc"]        = L"IME の入力状態に関わらず、物理キー位置基準で macOS の特殊文字を入力します。デッドキー 5種 (` · E · U · I · N) は「結合なし」または「結合記号入力を有効化」から選択でき、チェックを外した項目は元の入力のまま通過します。";
     m["gui.macinput.chars.trigger_lbl"] = L"既定のトリガーキー";
+    m["gui.macinput.chars.deadkey_lbl"] = L"結合記号の入力方式";
     m["gui.macinput.kb_badge_kr106"]    = L"検出キーボード: 韓国語 103/106 キー — 自動選択時は左 Alt を使用 (右の韓/英キーを保護)";
     m["gui.macinput.kb_badge_std"]      = L"検出キーボード: 標準キーボード — 自動選択時は左右 Alt を使用";
-    m["gui.macinput.deadkey_note"]      = L"macOS のデッドキー 5種 (⌥+`, ⌥+E, ⌥+U, ⌥+I, ⌥+N) は 2 打目の合成待ちをせず、1 打でその記号を即座に出力します。";
+    m["gui.macinput.chars.kb_badge_kr106"] = L"検出キーボード: 韓国語 103/106 キー (右 ⌥ 位置は韓/英キー)";
+    m["gui.macinput.chars.kb_badge_std"]   = L"検出キーボード: 標準キーボード (左右 ⌥ 利用可能)";
+    m["gui.macinput.deadkey_note"]      = L"結合なし: デッドキー 5種 (%s+`, %s+E, %s+U, %s+I, %s+N) を合成待ちせずそのまま出力します。";
+    m["gui.macinput.deadkey_note_combine"] = L"結合記号有効: %s+`, %s+E, %s+U, %s+I, %s+N の後に母音・N を押すと合成文字を入力します (例: %s+E → e = é, ⇧+E = É · Space = 単独記号 · ⌫/⎋ = 取消)。";
     m["gui.macinput.excl.title"]        = L"除外プログラム (元の入力を維持)";
     m["gui.macinput.excl.desc"]         = L"下に登録された実行ファイルがアクティブウィンドウの間は、キー入力を横取りせずそのまま渡します。";
     m["gui.macinput.excl.placeholder"]  = L"プロセス名を入力 (例: code.exe, idea64.exe, windowsterminal.exe)";
@@ -797,9 +810,12 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.list.search_placeholder"] = L"キー、記号、または名前で検索 (例: Apple、ユーロ、k、2、∞)...";
     m["gui.macinput.list.enable_all"]   = L"すべて選択";
     m["gui.macinput.list.disable_all"]  = L"すべて解除";
-    m["gui.macinput.list.layer1"]       = L"⌥ トリガー + キー (47個)";
-    m["gui.macinput.list.layer2"]       = L"⌥ トリガー + ⇧ Shift + キー (47個)";
-    m["gui.macinput.list.deadkey_badge"]= L"1打即時";
+    m["gui.macinput.list.layer1"]       = L"⌥ + キー (47個)";
+    m["gui.macinput.list.layer2"]       = L"⌥ + ⇧ + キー (47個)";
+    m["gui.macinput.list.layer1_fmt"]   = L"%s + キー (47個)";
+    m["gui.macinput.list.layer2_fmt"]   = L"%s + ⇧ + キー (47個)";
+    m["gui.macinput.list.deadkey_badge"]= L"結合なし";
+    m["gui.macinput.list.deadkey_combine_badge"] = L"結合記号";
     m["gui.macinput.list.no_match"]     = L"検索条件に一致するショートカットがありません。";
     m["gui.macinput.subword.title"]     = L"macOS 風サブワード (CamelCase + 記号) カーソル移動";
     m["gui.macinput.subword.desc"]      = L"トリガーキー + ← / → (Shift 併用で範囲選択) で英字の大文字・小文字境界 (CamelCase)、略語 (XMLHttp)、数字、空白、記号の区切り単位でカーソルを移動し、トリガーキー + Backspace / Delete で前後 1 サブワードを削除します。既定ではオフで、アンチチートやゲーム実行中は自動的に一時停止します。";
@@ -812,12 +828,14 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.btn_save_apply"]    = L"保存して適用";
     m["gui.macinput.dirty_hint"]        = L"未保存の変更があります — [保存して適用] を押して反映してください。";
     m["gui.macinput.status_summary"]    = L"特殊文字ショートカット: %s (%zu/94)   ·   サブワード移動: %s";
+    m["gui.macinput.key_legend"]        = L"※ キー記号ガイド: ⇪ CapsLock · ⌥ Alt · ⌃ Ctrl · ⇧ Shift · ⌘ Win · ▤ Menu · ⌫ Backspace · ⎋ Esc";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 拒否文字の高解像度透過 PNG 自動貼り付け";
+    m["gui.macinput.chars.gdocs_exp_badge"]= L"実験的";
     m["gui.macinput.chars.gdocs_chk"]      = L"Google Docs で拒否される特殊文字の入力時に透過 PNG で自動貼り付け";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 出力解像度 (2ⁿ px):";
-    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs でブロック・欠落する文字 ( 内蔵 BuildAppleLogoGlyph() ベクターおよび ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝) を現在の文字色そのままに高解像度 (既定 2048px・A4 横幅いっぱいに拡大しても鮮明) の透過 PNG にラスタライズし、Windows 11 クリップボード履歴除外フォーマット付きで Ctrl+V 貼り付け後、解像度を保ったまま現在の文字サイズへ自動調整して元のクリップボードを復元します。";
+    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs でブロック・欠落する文字 ( 内蔵 BuildAppleLogoGlyph() ベクターおよび ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝) を現在の文字色そのままに高解像度 (既定 2048px・A4 横幅いっぱいに拡大しても鮮明) の透過 PNG にラスタライズし、Windows 11 クリップボード履歴除外フォーマット付きで ⌃+V 貼り付け後、解像度を保ったまま現在の文字サイズへ自動調整して元のクリップボードを復元します。";
     m["gui.macinput.subword.ide_sync_note"]= L"トリガーキーを変更して [保存して適用] を押すと、登録済みの VS Code 系・JetBrains IDE のキーバインドも新しいトリガーキーに合わせて自動更新されます。";
 
     m["macinput.vscode.auto"]           = L"自動ハイブリッド: 連携済み VS Code はマルチカーソル対応ネイティブブリッジ、未連携・Electron/Monaco アプリは TSF 読み取り (推奨)";
@@ -882,22 +900,53 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"オフ（元の NFD のまま表示）";
     m["nfd.render.nfc_only"]         = L"オン・NFC として表示（印なし）";
-    m["nfd.render.nfc_dotted"]       = L"オン・NFC 表示＋微細点線下線（既定）";
+    m["nfd.render.nfc_dotted"]       = L"オン・NFC 表示＋微細点線インジケーター（既定）";
     m["nfd.clip.off"]                = L"オフ";
     m["nfd.clip.notify"]             = L"検出時に通知・クリックで NFC 変換（既定）";
     m["nfd.clip.auto"]               = L"クリップボードを自動で NFC 変換";
-    m["gui.sec.nfd"]                 = L"NFD 結合文字の NFC 表示およびクリップボード検出";
+    m["gui.sec.nfd"]                 = L"NFD";
     m["gui.nfd.desc"]                = L"ハングル字母分解、日本語の結合濁点・半濁点、ベトナム語・欧州言語の結合記号などの NFD 文字列を、ファイル名や元データを変更せずに NFC として自然に表示します。";
     m["gui.lbl.nfd_render"]          = L"NFD → NFC 表示方式";
     m["gui.footnote.nfd_render"]     = L"※ 即時反映されます。実際のファイル名やテキスト本体は変更せず、表示のみ合成します。";
     m["gui.lbl.nfd_clip"]            = L"クリップボード NFD 検出・変換";
     m["gui.footnote.nfd_clip"]       = L"※ テキストコピー時のみ動作し、ファイルコピー（エクスプローラー）は安全に無視します。";
-    m["gui.nfd.preview.caption"]     = L"NFD 由来インジケータープレビュー（NFD 原文 vs 通常 NFC）";
+    m["gui.nfd.ind.header"]          = L"微細点線インジケーター設定";
+    m["gui.nfd.ind.style"]           = L"スタイル";
+    m["gui.nfd.ind.style_line"]      = L"ライン";
+    m["gui.nfd.ind.style_box"]       = L"ボックス";
+    m["gui.nfd.ind.orient"]          = L"ラインの向き";
+    m["gui.nfd.ind.orient_horz"]     = L"横";
+    m["gui.nfd.ind.orient_vert"]     = L"縦";
+    m["gui.nfd.ind.pos_horz"]        = L"横ラインの高さ";
+    m["gui.nfd.ind.pos_vert"]        = L"縦ラインの位置";
+    m["gui.nfd.ind.pos_top"]         = L"最上部";
+    m["gui.nfd.ind.pos_bottom"]      = L"最下部";
+    m["gui.nfd.ind.pos_left"]        = L"左端";
+    m["gui.nfd.ind.pos_right"]       = L"右端";
+    m["gui.nfd.ind.dot_size"]        = L"点線ピクセルサイズ";
+    m["gui.nfd.ind.alpha"]           = L"アルファ値（不透明度）";
+    m["gui.nfd.ind.inherit_alpha"]   = L"テキストのアルファを継承";
+    m["gui.nfd.ind.inherit_desc"]    = L"オンにすると文字の透明度と掛け合わせて自然に表示し、オフにすると指定したアルファ値で固定表示します。";
+    m["gui.nfd.preview.caption"]     = L"リアルタイム NFD インジケータープレビュー（ライト / ダーク・通常 vs 半透明）";
     m["gui.nfd.preview.badge_nfd"]   = L"NFD 原文";
     m["gui.nfd.preview.badge_nfc"]   = L"通常 NFC";
+    m["gui.nfd.preview.row_opaque"]  = L"通常 100%";
+    m["gui.nfd.preview.row_alpha"]   = L"半透明 45%";
     m["gui.nfd.preview.note_off"]    = L"オフ：分解された NFD 文字列がそのまま表示されます。";
     m["gui.nfd.preview.note_nfc_only"] = L"印なし：NFD 文字列が通常の NFC と同じ見た目で表示されます。";
-    m["gui.nfd.preview.note_dotted"] = L"微細点線下線：NFD 由来の文字の下にのみ淡い 1px 点線を表示し、通常の NFC と自然に見分けられます。";
+    m["gui.nfd.preview.note_dotted"] = L"微細点線インジケーター：NFD 由来の文字にのみ設定したスタイル・位置・サイズ・アルファの点線を表示します。";
+    m["gui.nfd.test.header"]         = L"リアルタイム NFC ↔ NFD 双方向編集テスト";
+    m["gui.nfd.test.desc"]           = L"NFC・NFD のどちらを編集しても反対側がリアルタイムに同期され、上のプレビューに即座に反映されます。";
+    m["gui.nfd.test.nfc_label"]      = L"NFC（合成済み）";
+    m["gui.nfd.test.nfd_label"]      = L"NFD（分解形式）";
+    m["gui.nfd.test.nfc_ph"]         = L"NFC 文字列を入力または貼り付け...";
+    m["gui.nfd.test.nfd_ph"]         = L"NFD 文字列を入力または貼り付け...";
+    m["gui.nfd.test.sample_ko"]      = L"韓国語";
+    m["gui.nfd.test.sample_ja"]      = L"日本語";
+    m["gui.nfd.test.sample_eu"]      = L"ベトナム・欧州";
+    m["gui.nfd.test.sample_mix"]     = L"混在";
+    m["gui.nfd.test.meta_nfc"]       = L"UTF-16: %zu 単位";
+    m["gui.nfd.test.meta_nfd"]       = L"UTF-16: %zu 単位・NFD %zu 件";
     m["menu.nfd_clip_normalize"]     = L"クリップボード NFD → NFC 変換 (%zu文字・\"%s\")";
     m["balloon.nfd_clip.title"]      = L"クリップボードで NFD 文字列を検出";
     m["balloon.nfd_clip.msg"]        = L"%zu個の分解文字を検出しました (\"%s\")。この通知をクリックするかトレイメニューから NFC へ変換できます。";

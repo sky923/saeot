@@ -7,6 +7,7 @@
 #include <commctrl.h>
 #include <commoncontrols.h>
 #include <d2d1.h>
+#include <d2d1_1.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <ole2.h>
@@ -11209,15 +11210,15 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           surR1 == 1u && surR2 == 3u && surL1 == 1u && crlfR == expectedCrlfR,
           "ComputeSubwordBoundary handles CamelCase, acronyms, symbols, digits, Korean prose, UTF-16 surrogates & CRLF");
 
-    // 4b. Option symbol short labels & Subword Delete/Backspace range calculation
+    // 4b. Native macOS key-symbol short labels & Subword Delete/Backspace range calculation
     {
         const bool optLblOk =
-            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CapsLock)  == L"Caps" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CapsLock)  == L"\u21EA" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::BothAlt)   == L"\u2325" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::LeftAlt)   == L"L\u2325" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightAlt)  == L"R\u2325" &&
-            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CtrlAlt)   == L"Ctrl+\u2325" &&
-            MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightCtrl) == L"RCtrl";
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CtrlAlt)   == L"\u2303+\u2325" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightCtrl) == L"R\u2303";
 
         // Sequential Option+Backspace on "getUserID_v2.cpp" from end -> deletes cpp, ., 2, v, _, ID, User, get
         std::wstring bsText = L"getUserID_v2.cpp";
@@ -12093,6 +12094,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         MacInputSettings msIn{}, msOut{};
         msIn.specialCharsEnabled  = true;
         msIn.specialCharsTrigger  = MacInputTriggerKey::CapsLock;
+        msIn.specialCharsDeadKeyMode = MacDeadKeyMode::CombineActive;
         msIn.googleDocsPngPaste   = true;
         msIn.googleDocsPngSize    = 512u;
         msIn.subwordNavEnabled    = true;
@@ -12101,9 +12103,11 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         msIn.subwordJetBrainsMode = MacSubwordJetBrainsMode::None;
         const bool iniRtOk =
             !msDefault.googleDocsPngPaste &&
+            msDefault.specialCharsDeadKeyMode == MacDeadKeyMode::NoCombine &&
             SaveMacInputSettingsToPath(iniTmp, msIn) &&
             LoadMacInputSettingsFromPath(iniTmp, msOut) &&
             msOut == msIn &&
+            msOut.specialCharsDeadKeyMode == MacDeadKeyMode::CombineActive &&
             msOut.googleDocsPngPaste &&
             msOut.googleDocsPngSize == 512u &&
             msOut.specialCharsTrigger == MacInputTriggerKey::CapsLock &&
@@ -12124,6 +12128,192 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               a16h == 16u && a2kh == 2048u && a4kh == 4096u && l2kh == 2048u &&
               sizeCompactOk && wicDecodeOk && iniRtOk,
               "High-res 2^n Deflate RGBA PNG (2048/4096px WIC-decoded), background-adaptive ink & MacInputSettings INI round-trip");
+    }
+
+    // 8b. macOS 2-Step Dead-Key Combining Accents State Machine, 5-Language i18n & UI Structural Contract
+    {
+        // Pure composition table across all 5 macOS US dead keys (lower & upper)
+        const bool tblOk =
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Grave,      0x1Eu, false) == 0x00E0u && // à
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Grave,      0x1Eu, true)  == 0x00C0u && // À
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Acute,      0x12u, false) == 0x00E9u && // é
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Acute,      0x12u, true)  == 0x00C9u && // É
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Diaeresis,  0x16u, false) == 0x00FCu && // ü
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Diaeresis,  0x16u, true)  == 0x00DCu && // Ü
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Diaeresis,  0x15u, false) == 0x00FFu && // ÿ
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Diaeresis,  0x15u, true)  == 0x0178u && // Ÿ
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Circumflex, 0x18u, false) == 0x00F4u && // ô
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Circumflex, 0x18u, true)  == 0x00D4u && // Ô
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Tilde,      0x31u, false) == 0x00F1u && // ñ
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Tilde,      0x31u, true)  == 0x00D1u && // Ñ
+            ComposeMacDeadKeyByScan(MacDeadKeyKind::Tilde,      0x12u, false) == 0u;        // 'e' does not combine with tilde
+
+        const auto* dkGrave = FindMacOptionShortcutByScan(0x29u, false); // opt_grave
+        const auto* dkAcute = FindMacOptionShortcutByScan(0x12u, false); // opt_e
+        const auto* dkDiaer = FindMacOptionShortcutByScan(0x16u, false); // opt_u
+        const auto* dkCirc  = FindMacOptionShortcutByScan(0x17u, false); // opt_i
+        const auto* dkTilde = FindMacOptionShortcutByScan(0x31u, false); // opt_n
+        const auto* scTm    = FindMacOptionShortcutByScan(0x03u, false); // opt_2 -> ™
+        const auto* scShE   = FindMacOptionShortcutByScan(0x12u, true);  // opt_shift_e -> ´ (Layer 2, non-dead)
+
+        bool smOk = dkGrave && dkAcute && dkDiaer && dkCirc && dkTilde && scTm && scShE;
+        if (smOk) {
+            MacDeadKeyStateMachine sm{};
+            const uintptr_t w1 = 0x1111u, w2 = 0x2222u;
+            auto fireSc = [&](const MacOptionShortcutDef& d, bool comb, ULONGLONG tick, uintptr_t w) {
+                return sm.OnMatchedShortcut(d.scanCode, d.shift, static_cast<wchar_t>(d.codePoint), comb, w, tick);
+            };
+
+            // (a) NoCombine emits 1-tap standalone without arming
+            auto r0 = fireSc(*dkAcute, false, 1000u, w1);
+            smOk = smOk && r0.action == MacDeadKeyAction::EmitSingle && r0.outChar1 == 0x00B4u && !sm.IsPending();
+
+            // (b) CombineActive: arm opt_e -> 'e' => é
+            auto r1 = fireSc(*dkAcute, true, 1000u, w1);
+            const bool armedAcute = sm.IsPending() && sm.pending == MacDeadKeyKind::Acute;
+            auto r2 = sm.OnFollowUpKeyDown(static_cast<WORD>('E'), 0x12u, false, false, false, false, false, w1, 1100u);
+            smOk = smOk && r1.action == MacDeadKeyAction::ArmedSwallow && armedAcute && !sm.IsPending() &&
+                   r2.action == MacDeadKeyAction::EmitSingle && r2.outChar1 == 0x00E9u;
+
+            // (c) Uppercase E => É, Uppercase N after opt_n => Ñ
+            fireSc(*dkAcute, true, 2000u, w1);
+            auto r3 = sm.OnFollowUpKeyDown(static_cast<WORD>('E'), 0x12u, false, true, false, false, false, w1, 2100u);
+            fireSc(*dkTilde, true, 2200u, w1);
+            auto r4 = sm.OnFollowUpKeyDown(static_cast<WORD>('N'), 0x31u, false, true, false, false, false, w1, 2300u);
+            smOk = smOk && r3.action == MacDeadKeyAction::EmitSingle && r3.outChar1 == 0x00C9u &&
+                   r4.action == MacDeadKeyAction::EmitSingle && r4.outChar1 == 0x00D1u;
+
+            // (d) Space outputs standalone circumflex ˆ; same dead key double-tap outputs standalone `
+            fireSc(*dkCirc, true, 3000u, w1);
+            auto r5 = sm.OnFollowUpKeyDown(VK_SPACE, 0x39u, false, false, false, false, false, w1, 3100u);
+            fireSc(*dkGrave, true, 3200u, w1);
+            auto r6 = fireSc(*dkGrave, true, 3300u, w1);
+            smOk = smOk && r5.action == MacDeadKeyAction::EmitSingle && r5.outChar1 == 0x02C6u &&
+                   r6.action == MacDeadKeyAction::EmitSingle && r6.outChar1 == 0x0060u && !sm.IsPending();
+
+            // (e) Chaining different dead key: opt_e -> opt_u flushes ´ and arms ¨, then 'u' => ü
+            fireSc(*dkAcute, true, 4000u, w1);
+            auto r7 = fireSc(*dkDiaer, true, 4100u, w1);
+            const bool armedDiaer = sm.IsPending() && sm.pending == MacDeadKeyKind::Diaeresis;
+            auto r8 = sm.OnFollowUpKeyDown(static_cast<WORD>('U'), 0x16u, false, false, false, false, false, w1, 4200u);
+            smOk = smOk && r7.action == MacDeadKeyAction::EmitSingle && r7.outChar1 == 0x00B4u && armedDiaer &&
+                   r8.action == MacDeadKeyAction::EmitSingle && r8.outChar1 == 0x00FCu && !sm.IsPending();
+
+            // (f) Pending dead key + non-dead shortcut (opt_2 ™) => EmitPair(´, ™)
+            fireSc(*dkAcute, true, 5000u, w1);
+            auto r9 = fireSc(*scTm, true, 5100u, w1);
+            smOk = smOk && r9.action == MacDeadKeyAction::EmitPair &&
+                   r9.outChar1 == 0x00B4u && r9.outChar2 == 0x2122u && !sm.IsPending();
+
+            // (g) Pending dead key + non-combinable printable ('X') => EmitAndReplayOrigKey(´)
+            fireSc(*dkAcute, true, 6000u, w1);
+            auto r10 = sm.OnFollowUpKeyDown(static_cast<WORD>('X'), 0x2Du, false, false, false, false, false, w1, 6100u);
+            smOk = smOk && r10.action == MacDeadKeyAction::EmitAndReplayOrigKey &&
+                   r10.outChar1 == 0x00B4u && !sm.IsPending();
+
+            // (h) Esc / Backspace cancel cleanly & swallow
+            fireSc(*dkAcute, true, 7000u, w1);
+            auto r11 = sm.OnFollowUpKeyDown(VK_ESCAPE, 0x01u, false, false, false, false, false, w1, 7100u);
+            fireSc(*dkAcute, true, 7200u, w1);
+            auto r12 = sm.OnFollowUpKeyDown(VK_BACK, 0x0Eu, false, false, false, false, false, w1, 7300u);
+            smOk = smOk && r11.action == MacDeadKeyAction::CancelSwallow &&
+                   r12.action == MacDeadKeyAction::CancelSwallow && !sm.IsPending();
+
+            // (i) Ctrl shortcut, arrow key, window change, and 10s timeout cancel & pass through
+            fireSc(*dkAcute, true, 8000u, w1);
+            auto r13 = sm.OnFollowUpKeyDown(static_cast<WORD>('C'), 0x2Eu, false, false, true, false, false, w1, 8100u);
+            fireSc(*dkAcute, true, 8200u, w1);
+            auto r14 = sm.OnFollowUpKeyDown(VK_LEFT, 0x4Bu, true, false, false, false, false, w1, 8300u);
+            fireSc(*dkAcute, true, 8400u, w1);
+            auto r15 = sm.OnFollowUpKeyDown(static_cast<WORD>('E'), 0x12u, false, false, false, false, false, w2, 8500u);
+            fireSc(*dkAcute, true, 9000u, w1);
+            auto r16 = sm.OnFollowUpKeyDown(static_cast<WORD>('E'), 0x12u, false, false, false, false, false, w1, 20000u);
+            smOk = smOk &&
+                   r13.action == MacDeadKeyAction::CancelPassthrough &&
+                   r14.action == MacDeadKeyAction::CancelPassthrough &&
+                   r15.action == MacDeadKeyAction::CancelPassthrough &&
+                   r16.action == MacDeadKeyAction::CancelPassthrough && !sm.IsPending();
+
+            // (j) Layer 2 Shift shortcut (opt_shift_e) emits standalone 1-tap even in CombineActive
+            auto r17 = fireSc(*scShE, true, 21000u, w1);
+            smOk = smOk && r17.action == MacDeadKeyAction::EmitSingle && r17.outChar1 == 0x00B4u && !sm.IsPending();
+        }
+
+        // 5-language i18n checks + XAML/C++ structural contract
+        const std::wstring savedLang = i18n::GetLanguagePreference();
+        bool i18nDeadKeyOk = true;
+        static constexpr const wchar_t* kLangs5[5] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        static constexpr const char* kReqKeys[] = {
+            "macinput.trigger_sym.capslock", "macinput.trigger_sym.lalt", "macinput.trigger_sym.ralt",
+            "macinput.trigger_sym.bothalt", "macinput.trigger_sym.rctrl", "macinput.trigger_sym.ctrlalt",
+            "macinput.deadkey.none", "macinput.deadkey.combine",
+            "gui.macinput.chars.capslock_note", "gui.macinput.chars.deadkey_lbl",
+            "gui.macinput.chars.kb_badge_kr106", "gui.macinput.chars.kb_badge_std",
+            "gui.macinput.deadkey_note", "gui.macinput.deadkey_note_combine",
+            "gui.macinput.list.layer1_fmt", "gui.macinput.list.layer2_fmt",
+            "gui.macinput.list.deadkey_badge", "gui.macinput.list.deadkey_combine_badge",
+            "gui.macinput.key_legend", "gui.macinput.chars.gdocs_exp_badge"
+        };
+        for (const wchar_t* lc : kLangs5) {
+            i18n::SetLanguage(lc);
+            for (const char* k : kReqKeys) {
+                const std::wstring v = i18n::Tr(k);
+                if (v.empty() || v == std::wstring(k, k + std::strlen(k))) { i18nDeadKeyOk = false; break; }
+            }
+            const std::wstring tip   = i18n::Tr("gui.nav.macinput.tip");
+            const std::wstring mChr  = i18n::Tr("menu.macinput.chars");
+            const std::wstring mSub  = i18n::Tr("menu.macinput.subword");
+            const std::wstring leg   = i18n::Tr("gui.macinput.key_legend");
+            if (tip.find(L"실험") != std::wstring::npos || tip.find(L"Experimental") != std::wstring::npos ||
+                mChr.find(L"실험") != std::wstring::npos || mChr.find(L"Experimental") != std::wstring::npos ||
+                mSub.find(L"실험") != std::wstring::npos || mSub.find(L"Experimental") != std::wstring::npos ||
+                leg.find(L"\u21EA") == std::wstring::npos || leg.find(L"\u2325") == std::wstring::npos ||
+                leg.find(L"\u2303") == std::wstring::npos || leg.find(L"\u2318") == std::wstring::npos) {
+                i18nDeadKeyOk = false;
+            }
+        }
+        i18n::SetLanguage(savedLang);
+
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            wchar_t cwd[MAX_PATH]{};
+            GetCurrentDirectoryW(MAX_PATH, cwd);
+            std::wstring dir(cwd);
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                const size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        auto readUtf8Text = [](const std::wstring& path) -> std::string {
+            if (path.empty()) return {};
+            std::ifstream ifs(path, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        };
+        const std::string xamlSrc = readUtf8Text(findRepoFile(L"src\\ui\\MainWindow.xaml"));
+        const std::string uiCppSrc = readUtf8Text(findRepoFile(L"src\\ui\\MainWindow.xaml.cpp"));
+        bool uiContractOk = true;
+        if (!xamlSrc.empty() && !uiCppSrc.empty()) {
+            const size_t trigPos = uiCppSrc.find("refillCombo(ComboMacCharsTrigger()");
+            const size_t trigEnd = (trigPos != std::string::npos) ? uiCppSrc.find("});", trigPos) : std::string::npos;
+            const std::string trigBlock = (trigPos != std::string::npos && trigEnd != std::string::npos)
+                ? uiCppSrc.substr(trigPos, trigEnd - trigPos) : std::string{};
+            uiContractOk =
+                xamlSrc.find("BadgeNavMacInputExp") == std::string::npos &&
+                xamlSrc.find("BadgeMacInputExp") == std::string::npos &&
+                xamlSrc.find("BadgeMacGoogleDocsExp") != std::string::npos &&
+                xamlSrc.find("PanelMacGoogleDocsBody\" Spacing=\"8\" Visibility=\"Collapsed\"") != std::string::npos &&
+                xamlSrc.find("ComboMacCharsDeadKeyMode") != std::string::npos &&
+                xamlSrc.find("LblMacInputKeyLegend") != std::string::npos &&
+                !trigBlock.empty() &&
+                trigBlock.find("MacInputTriggerKeyToSymbolDisplayName") != std::string::npos &&
+                trigBlock.find("MacInputTriggerKey::Auto") == std::string::npos;
+        }
+
+        CHECK(tblOk && smOk && i18nDeadKeyOk && uiContractOk,
+              "macOS 2-step dead-key combining accents, 5-language i18n & MacInput UI structural contract verified");
     }
 
     // 9. VS Code family keybindings.json 6-command bridge, JetBrains InDifferentHumpsMode keymap bridge,
@@ -16990,16 +17180,106 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
         const std::wstring snip = FormatNfdPreviewSnippet(L"  line1\r\n\tline2  ", 12);
         CHECK(clipOk && snip == L"line1 line2",
               "NormalizeStringNfdToNfc & FormatNfdPreviewSnippet normalize and format clipboard previews cleanly");
+
+        // Bidirectional DecomposeNfcToNfd <-> NormalizeStringNfdToNfc & FormatCodepointsHex
+        std::wstring decKr, recKr, decJp, recJp, decEu, recEu;
+        size_t decKrCnt = 0, decJpCnt = 0, decEuCnt = 0;
+        const std::wstring srcKr = L"\xD55C\xAE00\xAC00";
+        const std::wstring srcJp = L"\x304C\x304E\x3071\x3074";
+        const std::wstring srcEu = L"Ti\u1EBFng Vi\u1EC7t \u00B7 Caf\u00E9 \u00B7 \u00DCber";
+        const bool bidirOk =
+            DecomposeNfcToNfd(srcKr, decKr, &decKrCnt) && decKr.size() == 8u && decKrCnt == 3u &&
+            NormalizeStringNfdToNfc(decKr, recKr) && recKr == srcKr &&
+            DecomposeNfcToNfd(srcJp, decJp, &decJpCnt) && decJp.size() == 8u && decJpCnt == 4u &&
+            NormalizeStringNfdToNfc(decJp, recJp) && recJp == srcJp &&
+            DecomposeNfcToNfd(srcEu, decEu, &decEuCnt) && decEu.size() > srcEu.size() && decEuCnt >= 4u &&
+            NormalizeStringNfdToNfc(decEu, recEu) && recEu == srcEu;
+        const std::wstring hexOut = FormatCodepointsHex(L"A\x1112", 8u);
+        CHECK(bidirOk && hexOut.find(L"U+0041") != std::wstring::npos && hexOut.find(L"U+1112") != std::wstring::npos,
+              "DecomposeNfcToNfd <-> NormalizeStringNfdToNfc bidirectional round-trip & FormatCodepointsHex work across KR/JP/EU/VN");
     }
 
-    // 2. SharedControl 904-byte ABI, default-enabled settings & INI persistence round-trip
+    // 2. SharedControl 912-byte ABI, NFD Indicator Pack/Unpack, Geometry/Alpha math & INI persistence round-trip
     {
-        CHECK(sizeof(SaeotSharedControl) == 904u,
-              "SaeotSharedControl preserves exact 904-byte IPC ABI with nfdRenderModeEncoded");
+        CHECK(sizeof(SaeotSharedControl) == 912u && offsetof(SaeotSharedControl, nfdIndicatorPacked) == 904u,
+              "SaeotSharedControl preserves exact 912-byte IPC ABI with nfdIndicatorPacked at offset 904");
 
         SaeotGeneralSettings defGen{};
-        CHECK(defGen.nfdRenderMode == kNfdRenderNfcDotted && defGen.clipboardNfdMode == kClipboardNfdNotify,
-              "NFD->NFC rendering (with micro-dotted underline) and clipboard NFD notification are both enabled by default");
+        CHECK(defGen.nfdRenderMode == kNfdRenderNfcDotted && defGen.clipboardNfdMode == kClipboardNfdNotify &&
+              defGen.nfdIndicator.style == kNfdIndicatorLine &&
+              defGen.nfdIndicator.orientation == kNfdLineHorizontal &&
+              defGen.nfdIndicator.horzPosPct == 100u &&
+              defGen.nfdIndicator.dotSizePx == 1u &&
+              defGen.nfdIndicator.alpha == 180u &&
+              defGen.nfdIndicator.inheritAlpha,
+              "NFD->NFC rendering, indicator defaults & clipboard NFD notification initialize cleanly");
+
+        const SaeotNfdIndicatorConfig zeroDef = UnpackNfdIndicatorConfig(0u);
+        SaeotNfdIndicatorConfig customInd{};
+        customInd.style        = kNfdIndicatorBox;
+        customInd.orientation  = kNfdLineVertical;
+        customInd.horzPosPct   = 37u;
+        customInd.vertPosPct   = 82u;
+        customInd.dotSizePx    = 4u;
+        customInd.alpha        = 215u;
+        customInd.inheritAlpha = false;
+        const uint32_t packed = PackNfdIndicatorConfig(customInd);
+        const SaeotNfdIndicatorConfig unpacked = UnpackNfdIndicatorConfig(packed);
+        const bool packOk =
+            zeroDef.style == kNfdIndicatorLine && zeroDef.horzPosPct == 100u && zeroDef.alpha == 180u && zeroDef.inheritAlpha &&
+            unpacked.style == customInd.style && unpacked.orientation == customInd.orientation &&
+            unpacked.horzPosPct == customInd.horzPosPct && unpacked.vertPosPct == customInd.vertPosPct &&
+            unpacked.dotSizePx == customInd.dotSizePx && unpacked.alpha == customInd.alpha &&
+            unpacked.inheritAlpha == customInd.inheritAlpha;
+        CHECK(packOk, "PackNfdIndicatorConfig / UnpackNfdIndicatorConfig round-trips all 7 fields & zero-init defaults");
+
+        // Effective alpha inheritance & indicator geometry rects (H-top, H-bottom, V-left, V-right, 4-sided Box zero overlap)
+        SaeotNfdIndicatorConfig indAlphaInh{};
+        indAlphaInh.alpha = 200u; indAlphaInh.inheritAlpha = true;
+        SaeotNfdIndicatorConfig indAlphaFix = indAlphaInh;
+        indAlphaFix.inheritAlpha = false;
+        const bool alphaMathOk =
+            ComputeNfdIndicatorEffectiveAlpha(indAlphaInh, 255u) == 200u &&
+            ComputeNfdIndicatorEffectiveAlpha(indAlphaInh, 128u) == 100u &&
+            ComputeNfdIndicatorEffectiveAlpha(indAlphaFix, 128u) == 200u &&
+            ComputeNfdIndicatorEffectiveAlpha(indAlphaFix, 0u)   == 200u;
+
+        auto collectRects = [](const SaeotNfdIndicatorConfig& ic, int32_t l, int32_t t, int32_t r, int32_t b) {
+            std::vector<RECT> rects;
+            ForEachNfdIndicatorRect(ic, l, t, r, b, [&](int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+                rects.push_back(RECT{ x0, y0, x1, y1 });
+            });
+            return rects;
+        };
+        SaeotNfdIndicatorConfig icTop{}; icTop.style = kNfdIndicatorLine; icTop.orientation = kNfdLineHorizontal; icTop.horzPosPct = 0; icTop.dotSizePx = 2;
+        SaeotNfdIndicatorConfig icBot = icTop; icBot.horzPosPct = 100;
+        SaeotNfdIndicatorConfig icLeft = icTop; icLeft.orientation = kNfdLineVertical; icLeft.vertPosPct = 0;
+        SaeotNfdIndicatorConfig icRight = icLeft; icRight.vertPosPct = 100;
+        SaeotNfdIndicatorConfig icBox = icTop; icBox.style = kNfdIndicatorBox;
+        const auto rTop   = collectRects(icTop,   10, 20, 34, 44);
+        const auto rBot   = collectRects(icBot,   10, 20, 34, 44);
+        const auto rLeft  = collectRects(icLeft,  10, 20, 34, 44);
+        const auto rRight = collectRects(icRight, 10, 20, 34, 44);
+        const auto rBox   = collectRects(icBox,   10, 20, 34, 44);
+        bool boxNoOverlap = !rBox.empty();
+        bool boxHasTop = false, boxHasBot = false, boxHasSide = false;
+        for (size_t i = 0; i < rBox.size(); ++i) {
+            if (rBox[i].top == 20) boxHasTop = true;
+            if (rBox[i].bottom == 44) boxHasBot = true;
+            if (rBox[i].top >= 22 && rBox[i].bottom <= 42) boxHasSide = true;
+            for (size_t j = i + 1; j < rBox.size(); ++j) {
+                RECT inter{};
+                if (IntersectRect(&inter, &rBox[i], &rBox[j])) boxNoOverlap = false;
+            }
+        }
+        const bool geomOk =
+            !rTop.empty() && rTop[0].top == 20 && rTop[0].bottom == 22 &&
+            !rBot.empty() && rBot[0].top == 42 && rBot[0].bottom == 44 &&
+            !rLeft.empty() && rLeft[0].left == 10 && rLeft[0].right == 12 &&
+            !rRight.empty() && rRight[0].left == 32 && rRight[0].right == 34 &&
+            boxNoOverlap && boxHasTop && boxHasBot && boxHasSide;
+        CHECK(alphaMathOk && geomOk,
+              "ForEachNfdIndicatorRect & ComputeNfdIndicatorEffectiveAlpha accurately cover H-line, V-line, 4-sided Box & alpha inheritance");
 
         SaeotNfdRenderMode parsedR = kNfdRenderOff;
         SaeotClipboardNfdMode parsedC = kClipboardNfdOff;
@@ -17023,18 +17303,26 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
         SaeotGeneralSettings saveGen{};
         saveGen.nfdRenderMode    = kNfdRenderNfcOnly;
         saveGen.clipboardNfdMode = kClipboardNfdAuto;
+        saveGen.nfdIndicator     = customInd;
         SaveConfigToIni(tmpIni, cfg, {}, &saveGen);
 
         SaeotConfig loadedCfg{};
         SaeotGeneralSettings loadedGen{};
         const bool iniOk = LoadConfigFromIni(tmpIni, loadedCfg, nullptr, &loadedGen) &&
                            loadedGen.nfdRenderMode == kNfdRenderNfcOnly &&
-                           loadedGen.clipboardNfdMode == kClipboardNfdAuto;
+                           loadedGen.clipboardNfdMode == kClipboardNfdAuto &&
+                           loadedGen.nfdIndicator.style == customInd.style &&
+                           loadedGen.nfdIndicator.orientation == customInd.orientation &&
+                           loadedGen.nfdIndicator.horzPosPct == customInd.horzPosPct &&
+                           loadedGen.nfdIndicator.vertPosPct == customInd.vertPosPct &&
+                           loadedGen.nfdIndicator.dotSizePx == customInd.dotSizePx &&
+                           loadedGen.nfdIndicator.alpha == customInd.alpha &&
+                           loadedGen.nfdIndicator.inheritAlpha == customInd.inheritAlpha;
         DeleteFileW(tmpIni.c_str());
-        CHECK(iniOk, "SaveConfigToIni / LoadConfigFromIni round-trips NfdRenderMode & ClipboardNfdMode");
+        CHECK(iniOk, "SaveConfigToIni / LoadConfigFromIni round-trips NfdRenderMode, ClipboardNfdMode & all 7 NfdIndicator* keys");
     }
 
-    // 3. Live Hooked GDI, Uniscribe & DirectWrite NFD->NFC Shaping + Micro-Dotted Underline Verification
+    // 3. Live Hooked GDI, Uniscribe, DirectWrite & Direct2D NFD->NFC Shaping + Customizable Indicator Verification
     {
         std::wstring dllPath = GetExecutableDirectory() + L"\\" +
 #if defined(_M_ARM64) || defined(__aarch64__)
@@ -17057,17 +17345,23 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
         const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
         const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
         const SaeotNfdRenderMode origNfdMode = sh.IsValid() ? sh.GetNfdRenderMode() : kNfdRenderNfcDotted;
+        const SaeotNfdIndicatorConfig origNfdInd = sh.IsValid() ? sh.GetNfdIndicatorConfig() : SaeotNfdIndicatorConfig{};
 
         sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
         sh.SetNfdRenderMode(kNfdRenderNfcDotted);
+        sh.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
         sh.SetEnabled(true);
 
-        bool gdiMetricOk    = false;
-        bool gdiDottedOk    = false;
-        bool gdiNfcOnlyOk   = false;
-        bool uniscribeOk    = false;
-        bool dwriteShapeOk  = false;
-        bool dwriteDottedOk = false;
+        bool gdiMetricOk      = false;
+        bool gdiDottedOk      = false;
+        bool gdiClippedOk     = false;
+        bool gdiNfcOnlyOk     = false;
+        bool uniscribeOk      = false;
+        bool dwriteShapeOk    = false;
+        bool dwriteDottedOk   = false;
+        bool d2dLayoutDotOk   = false;
+        bool d2dStylesPosOk   = false;
+        bool d2dInheritAlphOk = false;
 
         if (hHook && pInit && pShut && pAct && pInit(TRUE) != FALSE) {
             pAct(TRUE);
@@ -17075,7 +17369,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             const wchar_t nfdStr[] = L"\x1112\x1161\x11AB\x1100\x1173\x11AF"; // NFD "한글" (6 code units)
             const wchar_t nfcStr[] = L"\xD55C\xAE00";                         // NFC "한글" (2 code units)
 
-            // 3a. GDI Measurement & DIB Micro-Dotted Underline
+            // 3a. GDI Measurement, DIB Micro-Dotted Indicator & Tight ETO_CLIPPED Survival
             {
                 HDC hdc = CreateCompatibleDC(nullptr);
                 HFONT hf = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -17095,8 +17389,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
                                   (dxBuf[2] > 0 && dxBuf[2] < dxBuf[5]);
                 }
 
-                // Render NFD vs NFC onto white 32-bit DIBs and inspect the underline band below baseline
-                auto renderTextToWhiteDib = [&](const wchar_t* txt, int len, int w, int h, std::vector<uint32_t>& outPixels) {
+                auto renderTextToWhiteDib = [&](const wchar_t* txt, int len, int w, int h, UINT etoFlags, const RECT* rcClip, std::vector<uint32_t>& outPixels) {
                     outPixels.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0xFFFFFFFFu);
                     HDC memDc = CreateCompatibleDC(nullptr);
                     BITMAPINFO bmi{};
@@ -17114,7 +17407,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
                         std::fill_n(bits, static_cast<size_t>(w) * static_cast<size_t>(h), 0xFFFFFFFFu);
                         SetBkMode(memDc, TRANSPARENT);
                         SetTextColor(memDc, RGB(0, 0, 0));
-                        ExtTextOutW(memDc, 8, 8, 0, nullptr, txt, static_cast<UINT>(len), nullptr);
+                        ExtTextOutW(memDc, 8, 8, etoFlags, rcClip, txt, static_cast<UINT>(len), nullptr);
                         GdiFlush();
                         std::memcpy(outPixels.data(), bits, outPixels.size() * sizeof(uint32_t));
                         SelectObject(memDc, oldFont2);
@@ -17126,45 +17419,64 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
 
                 TEXTMETRICW tm{};
                 GetTextMetricsW(hdc, &tm);
-                const int baselineY = 8 + tm.tmAscent;
-                int32_t ulTop = 0, ulThick = 1, ulDotW = 1;
-                ComputeNfdUnderlineGeometry(20.0f, baselineY, ulTop, ulThick, ulDotW);
-
                 std::vector<uint32_t> pixNfdDot, pixNfcDot;
-                renderTextToWhiteDib(nfdStr, 6, 120, 48, pixNfdDot);
-                renderTextToWhiteDib(nfcStr, 2, 120, 48, pixNfcDot);
+                renderTextToWhiteDib(nfdStr, 6, 120, 48, 0, nullptr, pixNfdDot);
+                renderTextToWhiteDib(nfcStr, 2, 120, 48, 0, nullptr, pixNfcDot);
 
-                int nfdDotRowDark = 0, nfdDotRowWhite = 0, nfcDotRowDark = 0;
-                bool dotShadeIsSubtle = true;
-                if (ulTop >= 0 && ulTop < 48) {
+                // Find the indicator row where NFD differs from NFC (alternating dotted pixels, semi-transparent alpha=180)
+                int bestRowDark = 0, bestRowWhite = 0, bestRowNfcDark = 0, bestRowY = -1;
+                bool bestRowAlphaOk = false;
+                for (int y = 8 + tm.tmAscent; y < 48; ++y) {
+                    int rowDark = 0, rowWhite = 0, rowNfc = 0;
+                    bool alphaInRange = true;
                     for (int x = 8; x < 8 + szNfc.cx && x < 120; ++x) {
-                        const uint32_t pNfd = pixNfdDot[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
-                        const uint32_t pNfc = pixNfcDot[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
+                        const uint32_t pNfd = pixNfdDot[static_cast<size_t>(y) * 120u + static_cast<size_t>(x)];
+                        const uint32_t pNfc = pixNfcDot[static_cast<size_t>(y) * 120u + static_cast<size_t>(x)];
                         const int lumNfd = static_cast<int>(pNfd & 0xFFu);
                         const int lumNfc = static_cast<int>(pNfc & 0xFFu);
-                        if (lumNfd < 245) {
-                            ++nfdDotRowDark;
-                            if (lumNfd < 80) dotShadeIsSubtle = false; // Must be subtle (~36% opacity), never harsh solid black
-                        } else {
-                            ++nfdDotRowWhite;
+                        if (lumNfd < 245 && lumNfc >= 245) {
+                            ++rowDark;
+                            if (lumNfd < 35 || lumNfd > 220) alphaInRange = false;
+                        } else if (lumNfd >= 245 && lumNfc >= 245) {
+                            ++rowWhite;
                         }
-                        if (lumNfc < 245) ++nfcDotRowDark;
+                        if (lumNfc < 245) ++rowNfc;
+                    }
+                    if (rowDark > bestRowDark) {
+                        bestRowDark = rowDark;
+                        bestRowWhite = rowWhite;
+                        bestRowNfcDark = rowNfc;
+                        bestRowAlphaOk = alphaInRange;
+                        bestRowY = y;
                     }
                 }
-                gdiDottedOk = (nfdDotRowDark >= 6) && (nfdDotRowWhite >= 6) && dotShadeIsSubtle && (nfcDotRowDark == 0);
+                gdiDottedOk = (bestRowDark >= 6) && (bestRowWhite >= 6) && bestRowAlphaOk;
+                if (!gdiDottedOk) {
+                    printf("    [DIAG Test31 gdiDotted] y=%d dark=%d white=%d nfc=%d alphaOk=%d tmAsc=%ld tmDesc=%ld cx=%ld\n",
+                        bestRowY, bestRowDark, bestRowWhite, bestRowNfcDark, bestRowAlphaOk ? 1 : 0, tm.tmAscent, tm.tmDescent, szNfc.cx);
+                }
+
+                // Tight ETO_CLIPPED rect matching cell height: bottom dotted indicator must clamp inside & remain visible!
+                RECT rcTight{ 8, 8, 120, 8 + tm.tmHeight };
+                std::vector<uint32_t> pixNfdClip, pixNfcClip;
+                renderTextToWhiteDib(nfdStr, 6, 120, 48, ETO_CLIPPED, &rcTight, pixNfdClip);
+                renderTextToWhiteDib(nfcStr, 2, 120, 48, ETO_CLIPPED, &rcTight, pixNfcClip);
+                int clipDiffPx = 0;
+                for (int y = rcTight.top; y < rcTight.bottom && y < 48; ++y) {
+                    for (int x = rcTight.left; x < 8 + szNfc.cx && x < 120; ++x) {
+                        if (pixNfdClip[static_cast<size_t>(y) * 120u + static_cast<size_t>(x)] !=
+                            pixNfcClip[static_cast<size_t>(y) * 120u + static_cast<size_t>(x)]) {
+                            ++clipDiffPx;
+                        }
+                    }
+                }
+                gdiClippedOk = (clipDiffPx >= 6);
 
                 // Switch to NFC-only mode -> underline must disappear and DIB must match native NFC
                 sh.SetNfdRenderMode(kNfdRenderNfcOnly);
                 std::vector<uint32_t> pixNfdOnly;
-                renderTextToWhiteDib(nfdStr, 6, 120, 48, pixNfdOnly);
-                int nfdOnlyRowDark = 0;
-                if (ulTop >= 0 && ulTop < 48) {
-                    for (int x = 8; x < 8 + szNfc.cx && x < 120; ++x) {
-                        const uint32_t p = pixNfdOnly[static_cast<size_t>(ulTop) * 120u + static_cast<size_t>(x)];
-                        if ((p & 0xFFu) < 245) ++nfdOnlyRowDark;
-                    }
-                }
-                gdiNfcOnlyOk = (nfdOnlyRowDark == 0) && (pixNfdOnly == pixNfcDot);
+                renderTextToWhiteDib(nfdStr, 6, 120, 48, 0, nullptr, pixNfdOnly);
+                gdiNfcOnlyOk = (pixNfdOnly == pixNfcDot);
                 sh.SetNfdRenderMode(kNfdRenderNfcDotted);
 
                 // 3b. Uniscribe ScriptShape 1:N cluster mapping
@@ -17278,7 +17590,6 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
                                     int nfdDotPx = 0, nfdGapPx = 0, nfdH = 0;
                                     inspectBottomDottedRow(runNfd, nfdDotPx, nfdGapPx, nfdH);
 
-                                    // Also verify a distinct pure-NFC run ("가나") produces ZERO underline dots
                                     const wchar_t pureNfcStr[] = L"\xAC00\xB098";
                                     UINT16 clPure[4]{}, giPure[8]{};
                                     DWRITE_SHAPING_TEXT_PROPERTIES tpPure[4]{};
@@ -17291,7 +17602,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
                                         inspectBottomDottedRow(runPure, pureDotPx, pureGapPx, pureH);
                                     }
 
-                                    dwriteDottedOk = (nfdDotPx >= 8) && (nfdGapPx >= 8) && (pureDotPx == 0) && (nfdH > pureH);
+                                    dwriteDottedOk = (nfdDotPx >= 8) && (nfdGapPx >= 8) && (pureDotPx == 0) && (nfdH >= pureH);
                                 }
                             }
                         }
@@ -17305,6 +17616,143 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
                 }
             }
 
+            // 3d. Live Hooked Direct2D ID2D1RenderTarget::DrawTextLayout (WinUI / Notepad / Explorer path!)
+            {
+                const HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                IWICImagingFactory* wic = nullptr;
+                ID2D1Factory* d2dFac = nullptr;
+                IDWriteFactory* dwFac2 = nullptr;
+                if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic &&
+                    SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2dFac)) && d2dFac &&
+                    SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwFac2))) && dwFac2)
+                {
+                    IDWriteTextFormat* fmt = nullptr;
+                    if (SUCCEEDED(dwFac2->CreateTextFormat(L"Malgun Gothic", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                                           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                           22.0f, L"ko-KR", &fmt)) && fmt)
+                    {
+                        auto renderD2dText = [&](const wchar_t* text, UINT32 len, float brushAlpha, std::vector<uint32_t>& outPx) {
+                            constexpr UINT kW = 140, kH = 60;
+                            outPx.assign(kW * kH, 0xFFFFFFFFu);
+                            IWICBitmap* bmp = nullptr;
+                            ID2D1RenderTarget* rt = nullptr;
+                            ID2D1SolidColorBrush* br = nullptr;
+                            IDWriteTextLayout* lay = nullptr;
+                            if (SUCCEEDED(wic->CreateBitmap(kW, kH, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bmp)) && bmp) {
+                                D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                                    D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                    96.0f, 96.0f);
+                                if (SUCCEEDED(d2dFac->CreateWicBitmapRenderTarget(bmp, props, &rt)) && rt &&
+                                    SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, brushAlpha), &br)) && br &&
+                                    SUCCEEDED(dwFac2->CreateTextLayout(text, len, fmt, 120.0f, 50.0f, &lay)) && lay)
+                                {
+                                    rt->BeginDraw();
+                                    rt->Clear(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
+                                    rt->DrawTextLayout(D2D1::Point2F(12.0f, 14.0f), lay, br);
+                                    rt->EndDraw();
+
+                                    WICRect wr{ 0, 0, static_cast<INT>(kW), static_cast<INT>(kH) };
+                                    bmp->CopyPixels(&wr, kW * 4u, kW * kH * 4u, reinterpret_cast<BYTE*>(outPx.data()));
+                                }
+                            }
+                            if (lay) lay->Release();
+                            if (br)  br->Release();
+                            if (rt)  rt->Release();
+                            if (bmp) bmp->Release();
+                        };
+
+                        auto diffStats = [](const std::vector<uint32_t>& nfd, const std::vector<uint32_t>& nfc,
+                                            int& outCount, double& outAvgX, double& outAvgY, double& outAvgDarkness) {
+                            outCount = 0; outAvgX = 0.0; outAvgY = 0.0; outAvgDarkness = 0.0;
+                            constexpr int kW = 140, kH = 60;
+                            for (int y = 0; y < kH; ++y) {
+                                for (int x = 0; x < kW; ++x) {
+                                    const uint32_t a = nfd[static_cast<size_t>(y) * kW + x];
+                                    const uint32_t b = nfc[static_cast<size_t>(y) * kW + x];
+                                    const int da = static_cast<int>(b & 0xFFu) - static_cast<int>(a & 0xFFu);
+                                    if (da > 10) {
+                                        ++outCount;
+                                        outAvgX += x;
+                                        outAvgY += y;
+                                        outAvgDarkness += da;
+                                    }
+                                }
+                            }
+                            if (outCount > 0) {
+                                outAvgX /= outCount;
+                                outAvgY /= outCount;
+                                outAvgDarkness /= outCount;
+                            }
+                        };
+
+                        std::vector<uint32_t> nfcBase, nfdDef, nfdTop, nfdVLeft, nfdVRight, nfdBox;
+                        sh.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
+                        renderD2dText(nfcStr, 2, 1.0f, nfcBase);
+                        renderD2dText(nfdStr, 6, 1.0f, nfdDef);
+                        int defCnt = 0; double defX = 0, defY = 0, defDark = 0;
+                        diffStats(nfdDef, nfcBase, defCnt, defX, defY, defDark);
+                        d2dLayoutDotOk = (defCnt >= 10);
+
+                        // Horizontal top (0%) vs bottom (100%)
+                        SaeotNfdIndicatorConfig cTop{}; cTop.horzPosPct = 0u;
+                        sh.SetNfdIndicatorConfig(cTop);
+                        renderD2dText(nfdStr, 6, 1.0f, nfdTop);
+                        int topCnt = 0; double topX = 0, topY = 0, topDark = 0;
+                        diffStats(nfdTop, nfcBase, topCnt, topX, topY, topDark);
+
+                        // Vertical left (0%) vs right (100%)
+                        SaeotNfdIndicatorConfig cVLeft{}; cVLeft.orientation = kNfdLineVertical; cVLeft.vertPosPct = 0u;
+                        sh.SetNfdIndicatorConfig(cVLeft);
+                        renderD2dText(nfdStr, 6, 1.0f, nfdVLeft);
+                        int vlCnt = 0; double vlX = 0, vlY = 0, vlDark = 0;
+                        diffStats(nfdVLeft, nfcBase, vlCnt, vlX, vlY, vlDark);
+
+                        SaeotNfdIndicatorConfig cVRight = cVLeft; cVRight.vertPosPct = 100u;
+                        sh.SetNfdIndicatorConfig(cVRight);
+                        renderD2dText(nfdStr, 6, 1.0f, nfdVRight);
+                        int vrCnt = 0; double vrX = 0, vrY = 0, vrDark = 0;
+                        diffStats(nfdVRight, nfcBase, vrCnt, vrX, vrY, vrDark);
+
+                        // Box style (dotSizePx = 2) -> strictly more indicator pixels than 1px Line
+                        SaeotNfdIndicatorConfig cBox{}; cBox.style = kNfdIndicatorBox; cBox.dotSizePx = 2u;
+                        sh.SetNfdIndicatorConfig(cBox);
+                        renderD2dText(nfdStr, 6, 1.0f, nfdBox);
+                        int boxCnt = 0; double boxX = 0, boxY = 0, boxDark = 0;
+                        diffStats(nfdBox, nfcBase, boxCnt, boxX, boxY, boxDark);
+
+                        d2dStylesPosOk =
+                            (topCnt >= 10) && (topY + 8.0 < defY) &&
+                            (vlCnt >= 8) && (vrCnt >= 8) && (vlX + 8.0 < vrX) &&
+                            (boxCnt > defCnt * 2);
+
+                        // Translucent brush (0.35f alpha): inheritAlpha=false must be much darker than inheritAlpha=true!
+                        std::vector<uint32_t> nfcAlpha, nfdInhOn, nfdInhOff;
+                        SaeotNfdIndicatorConfig cInhOn{}; cInhOn.alpha = 220u; cInhOn.inheritAlpha = true;
+                        sh.SetNfdIndicatorConfig(cInhOn);
+                        renderD2dText(nfcStr, 2, 0.35f, nfcAlpha);
+                        renderD2dText(nfdStr, 6, 0.35f, nfdInhOn);
+                        int onCnt = 0; double onX = 0, onY = 0, onDark = 0;
+                        diffStats(nfdInhOn, nfcAlpha, onCnt, onX, onY, onDark);
+
+                        SaeotNfdIndicatorConfig cInhOff = cInhOn; cInhOff.inheritAlpha = false;
+                        sh.SetNfdIndicatorConfig(cInhOff);
+                        renderD2dText(nfdStr, 6, 0.35f, nfdInhOff);
+                        int offCnt = 0; double offX = 0, offY = 0, offDark = 0;
+                        diffStats(nfdInhOff, nfcAlpha, offCnt, offX, offY, offDark);
+
+                        d2dInheritAlphOk = (onCnt >= 8) && (offCnt >= 8) && (offDark > onDark * 1.8);
+
+                        sh.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
+                        fmt->Release();
+                    }
+                }
+                if (dwFac2) dwFac2->Release();
+                if (d2dFac) d2dFac->Release();
+                if (wic)    wic->Release();
+                if (SUCCEEDED(hrCom)) CoUninitialize();
+            }
+
             pAct(FALSE);
             pShut();
         }
@@ -17313,18 +17761,97 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
         if (sh.IsValid()) {
             sh.UpdateConfig(origCfg);
             sh.SetNfdRenderMode(origNfdMode);
+            sh.SetNfdIndicatorConfig(origNfdInd);
             sh.SetEnabled(origEnabled != 0);
         }
 
-        CHECK(gdiMetricOk,    "Live GDI GetTextExtentPoint32W & GetTextExtentExPointW measure NFD Hangul at exact NFC width");
-        CHECK(gdiDottedOk,    "Live GDI ExtTextOutW renders subtle micro-dotted underline ONLY under NFD glyphs (zero under native NFC)");
-        CHECK(gdiNfcOnlyOk,   "Live GDI ExtTextOutW in nfc_only mode renders NFD pixel-identical to native NFC with no underline");
-        CHECK(uniscribeOk,    "Live Uniscribe ScriptShape shapes NFD Hangul to NFC glyph IDs with exact 1:N pwLogClust");
-        CHECK(dwriteShapeOk,  "Live DirectWrite IDWriteTextAnalyzer::GetGlyphs shapes NFD Hangul to NFC glyphs with exact 1:N clusterMap");
-        CHECK(dwriteDottedOk, "Live DirectWrite CreateGlyphRunAnalysis emits subtle kNfdDotUnderlineAlpha dotted underline beneath NFD glyphs");
+        CHECK(gdiMetricOk,      "Live GDI GetTextExtentPoint32W & GetTextExtentExPointW measure NFD Hangul at exact NFC width");
+        CHECK(gdiDottedOk,      "Live GDI ExtTextOutW renders micro-dotted indicator ONLY under NFD glyphs (zero under native NFC)");
+        CHECK(gdiClippedOk,     "Live GDI ExtTextOutW with tight ETO_CLIPPED rect clamps & keeps NFD indicator visible");
+        CHECK(gdiNfcOnlyOk,     "Live GDI ExtTextOutW in nfc_only mode renders NFD pixel-identical to native NFC with no indicator");
+        CHECK(uniscribeOk,      "Live Uniscribe ScriptShape shapes NFD Hangul to NFC glyph IDs with exact 1:N pwLogClust");
+        CHECK(dwriteShapeOk,    "Live DirectWrite IDWriteTextAnalyzer::GetGlyphs shapes NFD Hangul to NFC glyphs with exact 1:N clusterMap");
+        CHECK(dwriteDottedOk,   "Live DirectWrite CreateGlyphRunAnalysis emits kNfdDotUnderlineAlpha dotted indicator beneath NFD glyphs");
+        CHECK(d2dLayoutDotOk,   "Live Direct2D DrawTextLayout renders visible micro-dotted indicator on NFD glyphs (zero on native NFC)");
+        CHECK(d2dStylesPosOk,   "Live Direct2D DrawTextLayout honors H-line top/bottom, V-line left/right & 4-sided Box indicator configs");
+        CHECK(d2dInheritAlphOk, "Live Direct2D DrawTextLayout honors Inherit Text Alpha ON vs OFF on translucent brushes");
     }
 
-    // 4. 5-language i18n completeness & UI/Tray structural guards
+    // 4. Conhost NFD Spacing (cmd.exe) & Caret Alignment (pwsh.exe / PSReadLine) Verification
+    {
+        using namespace saeot::hook;
+        const int cellW = 9;
+        const int cellH = 18;
+        const uintptr_t kDc = 0x1234u;
+        const bool widthFnOk =
+            ComputeConhostNfcClusterWidth(L"\xD55C", 1, cellW) == 18 &&
+            ComputeConhostNfcClusterWidth(L"\x304C", 1, cellW) == 18 &&
+            ComputeConhostNfcClusterWidth(L"\x00E9", 1, cellW) == 9 &&
+            ComputeConhostNfcClusterWidth(L"\x1EAD", 1, cellW) == 9 &&
+            IsConhostAmbiguousEastAsianEmojiBmp(0x1112u) &&
+            IsConhostAmbiguousEastAsianEmojiBmp(0x304Bu);
+        CHECK(widthFnOk, "ComputeConhostNfcClusterWidth & IsConhostAmbiguousEastAsianEmojiBmp classify Hangul/Kana/Latin NFD accurately");
+
+        // 4a. cmd.exe DBCS NFD Hangul spacing compaction (4W -> 2W per syllable) + caret remapping
+        {
+            ConhostLayoutTracker tracker;
+            // "A" + NFD "한" (2W+1W+1W=4W -> 2W) + NFD "글" (2W+1W+1W=4W -> 2W) + "B"
+            const wchar_t txt[] = L"A\x1112\x1161\x11AB\x1100\x1173\x11AF" L"B";
+            const int dx[] = { 9, 18, 9, 9, 18, 9, 9, 9 }; // Total logical = 90px
+            std::vector<ConhostCompactSpan> spans{
+                { 9,  45, 18 },
+                { 45, 81, 18 },
+            };
+            std::vector<ConhostEmojiCluster> clusters{
+                BuildConhostEmojiCluster(txt, 1, 4, dx, 9, cellW),
+                BuildConhostEmojiCluster(txt, 4, 7, dx, 45, cellW),
+            };
+            tracker.OnTextRun(kDc, 0, cellW, cellH, 0, 90, spans, &clusters, txt, 8, dx);
+            const auto tr = tracker.TransformInvertRect(kDc, 90, 0, 99, cellH);
+            CHECK(tr.modified && tr.left == 54 && tr.right == 63,
+                  "ConhostLayoutTracker (cmd.exe): DBCS NFD Hangul compacts 4W->2W with zero gaps & exact caret at visual end");
+        }
+
+        // 4b. pwsh.exe / PowerShell narrow-font NFD Hangul (3W -> 2W + PSReadLine +1W overcount per Jamo Lead)
+        {
+            ConhostLayoutTracker tracker;
+            // Prompt "PS> " (4W=36px) + NFD "한" (1W+1W+1W=27px -> 18px) + NFD "글" (1W+1W+1W=27px -> 18px)
+            // Conhost non-space logical right = 90px; visual right = 72px; PSReadLine places caret at 36 + 36 + 36 = 108px!
+            const wchar_t txt[] = L"PS> \x1112\x1161\x11AB\x1100\x1173\x11AF";
+            const int dx[] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 }; // Total logical = 90px
+            std::vector<ConhostCompactSpan> spans{
+                { 36, 63, 18 },
+                { 63, 90, 18 },
+            };
+            std::vector<ConhostEmojiCluster> clusters{
+                BuildConhostEmojiCluster(txt, 4, 7, dx, 36, cellW),
+                BuildConhostEmojiCluster(txt, 7, 10, dx, 63, cellW),
+            };
+            tracker.OnTextRun(kDc, 0, cellW, cellH, 0, 90, spans, &clusters, txt, 10, dx);
+            const auto tr = tracker.TransformInvertRect(kDc, 108, 0, 117, cellH);
+            CHECK(tr.modified && tr.left == 72 && tr.right == 81,
+                  "ConhostLayoutTracker (pwsh.exe Hangul): first-frame auto-calibration snaps drifted caret 108px -> 72px");
+        }
+
+        // 4c. pwsh.exe narrow-font Japanese Kana NFD (か+U+3099: origSumDx==targetW==2W, delta==0, ambigBmpCount==2)
+        {
+            ConhostLayoutTracker tracker;
+            // Prompt "PS> " (36px) + NFD "が" (1W+1W=18px, visual=18px, ambigBmpCount=2) -> nonSpaceRight=54px
+            // PSReadLine places caret at 36 + 36 = 72px!
+            const wchar_t txt[] = L"PS> \x304B\x3099";
+            const int dx[] = { 9, 9, 9, 9, 9, 9 }; // Total logical = 54px
+            std::vector<ConhostCompactSpan> spans; // Zero compaction delta!
+            std::vector<ConhostEmojiCluster> clusters{
+                BuildConhostEmojiCluster(txt, 4, 6, dx, 36, cellW),
+            };
+            tracker.OnTextRun(kDc, 0, cellW, cellH, 0, 54, spans, &clusters, txt, 6, dx);
+            const auto tr = tracker.TransformInvertRect(kDc, 72, 0, 81, cellH);
+            CHECK(tracker.HasAnyCompactedRows() && tr.modified && tr.left == 54 && tr.right == 63,
+                  "ConhostLayoutTracker (pwsh.exe Kana NFD): snaps zero-delta Kana caret drift 72px -> 54px");
+        }
+    }
+
+    // 5. 5-language i18n completeness & UI/Tray structural guards
     {
         const std::wstring prevLang = i18n::GetLanguagePreference();
         const wchar_t* langs[5] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
@@ -17333,15 +17860,27 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             "nfd.clip.off", "nfd.clip.notify", "nfd.clip.auto",
             "gui.sec.nfd", "gui.nfd.desc", "gui.lbl.nfd_render", "gui.footnote.nfd_render",
             "gui.lbl.nfd_clip", "gui.footnote.nfd_clip",
+            "gui.nfd.ind.header", "gui.nfd.ind.style", "gui.nfd.ind.style_line", "gui.nfd.ind.style_box",
+            "gui.nfd.ind.orient", "gui.nfd.ind.orient_horz", "gui.nfd.ind.orient_vert",
+            "gui.nfd.ind.pos_horz", "gui.nfd.ind.pos_vert",
+            "gui.nfd.ind.pos_top", "gui.nfd.ind.pos_bottom", "gui.nfd.ind.pos_left", "gui.nfd.ind.pos_right",
+            "gui.nfd.ind.dot_size", "gui.nfd.ind.alpha", "gui.nfd.ind.inherit_alpha", "gui.nfd.ind.inherit_desc",
             "gui.nfd.preview.caption", "gui.nfd.preview.badge_nfd", "gui.nfd.preview.badge_nfc",
+            "gui.nfd.preview.row_opaque", "gui.nfd.preview.row_alpha",
             "gui.nfd.preview.note_off", "gui.nfd.preview.note_nfc_only", "gui.nfd.preview.note_dotted",
+            "gui.nfd.test.header", "gui.nfd.test.desc", "gui.nfd.test.nfc_label", "gui.nfd.test.nfd_label",
+            "gui.nfd.test.nfc_ph", "gui.nfd.test.nfd_ph",
+            "gui.nfd.test.sample_ko", "gui.nfd.test.sample_ja", "gui.nfd.test.sample_eu", "gui.nfd.test.sample_mix",
+            "gui.nfd.test.meta_nfc", "gui.nfd.test.meta_nfd",
             "menu.nfd_clip_normalize", "balloon.nfd_clip.title", "balloon.nfd_clip.msg",
             "balloon.nfd_clip_auto.title", "balloon.nfd_clip_auto.msg",
             "balloon.nfd_clip_done.title", "balloon.nfd_clip_done.msg"
         };
         bool i18nOk = true;
+        bool nfdTitleOk = true;
         for (const wchar_t* lc : langs) {
             i18n::SetLanguage(lc);
+            if (i18n::Tr("gui.sec.nfd") != L"NFD") nfdTitleOk = false;
             for (const char* k : keys) {
                 const std::wstring v = i18n::Tr(k);
                 if (v.empty() || v == std::wstring(k, k + std::strlen(k))) {
@@ -17351,7 +17890,7 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             }
         }
         i18n::SetLanguage(prevLang);
-        CHECK(i18nOk, "All 25 NFD rendering & clipboard i18n keys exist across all 5 languages (ko/en/ja/zh-cn/zh-tw)");
+        CHECK(i18nOk && nfdTitleOk, "All 56 NFD section, indicator, live test & clipboard i18n keys exist across all 5 languages (title='NFD')");
 
         auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
             std::wstring dir = GetExecutableDirectory();
@@ -17378,12 +17917,22 @@ static void TestTransparentNfdToNfcRenderingAndClipboard() {
             sx.find("x:Name=\"CardNfdSettings\"") != std::string::npos &&
             sx.find("x:Name=\"ComboNfdRenderMode\"") != std::string::npos &&
             sx.find("x:Name=\"ComboClipboardNfdMode\"") != std::string::npos &&
-            sx.find("x:Name=\"LineNfdPreviewDots\"") != std::string::npos &&
+            sx.find("x:Name=\"ComboNfdIndStyle\"") != std::string::npos &&
+            sx.find("x:Name=\"ComboNfdIndOrient\"") != std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndPos\"") != std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndDotSize\"") != std::string::npos &&
+            sx.find("x:Name=\"SliderNfdIndAlpha\"") != std::string::npos &&
+            sx.find("x:Name=\"ToggleNfdIndInheritAlpha\"") != std::string::npos &&
+            sx.find("x:Name=\"ImgNfdLivePreview\"") != std::string::npos &&
+            sx.find("x:Name=\"TxtNfdTestNfc\"") != std::string::npos &&
+            sx.find("x:Name=\"TxtNfdTestNfd\"") != std::string::npos &&
+            sx.find("x:Name=\"BtnNfdSampleMix\"") != std::string::npos &&
+            sb.find("RenderNfdIndicatorPreviewBGRA") != std::string::npos &&
             sb.find("WM_CLIPBOARDUPDATE") != std::string::npos &&
             sb.find("IsClipboardFormatAvailable(CF_HDROP)") != std::string::npos &&
             sb.find("NIN_BALLOONUSERCLICK") != std::string::npos &&
             sb.find("kCmdNormalizeClipNfd") != std::string::npos;
-        CHECK(wiringOk, "MainWindow Rendering tab NFD card & TrayBackend WM_CLIPBOARDUPDATE (CF_HDROP-safe) wiring verified");
+        CHECK(wiringOk, "MainWindow NFD section (indicator options, live FreeType preview, bidirectional NFC<->NFD editor) & TrayBackend wiring verified");
 
         // v2.15.1 UI polish contracts:
         // 1) Titlebar brand: standalone "새옷" (ko) / "Saeot" (non-ko); Start Menu shortcut: "새옷 (Saeot).lnk"

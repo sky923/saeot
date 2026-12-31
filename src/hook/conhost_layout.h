@@ -25,6 +25,8 @@ struct ConhostCompactSpan {
 // (e.g. U+FE0F VS16, U+2764 ❤, U+2600..U+27BF) that Windows PowerShell 5.1 PSReadLine v2.0 advances
 // by 2 console cursor columns on CJK/CP949 locales while conhost.exe allocates 1 cell in piDx.
 inline bool IsConhostAmbiguousEastAsianEmojiBmp(uint32_t cp) noexcept {
+    if (cp >= 0x1100u && cp <= 0x115Fu) return true; // Hangul Lead Jamo (PSReadLine=2, narrow conhost=1)
+    if (cp >= 0x3040u && cp <= 0x30FFu) return true; // Hiragana / Katakana / U+3099 / U+309A (PSReadLine=2, narrow conhost=1)
     if (cp == 0xFE0Fu) return true;
     if (cp >= 0x2600u && cp <= 0x27BFu) return true;
     if (cp == 0x203Cu || cp == 0x2049u || cp == 0x2122u || cp == 0x2139u) return true;
@@ -314,6 +316,38 @@ struct ConhostRowLayout {
         return logicalX - saved;
     }
 
+    // Maps a cursor logical X coordinate into visual pixel space, compensating BOTH for
+    // PSReadLine's 2-cell overcount on 1-cell buffer glyphs (when shellDoublesAmbigBmp is active)
+    // AND for compacted emoji / NFD spans on this row!
+    int MapCursorLogicalX(int cursorLogicalX, bool shellDoublesAmbigBmp) const noexcept {
+        int bufLogicalX = cursorLogicalX;
+        if (shellDoublesAmbigBmp && cellW > 0 && !clusters.empty()) {
+            int priorAmbig = 0;
+            bool mapped = false;
+            for (const auto& cl : clusters) {
+                const ConhostEmojiCluster proj = cl.ProjectWithAmbigBmpDoubling(priorAmbig, cellW);
+                if (cursorLogicalX <= proj.logicalStart) {
+                    bufLogicalX = cursorLogicalX - priorAmbig * cellW;
+                    mapped = true;
+                    break;
+                }
+                if (cursorLogicalX < proj.logicalEnd) {
+                    const int projSpan = std::max(proj.LogicalWidth(), 1);
+                    const int rawSpan  = cl.LogicalWidth();
+                    bufLogicalX = cl.logicalStart + ((cursorLogicalX - proj.logicalStart) * rawSpan) / projSpan;
+                    mapped = true;
+                    break;
+                }
+                priorAmbig += static_cast<int>(cl.ambigBmpCount);
+            }
+            if (!mapped) {
+                bufLogicalX = cursorLogicalX - priorAmbig * cellW;
+            }
+            if (bufLogicalX < 0) bufLogicalX = 0;
+        }
+        return MapLogicalX(bufLogicalX);
+    }
+
     // Exact inverse of MapLogicalX: maps a visual pixel X on this row back to conhost's
     // uncompacted logical X coordinate, and reports the index of any ConhostEmojiCluster
     // containing that logical X (or -1 if outside all emoji clusters).
@@ -475,7 +509,7 @@ public:
     bool HasAnyCompactedRows() const noexcept {
         for (const auto& dc : m_dcs) {
             for (const auto& r : dc.rows) {
-                if (!r.spans.empty()) return true;
+                if (!r.spans.empty() || (dc.shellDoublesAmbigBmp && r.TotalAmbigBmpCount() > 0)) return true;
             }
         }
         return false;
@@ -781,9 +815,12 @@ public:
             }
         }
 
-        if (!row || row->spans.empty()) return res;
+        if (!row) return res;
+        if (row->spans.empty() && !(dc->shellDoublesAmbigBmp && row->TotalAmbigBmpCount() > 0)) return res;
 
-        const int newLeft = row->MapLogicalX(left);
+        const int newLeft = (w <= narrowThreshold)
+            ? row->MapCursorLogicalX(left, dc->shellDoublesAmbigBmp)
+            : row->MapLogicalX(left);
         int newRight = right;
         if (w <= narrowThreshold) {
             // Cursor (underscore / bar / block) -> preserve exact cursor width!
@@ -837,8 +874,8 @@ public:
                 m_lastActiveDc          = dcKey;
                 CalibrateAmbigBmpDoublingLocked(*dc, *singleRow, left);
 
-                if (!singleRow->spans.empty()) {
-                    const int newLeft  = singleRow->MapLogicalX(left);
+                if (!singleRow->spans.empty() || (dc->shellDoublesAmbigBmp && singleRow->TotalAmbigBmpCount() > 0)) {
+                    const int newLeft  = singleRow->MapCursorLogicalX(left, dc->shellDoublesAmbigBmp);
                     const int newRight = newLeft + w;
                     if (newLeft != left || newRight != right) {
                         res.modified = true;
@@ -986,8 +1023,9 @@ public:
         for (const auto& r : dc->rows) {
             const int rTop = r.rowTop;
             const int rBot = rTop + std::max(r.rowH, 1);
-            if (rBot > y && rTop < blitBot && !r.spans.empty()) {
-                const int mapped = r.MapLogicalX(x);
+            if (rBot > y && rTop < blitBot &&
+                (!r.spans.empty() || (dc->shellDoublesAmbigBmp && r.TotalAmbigBmpCount() > 0))) {
+                const int mapped = r.MapCursorLogicalX(x, dc->shellDoublesAmbigBmp);
                 if (mapped < minVisualX) {
                     minVisualX = mapped;
                 }
@@ -1018,8 +1056,9 @@ public:
         for (const auto& r : dc->rows) {
             const int rTop = r.rowTop;
             const int rBot = rTop + std::max(r.rowH, 1);
-            if (y >= rTop && y < rBot && !r.spans.empty()) {
-                return r.MapLogicalX(x);
+            if (y >= rTop && y < rBot &&
+                (!r.spans.empty() || (dc->shellDoublesAmbigBmp && r.TotalAmbigBmpCount() > 0))) {
+                return r.MapCursorLogicalX(x, dc->shellDoublesAmbigBmp);
             }
         }
         return x;
@@ -1787,6 +1826,7 @@ private:
         bool      caretUpdatedInFrame     = false;
         bool      nativeSelUpdatedInFrame = false;
         bool      shellDoublesAmbigBmp    = false;
+        bool      shellAmbigCalibrated    = false;
         std::vector<ConhostRowLayout> rows;
         std::vector<NativeSelRow>     nativeSelRows;
     };
@@ -1882,18 +1922,26 @@ private:
     static void CalibrateAmbigBmpDoublingLocked(
         DcEntry& dc, ConhostRowLayout& row, int caretLogicalX) noexcept
     {
-        if (!row.nonSpaceGrewInFrame || row.cellW <= 0) return;
-        row.nonSpaceGrewInFrame = false;
+        if (row.cellW <= 0) return;
         const int nonSpaceRight = row.NonSpaceLogicalRight();
-        row.prevFrameNonSpaceRight = nonSpaceRight;
         const int totalAmbig = row.TotalAmbigBmpCount();
-        if (totalAmbig <= 0 || nonSpaceRight <= 0) return;
-        const int diff = caretLogicalX - nonSpaceRight;
-        const int expectedDrift = totalAmbig * row.cellW;
-        if (diff == expectedDrift) {
+        if (row.nonSpaceGrewInFrame) {
+            row.nonSpaceGrewInFrame = false;
+            row.prevFrameNonSpaceRight = nonSpaceRight;
+            if (totalAmbig <= 0 || nonSpaceRight <= 0) return;
+            const int diff = caretLogicalX - nonSpaceRight;
+            const int expectedDrift = totalAmbig * row.cellW;
+            if (diff == expectedDrift) {
+                dc.shellDoublesAmbigBmp = true;
+                dc.shellAmbigCalibrated = true;
+            } else if (diff == 0) {
+                dc.shellDoublesAmbigBmp = false;
+                dc.shellAmbigCalibrated = true;
+            }
+        } else if (!dc.shellAmbigCalibrated && !dc.shellDoublesAmbigBmp && totalAmbig > 0 && nonSpaceRight > 0 &&
+                   caretLogicalX == nonSpaceRight + totalAmbig * row.cellW) {
             dc.shellDoublesAmbigBmp = true;
-        } else if (diff == 0) {
-            dc.shellDoublesAmbigBmp = false;
+            dc.shellAmbigCalibrated = true;
         }
     }
 

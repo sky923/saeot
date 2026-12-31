@@ -2724,7 +2724,7 @@ struct NfdGdiGlyphRunEntry {
     std::vector<uint8_t> isNfd;
 };
 
-static constexpr size_t    kNfdGdiRingCap = 64u;
+static constexpr size_t    kNfdGdiRingCap = 256u;
 static std::atomic<bool>   g_anyGdiNfdRunRecorded{ false };
 static std::mutex          g_gdiNfdRingMutex;
 static NfdGdiGlyphRunEntry g_gdiNfdRing[kNfdGdiRingCap];
@@ -2980,16 +2980,28 @@ static bool RenderGdiTextCore_Impl(
         bool  isNfdOrigin = false;
     };
 
-    // Transparent NFD -> NFC composition for GDI UTF-16 text (and glyph-index lookup for Uniscribe runs)
+    // Transparent NFD -> NFC composition for GDI UTF-16 text (including conhost.exe plain-text runs!)
+    // and glyph-index lookup for Uniscribe runs.
     const SaeotNfdRenderMode nfdMode = state.GetNfdRenderMode();
     NfdComposeResult gdiNfdRes{};
     std::vector<INT> gdiNfdCollapsedDx;
     std::vector<uint8_t> gdiNfdGlyphMask;
     if (nfdMode != kNfdRenderOff && !isGlyphIndex && lpString && c >= 2u && c <= 16384u &&
-        !IsConhostHookProcess() && MightContainNfdSequence(lpString, c))
+        MightContainNfdSequence(lpString, c))
     {
         if (ComposeNfdToNfcWithClusters(lpString, c, gdiNfdRes) && gdiNfdRes.changed && !gdiNfdRes.nfcText.empty()) {
             const size_t nfcLen = gdiNfdRes.nfcText.size();
+            const bool conhostCompactDx = IsConhostHookProcess() && lpDx != nullptr && !isPdy;
+            int conhostCellW = 0;
+            if (conhostCompactDx) {
+                int minPos = 0;
+                for (UINT k = 0u; k < c; ++k) {
+                    if (lpDx[k] > 0 && (minPos == 0 || lpDx[k] < minPos)) minPos = lpDx[k];
+                }
+                conhostCellW = (minPos > 0 && tm.tmAveCharWidth > 0 && minPos <= tm.tmAveCharWidth + 2)
+                    ? minPos
+                    : static_cast<int>(tm.tmAveCharWidth);
+            }
             if (lpDx) {
                 if (isPdy) {
                     gdiNfdCollapsedDx.assign(nfcLen * 2u, 0);
@@ -3003,6 +3015,16 @@ static bool RenderGdiTextCore_Impl(
                     for (size_t k = 0u; k < c; ++k) {
                         const uint32_t j = gdiNfdRes.origToNfcIdx[k];
                         gdiNfdCollapsedDx[j] += lpDx[k];
+                    }
+                    if (conhostCompactDx && conhostCellW > 0) {
+                        for (size_t j = 0u; j < nfcLen; ++j) {
+                            if (gdiNfdRes.nfcWasComposedFromNfd[j] != 0u) {
+                                const int targetW = ComputeConhostNfcClusterWidth(&gdiNfdRes.nfcText[j], 1u, conhostCellW);
+                                if (targetW > 0 && gdiNfdCollapsedDx[j] > targetW) {
+                                    gdiNfdCollapsedDx[j] = targetW;
+                                }
+                            }
+                        }
                     }
                 }
                 lpDx = gdiNfdCollapsedDx.data();
@@ -3817,6 +3839,9 @@ static bool RenderGdiTextCore_Impl(
     int32_t minY = static_cast<int32_t>(std::floor(baselineY - scaledAscent)) - 2;
     int32_t maxY = static_cast<int32_t>(std::ceil(baselineY + scaledDescent)) + 2;
 
+    const SaeotNfdIndicatorConfig gdiNfdIndCfg = state.GetNfdIndicatorConfig();
+    const uint8_t gdiTextAlpha = GetActiveGdiTextAlpha();
+    const uint8_t gdiEffNfdAlpha = ComputeNfdIndicatorEffectiveAlpha(gdiNfdIndCfg, gdiTextAlpha);
     bool hasGdiNfdMarkers = false;
     for (const auto& pg : glyphs) {
         int32_t gx0 = static_cast<int32_t>(std::floor(startX + pg.posX)) + pg.glyph->bearingX;
@@ -3827,17 +3852,17 @@ static bool RenderGdiTextCore_Impl(
         minY = std::min(minY, gy0);
         maxX = std::max(maxX, gx0 + pg.glyph->width);
         maxY = std::max(maxY, gy0 + pg.glyph->height);
-        if (pg.isNfdOrigin) {
-            int32_t dotTopY = 0, dotThick = 1, dotW = 1;
-            ComputeNfdUnderlineGeometry(effPpemY, static_cast<int32_t>(std::lround(baselineY + pg.posY)), dotTopY, dotThick, dotW);
-            int32_t ux0 = static_cast<int32_t>(std::floor(startX + pg.posX));
-            int32_t ux1 = static_cast<int32_t>(std::ceil(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f)));
-            if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
-            if (ux1 > ux0) {
-                minX = std::min(minX, ux0);
-                maxX = std::max(maxX, ux1);
-                minY = std::min(minY, dotTopY);
-                maxY = std::max(maxY, dotTopY + dotThick);
+        if (pg.isNfdOrigin && gdiEffNfdAlpha > 0u) {
+            const int32_t cLeft  = static_cast<int32_t>(std::lround(startX + pg.posX));
+            const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f))));
+            const int32_t cTop   = static_cast<int32_t>(std::floor(baselineY + pg.posY - scaledAscent));
+            const int32_t cBot   = static_cast<int32_t>(std::ceil(baselineY + pg.posY + scaledDescent));
+            const NfdIndicatorBounds ib = ComputeNfdIndicatorCellBounds(gdiNfdIndCfg, cLeft, cTop, cRight, cBot);
+            if (ib.right > ib.left && ib.bottom > ib.top) {
+                minX = std::min(minX, ib.left);
+                maxX = std::max(maxX, ib.right);
+                minY = std::min(minY, ib.top);
+                maxY = std::max(maxY, ib.bottom);
                 hasGdiNfdMarkers = true;
             }
         }
@@ -4236,37 +4261,48 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
-    // Subtle 1px micro-dotted underline under NFD-origin glyphs (Option 1):
-    // Blended directly in DIB using active foreground color at ~36% alpha (theme & selection safe).
-    if (hasGdiNfdMarkers && blender) {
-        for (const auto& pg : glyphs) {
+    // Configurable micro-dotted NFD origin indicator (Line H/V or Box) in GDI/Uniscribe/GDI+:
+    // Clamps character box cleanly inside ETO_CLIPPED bounds so tight 1-line controls never clip it!
+    if (hasGdiNfdMarkers && gdiEffNfdAlpha > 0u) {
+        const int32_t absClipTop = drawRect.top + clipMinY;
+        const int32_t absClipBot = drawRect.top + clipMaxY;
+        const int32_t dotPx = static_cast<int32_t>(gdiNfdIndCfg.dotSizePx);
+        for (size_t gi = 0u; gi < glyphs.size(); ++gi) {
+            const auto& pg = glyphs[gi];
             if (!pg.isNfdOrigin) continue;
-            int32_t dotTopY = 0, dotThick = 1, dotW = 1;
-            ComputeNfdUnderlineGeometry(effPpemY, static_cast<int32_t>(std::lround(baselineY + pg.posY)), dotTopY, dotThick, dotW);
-            int32_t ux0 = static_cast<int32_t>(std::floor(startX + pg.posX));
-            int32_t ux1 = static_cast<int32_t>(std::ceil(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f)));
-            if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
-            for (int32_t absY = dotTopY; absY < dotTopY + dotThick; ++absY) {
-                const int32_t dy = absY - drawRect.top;
-                if (dy < clipMinY || dy >= clipMaxY) continue;
-                uint8_t* dstRow = dibBits + static_cast<size_t>(dy) * static_cast<size_t>(stride);
-                for (int32_t absX = ux0; absX < ux1; ++absX) {
-                    if (!IsNfdDotColumnOn(absX, dotW)) continue;
-                    const int32_t dx = absX - drawRect.left;
-                    if (dx < clipMinX || dx >= clipMaxX) continue;
-                    uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
-                    const bool pixelUsePremul = isPremulArgbSurface &&
-                        (dstPx[0] <= dstPx[3] && dstPx[1] <= dstPx[3] && dstPx[2] <= dstPx[3]);
-                    if (pixelUsePremul) {
-                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, kNfdDotUnderlineAlpha);
-                    } else {
-                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, kNfdDotUnderlineAlpha);
-                    }
-                    if (preserveZeroAlphaXrgb) {
-                        dstPx[3] = 0;
-                    }
-                }
+            if (pg.cellAdvPx <= 0.01f && gi > 0u && glyphs[gi - 1u].isNfdOrigin) continue;
+            const int32_t cLeft  = static_cast<int32_t>(std::lround(startX + pg.posX));
+            const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f))));
+            int32_t cTop = static_cast<int32_t>(std::floor(baselineY + pg.posY - scaledAscent));
+            int32_t cBot = static_cast<int32_t>(std::ceil(baselineY + pg.posY + scaledDescent));
+            if (absClipBot > absClipTop + dotPx) {
+                cTop = std::max(cTop, absClipTop);
+                cBot = std::min(cBot, absClipBot);
+                if (cBot < cTop + dotPx) cBot = std::min(absClipBot, cTop + dotPx);
             }
+            ForEachNfdIndicatorRect(gdiNfdIndCfg, cLeft, cTop, cRight, cBot,
+                [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
+                    for (int32_t absY = ry0; absY < ry1; ++absY) {
+                        const int32_t dy = absY - drawRect.top;
+                        if (dy < clipMinY || dy >= clipMaxY) continue;
+                        uint8_t* dstRow = dibBits + static_cast<size_t>(dy) * static_cast<size_t>(stride);
+                        for (int32_t absX = rx0; absX < rx1; ++absX) {
+                            const int32_t dx = absX - drawRect.left;
+                            if (dx < clipMinX || dx >= clipMaxX) continue;
+                            uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                            const bool pixelUsePremul = isPremulArgbSurface &&
+                                (dstPx[0] <= dstPx[3] && dstPx[1] <= dstPx[3] && dstPx[2] <= dstPx[3]);
+                            if (pixelUsePremul) {
+                                BlendNfdIndicatorPixelPremulBGRA(dstPx, fgR, fgG, fgB, gdiEffNfdAlpha);
+                            } else {
+                                BlendNfdIndicatorPixelOpaqueBGRA(dstPx, fgR, fgG, fgB, gdiEffNfdAlpha);
+                            }
+                            if (preserveZeroAlphaXrgb) {
+                                dstPx[3] = 0;
+                            }
+                        }
+                    }
+                });
         }
     }
 
@@ -4401,8 +4437,13 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
              (options & ETO_GLYPH_INDEX) == 0 &&
              state.GetEffectiveConfig().enableColorEmoji != 0 &&
              QuickHasConhostEmojiCandidate(lpString, static_cast<int>(c)));
+        const bool hasPlainNfdCand =
+            (c >= 2u && c <= 8192u && lpString != nullptr &&
+             (options & ETO_GLYPH_INDEX) == 0 &&
+             state.GetNfdRenderMode() != kNfdRenderOff &&
+             MightContainNfdSequence(lpString, static_cast<size_t>(c)));
 
-        if (hasTracked || hasPlainEmojiCand) {
+        if (hasTracked || hasPlainEmojiCand || hasPlainNfdCand) {
             const uintptr_t dcKey = reinterpret_cast<uintptr_t>(hdc);
             const uint32_t bkCol = static_cast<uint32_t>(GetBkColor(hdc));
             if (c > 0 && lpString != nullptr) {
@@ -4425,21 +4466,64 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
                     }
                 }
 
+                std::vector<ConhostCompactSpan>  localCompactSpans;
                 std::vector<ConhostEmojiCluster> localClusters;
                 int cellW = 0;
                 int cellH = 0;
-                if (hasPlainEmojiCand) {
+                if (hasPlainEmojiCand || hasPlainNfdCand) {
+                    int minPosDx = 0;
+                    if (lpDx) {
+                        for (UINT k = 0; k < c; ++k) {
+                            if (lpDx[k] > 0 && (minPosDx == 0 || lpDx[k] < minPosDx)) minPosDx = lpDx[k];
+                        }
+                    }
                     TEXTMETRICW tm{};
                     if (GetTextMetricsW(hdc, &tm) && tm.tmAveCharWidth > 0) {
-                        cellW = static_cast<int>(tm.tmAveCharWidth);
+                        cellW = (minPosDx > 0 && minPosDx <= tm.tmAveCharWidth + 2)
+                            ? minPosDx
+                            : static_cast<int>(tm.tmAveCharWidth);
                         cellH = static_cast<int>(tm.tmHeight);
+                    } else {
+                        cellW = minPosDx;
                     }
+                    NfdComposeResult plainNfdRes{};
+                    const bool plainNfdComposed = hasPlainNfdCand &&
+                        ComposeNfdToNfcWithClusters(lpString, static_cast<size_t>(c), plainNfdRes) &&
+                        plainNfdRes.changed && !plainNfdRes.nfcText.empty();
                     const size_t uLen = static_cast<size_t>(c);
                     int curLocalX = 0;
                     for (size_t pos = 0; pos < uLen; ++pos) {
+                        if (plainNfdComposed && pos < plainNfdRes.origToNfcIdx.size()) {
+                            const uint32_t nfcIdx = plainNfdRes.origToNfcIdx[pos];
+                            if (nfcIdx < plainNfdRes.nfcWasComposedFromNfd.size() &&
+                                plainNfdRes.nfcWasComposedFromNfd[nfcIdx] != 0u &&
+                                plainNfdRes.nfcOrigStart[nfcIdx] == pos &&
+                                plainNfdRes.nfcOrigLen[nfcIdx] >= 2u)
+                            {
+                                const size_t endPos = std::min(uLen, pos + static_cast<size_t>(plainNfdRes.nfcOrigLen[nfcIdx]));
+                                size_t nfcEnd = nfcIdx + 1u;
+                                while (nfcEnd < plainNfdRes.nfcOrigStart.size() && plainNfdRes.nfcOrigStart[nfcEnd] == pos) {
+                                    ++nfcEnd;
+                                }
+                                auto cl = BuildConhostEmojiCluster(lpString, pos, endPos, lpDx, curLocalX, cellW);
+                                const int origSumDx = cl.LogicalWidth();
+                                if (cl.utf16Units >= 2u && origSumDx > 0) {
+                                    localClusters.push_back(cl);
+                                }
+                                const int targetW = (cellW > 0)
+                                    ? ComputeConhostNfcClusterWidth(plainNfdRes.nfcText.data() + nfcIdx, nfcEnd - nfcIdx, cellW)
+                                    : 0;
+                                if (targetW > 0 && origSumDx > targetW) {
+                                    localCompactSpans.push_back(ConhostCompactSpan{ curLocalX, curLocalX + origSumDx, targetW });
+                                }
+                                curLocalX += origSumDx;
+                                pos = endPos - 1u;
+                                continue;
+                            }
+                        }
                         size_t endPos = pos;
                         bool shouldCompact = false, isKeycap = false, isRegional = false;
-                        if (ScanConhostEmojiClusterAt(lpString, uLen, pos, endPos, shouldCompact, isKeycap, isRegional)) {
+                        if (hasPlainEmojiCand && ScanConhostEmojiClusterAt(lpString, uLen, pos, endPos, shouldCompact, isKeycap, isRegional)) {
                             auto cl = BuildConhostEmojiCluster(lpString, pos, endPos, lpDx, curLocalX, cellW);
                             if (cl.utf16Units >= 2u && cl.LogicalWidth() > 0) {
                                 localClusters.push_back(cl);
@@ -4455,23 +4539,23 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
                 int shiftBefore = 0;
                 {
                     std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-                    shiftBefore = g_conhostLayout.OnPlainTextRun(
-                        dcKey, y, x, runLogicalRight,
+                    shiftBefore = g_conhostLayout.OnTextRun(
+                        dcKey, y, cellW, cellH, x, runLogicalRight,
+                        localCompactSpans,
+                        localClusters.empty() ? nullptr : &localClusters,
                         (options & ETO_GLYPH_INDEX) ? nullptr : lpString,
                         (options & ETO_GLYPH_INDEX) ? 0u : static_cast<size_t>(c),
                         lpDx,
-                        bkCol,
-                        localClusters.empty() ? nullptr : &localClusters,
-                        cellW,
-                        cellH);
+                        bkCol);
                     SyncConhostAtomicFlagsLocked();
                 }
-                if (shiftBefore > 0) {
+                const bool hasOwnCompaction = !localCompactSpans.empty();
+                if (shiftBefore > 0 || hasOwnCompaction) {
                     x -= shiftBefore;
                     if (lprect) {
                         conhostAdjRc = *lprect;
                         conhostAdjRc.left -= shiftBefore;
-                        if (!allSpaces) {
+                        if (!allSpaces && !hasOwnCompaction) {
                             conhostAdjRc.right -= shiftBefore;
                         }
                         lprect = &conhostAdjRc;
@@ -5038,10 +5122,10 @@ static HRESULT WINAPI Hook_ScriptShape(
         return g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
     }
 
-    // Transparent NFD -> NFC shaping for Uniscribe (Explorer legacy views, Win32 file dialogs, DrawTextW):
+    // Transparent NFD -> NFC shaping for Uniscribe (Explorer legacy views, Win32 file dialogs, DrawTextW & conhost.exe):
     // Composes NFD clusters and preserves exact 1:N pwLogClust so selection, caret & hit-testing stay 100% intact!
     if (!ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
-        pwcChars && cChars >= 2 && cChars <= 8192 && !IsConhostHookProcess())
+        pwcChars && cChars >= 2 && cChars <= 8192)
     {
         const SaeotNfdRenderMode nfdMode = GetHookState().GetNfdRenderMode();
         if (nfdMode != kNfdRenderOff && MightContainNfdSequence(pwcChars, static_cast<size_t>(cChars))) {
@@ -5263,9 +5347,9 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
         }
     }
 
-    // Transparent NFD -> NFC shaping for ScriptShapeOpenType (preserving exact 1:N pwLogClust & pCharProps)
+    // Transparent NFD -> NFC shaping for ScriptShapeOpenType (preserving exact 1:N pwLogClust & pCharProps, including conhost.exe!)
     if (!ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
-        pwcChars && cChars >= 2 && cChars <= 8192 && !IsConhostHookProcess())
+        pwcChars && cChars >= 2 && cChars <= 8192)
     {
         const SaeotNfdRenderMode nfdMode = GetHookState().GetNfdRenderMode();
         if (nfdMode != kNfdRenderOff && MightContainNfdSequence(pwcChars, static_cast<size_t>(cChars))) {
@@ -5867,6 +5951,8 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
     }
 
     const bool isConhost = IsConhostHookProcess();
+    const bool emojiEnabled = (state.GetEffectiveConfig().enableColorEmoji != 0);
+    const bool nfdConhostEnabled = isConhost && (state.GetNfdRenderMode() != kNfdRenderOff);
     const bool eligible =
         !ReentrancyGuard::IsInsideHook() &&
         state.IsGdiActive() &&
@@ -5874,13 +5960,16 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
         iCharset == -1 &&
         cString >= 1 && cString <= 8192 &&
         (dwFlags & SSA_GLYPHS) != 0 &&
-        (state.GetEffectiveConfig().enableColorEmoji != 0);
+        (emojiEnabled || nfdConhostEnabled);
 
     if (eligible) {
         const WCHAR* wStr = static_cast<const WCHAR*>(pString);
-        const bool hasCandidate = (cString > 1) &&
+        const bool hasEmojiCand = emojiEnabled && (cString > 1) &&
             (isConhost ? QuickHasConhostEmojiCandidate(wStr, cString)
                        : QuickHasMultiCodepointEmojiCandidate(wStr, cString));
+        const bool hasNfdCand = nfdConhostEnabled && (cString > 1) &&
+            MightContainNfdSequence(wStr, static_cast<size_t>(cString));
+        const bool hasCandidate = hasEmojiCand || hasNfdCand;
         const bool needConhostTrack = isConhost &&
             (hasCandidate ||
              g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
@@ -5918,9 +6007,62 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
             std::vector<ConhostEmojiCluster> clusters;
 
             if (hasCandidate) {
+                NfdComposeResult nfdRes{};
+                const bool hasComposedNfd = hasNfdCand &&
+                    ComposeNfdToNfcWithClusters(wStr, static_cast<size_t>(cString), nfdRes) &&
+                    nfdRes.changed && !nfdRes.nfcText.empty();
+
                 const size_t uLen = static_cast<size_t>(cString);
                 int curLogicalX = 0;
                 for (size_t pos = 0; pos < uLen; ++pos) {
+                    // 1. Transparent conhost.exe NFD cluster compaction (Hangul Jamo, Kana Dakuten, Latin/Vietnamese diacritics):
+                    //    Collapses inflated multi-cell NFD piDx (e.g. 4 cells for 3-Jamo '한' -> 2 cells) and records
+                    //    ConhostCompactSpan + ConhostEmojiCluster so cmd.exe & pwsh.exe spacing and caret stay exact!
+                    if (hasComposedNfd && pos < nfdRes.origToNfcIdx.size()) {
+                        const uint32_t nfcIdx = nfdRes.origToNfcIdx[pos];
+                        if (nfcIdx < nfdRes.nfcWasComposedFromNfd.size() &&
+                            nfdRes.nfcWasComposedFromNfd[nfcIdx] != 0u &&
+                            nfdRes.nfcOrigStart[nfcIdx] == pos &&
+                            nfdRes.nfcOrigLen[nfcIdx] >= 2u)
+                        {
+                            const size_t endPos = std::min(uLen, pos + static_cast<size_t>(nfdRes.nfcOrigLen[nfcIdx]));
+                            size_t nfcEnd = nfcIdx + 1u;
+                            while (nfcEnd < nfdRes.nfcOrigStart.size() && nfdRes.nfcOrigStart[nfcEnd] == pos) {
+                                ++nfcEnd;
+                            }
+                            int origSumDx = 0;
+                            for (size_t k = pos; k < endPos; ++k) {
+                                origSumDx += piDx[k];
+                            }
+                            auto cl = BuildConhostEmojiCluster(wStr, pos, endPos, piDx, curLogicalX, cellW);
+                            if (cl.utf16Units >= 2u && cl.LogicalWidth() > 0) {
+                                clusters.push_back(cl);
+                            }
+                            const int targetW = (cellW > 0)
+                                ? ComputeConhostNfcClusterWidth(nfdRes.nfcText.data() + nfcIdx, nfcEnd - nfcIdx, cellW)
+                                : 0;
+                            if (cellW > 0 && targetW > 0 && origSumDx > targetW) {
+                                if (!modifiedDx) {
+                                    modDx.assign(piDx, piDx + cString);
+                                    modifiedDx = true;
+                                }
+                                modDx[pos] = targetW;
+                                for (size_t k = pos + 1u; k < endPos; ++k) {
+                                    modDx[k] = 0;
+                                }
+                                compactSpans.push_back(ConhostCompactSpan{ curLogicalX, curLogicalX + origSumDx, targetW });
+                            }
+                            curLogicalX += origSumDx;
+                            pos = endPos - 1u;
+                            continue;
+                        }
+                    }
+
+                    if (!hasEmojiCand) {
+                        curLogicalX += piDx[pos];
+                        continue;
+                    }
+
                     size_t endPos = pos;
                     bool shouldCompact = false;
                     bool isKeycap = false;
@@ -6191,6 +6333,7 @@ static BOOL WINAPI Dispatch_ConhostPatBlt(
         if (rop == DSTINVERT || rop == PATINVERT) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformInvertRect(dcKey, x, y, x + w, y + h, /*isSelectionInvert=*/false);
+            SyncConhostAtomicFlagsLocked();
         } else if (rop == PATCOPY || rop == BLACKNESS || rop == WHITENESS) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformOpaqueFillRect(dcKey, x, y, x + w, y + h);

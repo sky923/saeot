@@ -129,12 +129,7 @@
                         <FontIcon Glyph="&#xE765;" />
                     </NavigationViewItem.Icon>
                     <NavigationViewItem.Content>
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock x:Name="LblNavMacInput" Text="macOS 키 입력 지원" VerticalAlignment="Center" />
-                            <Border x:Name="BadgeNavMacInputExp" CornerRadius="4" Padding="4,1" BorderThickness="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="LblNavMacInputExp" Text="실험적" FontSize="10" FontWeight="SemiBold" />
-                            </Border>
-                        </StackPanel>
+                        <TextBlock x:Name="LblNavMacInput" Text="macOS 키 입력 지원" VerticalAlignment="Center" />
                     </NavigationViewItem.Content>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemSystem" Tag="system" Content="시스템 디자인 설정">
@@ -666,12 +661,12 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Transparent NFD -> NFC Rendering & Clipboard Detection Card -->
+                            <!-- NFD Section: Transparent NFD -> NFC Rendering, Indicator Customization, Live Preview & Bidirectional Test -->
                             <Border x:Name="CardNfdSettings" Style="{StaticResource SaeotCardStyle}">
-                                <StackPanel Spacing="12">
+                                <StackPanel Spacing="14">
                                     <StackPanel Spacing="4">
-                                        <TextBlock x:Name="LblSectionNfd" Text="NFD 자모·결합문자 NFC 표시 및 클립보드 감지"
-                                                   FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LblSectionNfd" Text="NFD"
+                                                   FontWeight="SemiBold" FontSize="14.5" TextWrapping="Wrap" />
                                         <TextBlock x:Name="LblNfdDesc" FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource SaeotMutedText}" />
                                     </StackPanel>
@@ -701,36 +696,271 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- Live Visual Indicator Comparison (NFD-origin vs Native NFC) -->
-                                    <Border x:Name="BorderNfdVisualPreview" CornerRadius="8" Padding="12,10" BorderThickness="1"
+                                    <!-- Micro-Dotted Indicator Customization Sub-Card -->
+                                    <Border x:Name="BorderNfdIndicatorConfig" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                             Background="{ThemeResource SaeotSubtleSurface}"
                                             BorderBrush="{ThemeResource SaeotCardBorder}">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock x:Name="LblNfdPreviewCaption" FontSize="11.5" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
-                                            <local:WrapPanel HorizontalSpacing="18" VerticalSpacing="8">
-                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <Border x:Name="BadgeNfdPreviewOrig" CornerRadius="4" Padding="6,1" BorderThickness="1" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="LblNfdPreviewBadgeNfd" Text="NFD" FontSize="10.5" FontWeight="SemiBold" />
-                                                    </Border>
-                                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="LblNfdPreviewSampleText" Text="한글 · が · é · ậ"
-                                                                   FontSize="13.5" />
-                                                        <Line x:Name="LineNfdPreviewDots" X1="0" Y1="0.5" X2="1" Y2="0.5"
-                                                              StrokeThickness="1.2" StrokeDashArray="1,1.6" Opacity="0.45"
-                                                              Stretch="Fill" HorizontalAlignment="Stretch" />
+                                        <StackPanel Spacing="12">
+                                            <TextBlock x:Name="LblNfdIndHeader" Text="미세 점선 표식 설정"
+                                                       FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+
+                                            <Grid x:Name="GridNfdIndControls" ColumnSpacing="16" RowSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColNfdIndRight" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <!-- Style: Line / Box -->
+                                                <StackPanel x:Name="FieldNfdIndStyle" Grid.Row="0" Grid.Column="0" Spacing="5">
+                                                    <TextBlock x:Name="LblNfdIndStyle" Text="표식 스타일" FontSize="12" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboNfdIndStyle" HorizontalAlignment="Stretch"
+                                                              SelectionChanged="OnNfdIndStyleChanged" />
+                                                </StackPanel>
+
+                                                <!-- Orientation: Horizontal / Vertical (when Line) -->
+                                                <StackPanel x:Name="FieldNfdIndOrient" Grid.Row="0" Grid.Column="1" Spacing="5">
+                                                    <TextBlock x:Name="LblNfdIndOrient" Text="라인 방향" FontSize="12" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboNfdIndOrient" HorizontalAlignment="Stretch"
+                                                              SelectionChanged="OnNfdIndOrientChanged" />
+                                                </StackPanel>
+
+                                                <!-- Line Position: Height (Top..Bottom) or Horizontal Offset (Left..Right) -->
+                                                <Border x:Name="CardNfdIndPos" Grid.Row="1" Grid.Column="0"
+                                                        CornerRadius="7" Padding="12,10" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="3">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="LblNfdIndPos" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                            <Border Grid.Column="1" CornerRadius="5" Padding="7,1" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock x:Name="LblNfdIndPosVal" Text="100%" FontSize="11.5"
+                                                                           FontFamily="Consolas" FontWeight="SemiBold" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <Slider x:Name="SliderNfdIndPos" Minimum="0" Maximum="100"
+                                                                StepFrequency="1" TickFrequency="10"
+                                                                ValueChanged="OnNfdIndSliderChanged" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="LblNfdIndPosMin" Grid.Column="0" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                            <TextBlock x:Name="LblNfdIndPosMax" Grid.Column="1" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Grid>
                                                     </StackPanel>
-                                                </StackPanel>
-                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <Border x:Name="BadgeNfdPreviewNfc" CornerRadius="4" Padding="6,1" BorderThickness="1" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="LblNfdPreviewBadgeNfc" Text="NFC" FontSize="10.5" FontWeight="SemiBold" />
-                                                    </Border>
-                                                    <TextBlock x:Name="LblNfdPreviewNfcText" Text="한글 · が · é · ậ"
-                                                               FontSize="13.5" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </local:WrapPanel>
+                                                </Border>
+
+                                                <!-- Dot Pixel Size (1..6 px) -->
+                                                <Border x:Name="CardNfdIndDotSize" Grid.Row="1" Grid.Column="1"
+                                                        CornerRadius="7" Padding="12,10" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="3">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="LblNfdIndDotSize" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                            <Border Grid.Column="1" CornerRadius="5" Padding="7,1" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock x:Name="LblNfdIndDotSizeVal" Text="1 px" FontSize="11.5"
+                                                                           FontFamily="Consolas" FontWeight="SemiBold" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <Slider x:Name="SliderNfdIndDotSize" Minimum="1" Maximum="6"
+                                                                StepFrequency="1" TickFrequency="1"
+                                                                ValueChanged="OnNfdIndSliderChanged" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="1 px" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                            <TextBlock Grid.Column="1" Text="6 px" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Alpha (0..255) -->
+                                                <Border x:Name="CardNfdIndAlpha" Grid.Row="2" Grid.Column="0"
+                                                        CornerRadius="7" Padding="12,10" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="3">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="LblNfdIndAlpha" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                            <Border Grid.Column="1" CornerRadius="5" Padding="7,1" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock x:Name="LblNfdIndAlphaVal" Text="180 (71%)" FontSize="11.5"
+                                                                           FontFamily="Consolas" FontWeight="SemiBold" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <Slider x:Name="SliderNfdIndAlpha" Minimum="0" Maximum="255"
+                                                                StepFrequency="1" TickFrequency="16"
+                                                                ValueChanged="OnNfdIndSliderChanged" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="0 (0%)" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                            <TextBlock Grid.Column="1" Text="255 (100%)" FontSize="10.5"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Inherit Text Alpha Toggle -->
+                                                <Border x:Name="CardNfdIndInherit" Grid.Row="2" Grid.Column="1"
+                                                        CornerRadius="7" Padding="12,10" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                        <ToggleSwitch x:Name="ToggleNfdIndInheritAlpha"
+                                                                      Toggled="OnNfdIndInheritAlphaToggled" />
+                                                        <TextBlock x:Name="LblNfdIndInheritDesc" FontSize="11" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Real-Time FreeType NFD Indicator Preview (Light / Dark · 100% vs 45% Text Alpha) -->
+                                    <Border x:Name="BorderNfdVisualPreview" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                            Background="{ThemeResource SaeotSubtleSurface}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <StackPanel Spacing="8">
+                                            <TextBlock x:Name="LblNfdPreviewCaption" FontSize="12" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                            <Border x:Name="NfdPreviewFrame" Height="124" CornerRadius="6" BorderThickness="1"
+                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                    SizeChanged="OnNfdPreviewFrameSizeChanged">
+                                                <Image x:Name="ImgNfdLivePreview" Stretch="Fill" />
+                                            </Border>
                                             <TextBlock x:Name="LblNfdPreviewNote" FontSize="11" TextWrapping="Wrap"
                                                        Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Bidirectional Real-Time Linked NFC <-> NFD String Editor Test -->
+                                    <Border x:Name="BorderNfdBidirectionalTest" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                            Background="{ThemeResource SaeotSubtleSurface}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="LblNfdTestHeader" Grid.Column="0" Text="실시간 NFC ↔ NFD 쌍방 편집 테스트"
+                                                           FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                           VerticalAlignment="Center" />
+                                                <local:WrapPanel Grid.Column="1" HorizontalSpacing="6" VerticalSpacing="4" VerticalAlignment="Center">
+                                                    <Button x:Name="BtnNfdSampleKo" Tag="ko" Padding="9,3" FontSize="11.5"
+                                                            Click="OnNfdSamplePresetClick" />
+                                                    <Button x:Name="BtnNfdSampleJa" Tag="ja" Padding="9,3" FontSize="11.5"
+                                                            Click="OnNfdSamplePresetClick" />
+                                                    <Button x:Name="BtnNfdSampleEu" Tag="eu" Padding="9,3" FontSize="11.5"
+                                                            Click="OnNfdSamplePresetClick" />
+                                                    <Button x:Name="BtnNfdSampleMix" Tag="mix" Padding="9,3" FontSize="11.5"
+                                                            Click="OnNfdSamplePresetClick" />
+                                                </local:WrapPanel>
+                                            </Grid>
+                                            <TextBlock x:Name="LblNfdTestDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+
+                                            <Grid x:Name="GridNfdTestEditors" ColumnSpacing="14" RowSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColNfdTestRight" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <!-- NFC Editor -->
+                                                <StackPanel x:Name="PanelNfdTestNfc" Grid.Row="0" Grid.Column="0" Spacing="6">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="LblNfdTestNfcLabel" Grid.Column="0" Text="NFC (조합형)"
+                                                                   FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="1" CornerRadius="4" Padding="6,1" BorderThickness="1"
+                                                                Background="{ThemeResource SaeotCardBackground}"
+                                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                            <TextBlock x:Name="LblNfdTestNfcMeta" FontSize="10.5" FontFamily="Consolas"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBox x:Name="TxtNfdTestNfc" AcceptsReturn="False"
+                                                             HorizontalAlignment="Stretch"
+                                                             TextChanged="OnNfdTestNfcTextChanged" />
+                                                    <TextBlock x:Name="LblNfdTestNfcHex" FontSize="10.5" FontFamily="Consolas"
+                                                               TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+
+                                                <!-- NFD Editor -->
+                                                <StackPanel x:Name="PanelNfdTestNfd" Grid.Row="0" Grid.Column="1" Spacing="6">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="LblNfdTestNfdLabel" Grid.Column="0" Text="NFD (분해형)"
+                                                                   FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="1" CornerRadius="4" Padding="6,1" BorderThickness="1"
+                                                                Background="{ThemeResource SaeotCardBackground}"
+                                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                            <TextBlock x:Name="LblNfdTestNfdMeta" FontSize="10.5" FontFamily="Consolas"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBox x:Name="TxtNfdTestNfd" AcceptsReturn="False"
+                                                             HorizontalAlignment="Stretch"
+                                                             TextChanged="OnNfdTestNfdTextChanged" />
+                                                    <TextBlock x:Name="LblNfdTestNfdHex" FontSize="10.5" FontFamily="Consolas"
+                                                               TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -1972,21 +2202,12 @@
                         <Grid x:Name="MacInputContainer" Padding="24,16,24,16">
                             <StackPanel Spacing="14" HorizontalAlignment="Stretch">
 
-                                <!-- Page Header + Experimental Feature Pill Badge -->
+                                <!-- Page Header -->
                                 <StackPanel Spacing="4">
-                                    <local:WrapPanel HorizontalSpacing="10" VerticalSpacing="6">
-                                        <TextBlock x:Name="LblMacInputPageTitle" Text="macOS 키 입력 지원"
-                                                   FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                        <Border x:Name="BadgeMacInputExp" CornerRadius="10" Padding="9,3" BorderThickness="1"
-                                                VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                <Ellipse x:Name="DotMacInputExp" Width="7" Height="7" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="LblMacInputExpBadge" Text="실험적 기능"
-                                                           FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </Border>
-                                    </local:WrapPanel>
+                                    <TextBlock x:Name="LblMacInputPageTitle" Text="macOS 키 입력 지원"
+                                               FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                                     <TextBlock x:Name="LblMacInputExpDesc" FontSize="12" TextWrapping="Wrap"
+                                               FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                Foreground="{ThemeResource SaeotMutedText}" />
                                 </StackPanel>
 
@@ -2172,17 +2393,19 @@
                                             <StackPanel x:Name="PanelMacInputCharsTab" Spacing="14" Visibility="Visible">
                                                 <StackPanel Spacing="4">
                                                     <TextBlock x:Name="LblMacCharsTitle" FontSize="14.5" FontWeight="SemiBold"
+                                                               FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                                TextWrapping="Wrap" />
                                                     <TextBlock x:Name="LblMacCharsDesc" FontSize="12" TextWrapping="Wrap"
+                                                               FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                                Foreground="{ThemeResource SaeotMutedText}" />
                                                 </StackPanel>
 
-                                                <!-- Trigger Key Selection & Keyboard Detection Card -->
+                                                <!-- Trigger Key Selection & Combining Accent Mode Card -->
                                                 <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                         Background="{ThemeResource SaeotSubtleSurface}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <StackPanel Spacing="10">
-                                                        <Grid x:Name="GridMacCharsTriggerRow" ColumnSpacing="14" RowSpacing="8">
+                                                        <Grid x:Name="GridMacCharsTriggerRow" ColumnSpacing="14" RowSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="*" />
                                                                 <ColumnDefinition x:Name="ColMacCharsTriggerRight" Width="*" />
@@ -2191,52 +2414,84 @@
                                                                 <RowDefinition Height="Auto" />
                                                                 <RowDefinition Height="Auto" />
                                                             </Grid.RowDefinitions>
-                                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5">
+                                                            <StackPanel x:Name="FieldMacCharsTrigger" Grid.Row="0" Grid.Column="0" Spacing="6">
                                                                 <TextBlock x:Name="LblMacCharsTrigger" FontSize="12.5" FontWeight="SemiBold"
                                                                            TextWrapping="Wrap" />
                                                                 <ComboBox x:Name="ComboMacCharsTrigger" HorizontalAlignment="Stretch"
+                                                                          FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                                           SelectionChanged="OnMacCharsTriggerChanged" />
+                                                                <Border x:Name="BadgeMacCharsCapsAdvantage" CornerRadius="7" Padding="10,7" BorderThickness="1">
+                                                                    <TextBlock x:Name="LblMacCharsCapsAdvantage" FontSize="11.5" TextWrapping="Wrap"
+                                                                               FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol" />
+                                                                </Border>
                                                             </StackPanel>
-                                                            <Border x:Name="BadgeMacCharsKbDetect" Grid.Row="0" Grid.Column="1"
-                                                                    CornerRadius="7" Padding="11,8" BorderThickness="1"
-                                                                    VerticalAlignment="Bottom">
-                                                                <TextBlock x:Name="LblMacCharsKbDetect" FontSize="11.5" TextWrapping="Wrap" />
-                                                            </Border>
+                                                            <StackPanel x:Name="FieldMacCharsDeadKeyMode" Grid.Row="0" Grid.Column="1" Spacing="6">
+                                                                <TextBlock x:Name="LblMacCharsDeadKeyMode" FontSize="12.5" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" />
+                                                                <ComboBox x:Name="ComboMacCharsDeadKeyMode" HorizontalAlignment="Stretch"
+                                                                          SelectionChanged="OnMacCharsDeadKeyModeChanged" />
+                                                                <TextBlock x:Name="LblMacCharsDeadKeyNote" FontSize="11.5" TextWrapping="Wrap"
+                                                                           FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
+                                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                                            </StackPanel>
                                                         </Grid>
-                                                        <Border x:Name="BadgeMacCharsCapsAdvantage" CornerRadius="7" Padding="11,8" BorderThickness="1">
-                                                            <TextBlock x:Name="LblMacCharsCapsAdvantage" FontSize="11.5" TextWrapping="Wrap" />
+                                                        <Border x:Name="BadgeMacCharsKbDetect" CornerRadius="7" Padding="11,7" BorderThickness="1">
+                                                            <TextBlock x:Name="LblMacCharsKbDetect" FontSize="11.5" TextWrapping="Wrap"
+                                                                       FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol" />
                                                         </Border>
-                                                        <TextBlock x:Name="LblMacCharsDeadKeyNote" FontSize="11.5" TextWrapping="Wrap"
-                                                                   Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                 </Border>
 
-                                                <!-- Google Docs Transparent PNG Auto-Paste Fallback Card (placed near TOP above 94-item grid!) -->
-                                                <Border x:Name="CardMacGoogleDocsPng" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                <!-- Google Docs Transparent PNG Auto-Paste Fallback Card (Experimental · Collapsed when OFF) -->
+                                                <Border x:Name="CardMacGoogleDocsPng" CornerRadius="8" Padding="14,10" BorderThickness="1"
                                                         Background="{ThemeResource SaeotSubtleSurface}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
-                                                    <StackPanel Spacing="8">
-                                                        <TextBlock x:Name="LblMacGoogleDocsPngTitle" FontSize="13" FontWeight="SemiBold"
-                                                                   TextWrapping="Wrap" />
-                                                        <CheckBox x:Name="ChkMacGoogleDocsPng"
-                                                                  Checked="OnMacGoogleDocsPngChanged"
-                                                                  Unchecked="OnMacGoogleDocsPngChanged" />
-                                                        <Grid x:Name="GridMacGoogleDocsSizeRow" ColumnSpacing="10" RowSpacing="6">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition x:Name="ColMacGoogleDocsSizeLeft" Width="Auto" />
-                                                                <ColumnDefinition x:Name="ColMacGoogleDocsSizeRight" Width="*" MaxWidth="340" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
-                                                            <TextBlock x:Name="LblMacGoogleDocsPngSize" Grid.Row="0" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
-                                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
-                                                            <ComboBox x:Name="ComboMacGoogleDocsPngSize" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
-                                                                      SelectionChanged="OnMacGoogleDocsPngSizeChanged" />
+                                                            <CheckBox x:Name="ChkMacGoogleDocsPng" Grid.Column="0"
+                                                                      MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                      VerticalAlignment="Center"
+                                                                      Checked="OnMacGoogleDocsPngChanged"
+                                                                      Unchecked="OnMacGoogleDocsPngChanged" />
+                                                            <local:WrapPanel Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="4"
+                                                                             VerticalAlignment="Center"
+                                                                             Tapped="OnMacGoogleDocsHeaderTapped">
+                                                                <TextBlock x:Name="LblMacGoogleDocsPngTitle" FontSize="13" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                                <Border x:Name="BadgeMacGoogleDocsExp" CornerRadius="9" Padding="8,2" BorderThickness="1"
+                                                                        VerticalAlignment="Center">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                        <Ellipse x:Name="DotMacGoogleDocsExp" Width="6" Height="6" VerticalAlignment="Center" />
+                                                                        <TextBlock x:Name="LblMacGoogleDocsExpBadge" Text="실험적"
+                                                                                   FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </local:WrapPanel>
                                                         </Grid>
-                                                        <TextBlock x:Name="LblMacGoogleDocsPngDesc" FontSize="11.5" TextWrapping="Wrap"
-                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <StackPanel x:Name="PanelMacGoogleDocsBody" Spacing="8" Visibility="Collapsed">
+                                                            <Border Height="1" Background="{ThemeResource SaeotCardBorder}" />
+                                                            <Grid x:Name="GridMacGoogleDocsSizeRow" ColumnSpacing="10" RowSpacing="6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition x:Name="ColMacGoogleDocsSizeLeft" Width="Auto" />
+                                                                    <ColumnDefinition x:Name="ColMacGoogleDocsSizeRight" Width="*" MaxWidth="340" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Grid.RowDefinitions>
+                                                                    <RowDefinition Height="Auto" />
+                                                                    <RowDefinition Height="Auto" />
+                                                                </Grid.RowDefinitions>
+                                                                <TextBlock x:Name="LblMacGoogleDocsPngSize" Grid.Row="0" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
+                                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                <ComboBox x:Name="ComboMacGoogleDocsPngSize" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                                          SelectionChanged="OnMacGoogleDocsPngSizeChanged" />
+                                                            </Grid>
+                                                            <TextBlock x:Name="LblMacGoogleDocsPngDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                                       FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Border>
 
@@ -2278,6 +2533,7 @@
 
                                                         <StackPanel x:Name="PanelMacLayer1" Spacing="8">
                                                             <TextBlock x:Name="LblMacLayer1Hdr" FontSize="12.5" FontWeight="SemiBold"
+                                                                       FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                                        TextWrapping="Wrap" />
                                                             <local:WrapPanel x:Name="WrapMacShortcutsLayer1"
                                                                              HorizontalSpacing="8" VerticalSpacing="8" />
@@ -2287,6 +2543,7 @@
 
                                                         <StackPanel x:Name="PanelMacLayer2" Spacing="8">
                                                             <TextBlock x:Name="LblMacLayer2Hdr" FontSize="12.5" FontWeight="SemiBold"
+                                                                       FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
                                                                        TextWrapping="Wrap" />
                                                             <local:WrapPanel x:Name="WrapMacShortcutsLayer2"
                                                                              HorizontalSpacing="8" VerticalSpacing="8" />
@@ -2606,27 +2863,33 @@
                             IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
                     <!-- Sticky Bottom Action Bar for macOS Keyboard Input -->
-                    <Border x:Name="MacInputBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
+                    <Border x:Name="MacInputBottomBar" Grid.Row="1" Padding="24,10" BorderThickness="0,1,0,0"
                             BorderBrush="{ThemeResource SaeotCardBorder}"
                             Background="{ThemeResource SaeotCardBackground}">
-                        <Grid x:Name="GridMacInputBottomActions" ColumnSpacing="14" RowSpacing="8"
-                              HorizontalAlignment="Stretch">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition x:Name="ColMacInputBottomRight" Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <TextBlock x:Name="LblMacInputSaveStatus" Grid.Row="0" Grid.Column="0"
-                                       FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                        <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+                            <Grid x:Name="GridMacInputBottomActions" ColumnSpacing="14" RowSpacing="8"
+                                  HorizontalAlignment="Stretch">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition x:Name="ColMacInputBottomRight" Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="LblMacInputSaveStatus" Grid.Row="0" Grid.Column="0"
+                                           FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                <Button x:Name="BtnMacInputSaveApply" Grid.Row="0" Grid.Column="1"
+                                        Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OnMacInputSaveApplyClick" />
+                            </Grid>
+                            <TextBlock x:Name="LblMacInputKeyLegend"
+                                       FontFamily="Segoe UI, SaeotSymbols, Segoe UI Symbol"
+                                       FontSize="11" TextWrapping="Wrap"
                                        Foreground="{ThemeResource SaeotMutedText}" />
-                            <Button x:Name="BtnMacInputSaveApply" Grid.Row="0" Grid.Column="1"
-                                    Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    Click="OnMacInputSaveApplyClick" />
-                        </Grid>
+                        </StackPanel>
                     </Border>
                 </Grid>
 

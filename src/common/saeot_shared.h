@@ -76,12 +76,89 @@ enum SaeotChromiumBoostMode : uint32_t {
 // Latin combining marks) are transparently rendered as NFC without mutating underlying text/paths:
 //  - Off (0): Native Windows rendering (no NFD->NFC composition).
 //  - NfcOnly (1): Compose NFD -> NFC cleanly at shaping/rendering time with no visual indicator.
-//  - NfcDotted (2, default): Compose NFD -> NFC + draw a subtle 1px dotted underline under NFD-origin glyphs.
+//  - NfcDotted (2, default): Compose NFD -> NFC + draw configurable micro-dotted indicator on NFD-origin glyphs.
 enum SaeotNfdRenderMode : uint32_t {
     kNfdRenderOff       = 0,
     kNfdRenderNfcOnly   = 1,
     kNfdRenderNfcDotted = 2
 };
+
+// Micro-dotted NFD origin indicator shape style:
+//  - Line (0, default): Dotted horizontal or vertical line positioned within the character box.
+//  - Box  (1): Dotted 4-sided frame surrounding the NFD-origin character box.
+enum SaeotNfdIndicatorStyle : uint32_t {
+    kNfdIndicatorLine = 0,
+    kNfdIndicatorBox  = 1
+};
+
+// Line orientation when SaeotNfdIndicatorStyle == kNfdIndicatorLine:
+//  - Horizontal (0, default): Horizontal dotted line positioned from character top (0%) to bottom (100%).
+//  - Vertical   (1): Vertical dotted line positioned from character left (0%) to right (100%).
+enum SaeotNfdLineOrientation : uint32_t {
+    kNfdLineHorizontal = 0,
+    kNfdLineVertical   = 1
+};
+
+struct SaeotNfdIndicatorConfig {
+    SaeotNfdIndicatorStyle  style        = kNfdIndicatorLine;
+    SaeotNfdLineOrientation orientation  = kNfdLineHorizontal;
+    uint8_t                 horzPosPct   = 100u; // 0 = character top .. 100 = character bottom
+    uint8_t                 vertPosPct   = 0u;   // 0 = character left .. 100 = character right
+    uint8_t                 dotSizePx    = 1u;   // 1 .. 6 physical pixels per dot
+    uint8_t                 alpha        = 180u; // 0 .. 255 indicator opacity
+    bool                    inheritAlpha = true; // true = multiply by text/brush alpha; false = fixed alpha
+
+    bool operator==(const SaeotNfdIndicatorConfig& o) const noexcept {
+        return style == o.style &&
+               orientation == o.orientation &&
+               horzPosPct == o.horzPosPct &&
+               vertPosPct == o.vertPosPct &&
+               dotSizePx == o.dotSizePx &&
+               alpha == o.alpha &&
+               inheritAlpha == o.inheritAlpha;
+    }
+    bool operator!=(const SaeotNfdIndicatorConfig& o) const noexcept { return !(*this == o); }
+};
+
+inline SaeotNfdIndicatorConfig ClampNfdIndicatorConfig(SaeotNfdIndicatorConfig cfg) noexcept {
+    if (cfg.style > kNfdIndicatorBox) cfg.style = kNfdIndicatorLine;
+    if (cfg.orientation > kNfdLineVertical) cfg.orientation = kNfdLineHorizontal;
+    if (cfg.horzPosPct > 100u) cfg.horzPosPct = 100u;
+    if (cfg.vertPosPct > 100u) cfg.vertPosPct = 100u;
+    if (cfg.dotSizePx < 1u) cfg.dotSizePx = 1u;
+    if (cfg.dotSizePx > 6u) cfg.dotSizePx = 6u;
+    return cfg;
+}
+
+inline LONG PackNfdIndicatorConfig(const SaeotNfdIndicatorConfig& raw) noexcept {
+    const SaeotNfdIndicatorConfig c = ClampNfdIndicatorConfig(raw);
+    const uint32_t bits =
+        (static_cast<uint32_t>(c.style & 1u) << 0u) |
+        (static_cast<uint32_t>(c.orientation & 1u) << 1u) |
+        (static_cast<uint32_t>(c.horzPosPct & 0x7Fu) << 2u) |
+        (static_cast<uint32_t>(c.vertPosPct & 0x7Fu) << 9u) |
+        (static_cast<uint32_t>(c.dotSizePx & 0x7u) << 16u) |
+        (static_cast<uint32_t>(c.alpha & 0xFFu) << 19u) |
+        (static_cast<uint32_t>(c.inheritAlpha ? 1u : 0u) << 27u) |
+        (1u << 28u); // valid bit so zero-initialized shared memory cleanly yields factory defaults
+    return static_cast<LONG>(bits);
+}
+
+inline SaeotNfdIndicatorConfig UnpackNfdIndicatorConfig(LONG packed) noexcept {
+    const uint32_t bits = static_cast<uint32_t>(packed);
+    if ((bits & (1u << 28u)) == 0u) {
+        return SaeotNfdIndicatorConfig{};
+    }
+    SaeotNfdIndicatorConfig c{};
+    c.style        = static_cast<SaeotNfdIndicatorStyle>((bits >> 0u) & 1u);
+    c.orientation  = static_cast<SaeotNfdLineOrientation>((bits >> 1u) & 1u);
+    c.horzPosPct   = static_cast<uint8_t>((bits >> 2u) & 0x7Fu);
+    c.vertPosPct   = static_cast<uint8_t>((bits >> 9u) & 0x7Fu);
+    c.dotSizePx    = static_cast<uint8_t>((bits >> 16u) & 0x7u);
+    c.alpha        = static_cast<uint8_t>((bits >> 19u) & 0xFFu);
+    c.inheritAlpha = (((bits >> 27u) & 1u) != 0u);
+    return ClampNfdIndicatorConfig(c);
+}
 
 // Controls clipboard NFD detection & NFC normalization inside saeot_tray.exe:
 //  - Off (0): Disabled.
@@ -174,10 +251,13 @@ struct SaeotSharedControl {
     wchar_t          macInputBlocker[64];      // Process name pausing macOS input when macInputState == kMacInputStateSuspendedAc
     // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (0 = enabled [default], 1 = disabled)
     volatile LONG    disableAutoGdiScaling;
-    // NFD-to-NFC transparent rendering mode stored as (mode + 1) inside former 4-byte tail padding
-    // so sizeof(SaeotSharedControl) stays 904B and zero-initialized memory defaults to kNfdRenderNfcDotted!
+    // NFD-to-NFC transparent rendering mode stored as (mode + 1)
     //   0 -> default (kNfdRenderNfcDotted), 1 -> Off, 2 -> NfcOnly, 3 -> NfcDotted.
     volatile LONG    nfdRenderModeEncoded;
+    // Atomic 29-bit packed NFD micro-dotted indicator styling (style, orientation, horz/vert pos,
+    // dot pixel size, alpha, inheritAlpha). Zero-initialized -> factory defaults via valid bit 28.
+    volatile LONG    nfdIndicatorPacked;
+    volatile LONG    reservedNfdTail;
 };
 #pragma pack(pop)
 
@@ -188,8 +268,9 @@ static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedC
 static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
 static_assert(offsetof(SaeotSharedControl, macInputState) == 760, "SaeotSharedControl macInputState offset must match across x86/x64/arm64");
 static_assert(offsetof(SaeotSharedControl, disableAutoGdiScaling) == 896, "SaeotSharedControl disableAutoGdiScaling offset must match across x86/x64/arm64");
-static_assert(offsetof(SaeotSharedControl, nfdRenderModeEncoded) == 900, "SaeotSharedControl nfdRenderModeEncoded occupies tail padding cleanly");
-static_assert(sizeof(SaeotSharedControl) == 904, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
+static_assert(offsetof(SaeotSharedControl, nfdRenderModeEncoded) == 900, "SaeotSharedControl nfdRenderModeEncoded offset must match");
+static_assert(offsetof(SaeotSharedControl, nfdIndicatorPacked) == 904, "SaeotSharedControl nfdIndicatorPacked offset must match across x86/x64/arm64");
+static_assert(sizeof(SaeotSharedControl) == 912, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
 // 1. Hooked DirectWrite/D2D/Skia apps (Firefox, Electron, WPF, WinUI3) already receive FreeType
@@ -520,6 +601,17 @@ public:
             ? static_cast<LONG>(mode) + 1
             : static_cast<LONG>(kNfdRenderNfcDotted) + 1;
         InterlockedExchange(&m_view->nfdRenderModeEncoded, enc);
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline SaeotNfdIndicatorConfig GetNfdIndicatorConfig() const noexcept {
+        if (!m_view) return SaeotNfdIndicatorConfig{};
+        return UnpackNfdIndicatorConfig(m_view->nfdIndicatorPacked);
+    }
+
+    inline void SetNfdIndicatorConfig(const SaeotNfdIndicatorConfig& cfg) noexcept {
+        if (!m_view || m_readOnly) return;
+        InterlockedExchange(&m_view->nfdIndicatorPacked, PackNfdIndicatorConfig(cfg));
         InterlockedIncrement(&m_view->generation);
     }
 

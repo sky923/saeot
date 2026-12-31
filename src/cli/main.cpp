@@ -1766,6 +1766,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             sh.SetChromiumBoostMode(kChromiumBoostOff);
             sh.SetAutoGdiScalingEnabled(true);
             sh.SetNfdRenderMode(kNfdRenderNfcDotted);
+            sh.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
             }
@@ -2783,12 +2784,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         auto printMacInputUsage = [&]() {
             if (ko) {
                 PrintRawW(
-                    L"\n[saeot_cli macinput 사용법 · 실험적 기능]\n"
+                    L"\n[saeot_cli macinput 사용법]\n"
                     L"  saeot_cli macinput [status]                             현재 macOS 키 입력 설정 및 키보드 감지 상태 표시\n"
                     L"  saeot_cli macinput chars on | off                       macOS 특수문자 단축키 활성화 / 비활성화\n"
-                    L"  saeot_cli macinput chars trigger <capslock|auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"  saeot_cli macinput chars trigger <capslock|lalt|ralt|bothalt|rctrl>\n"
                     L"                                                          특수문자 단축키 기본 트리거 키 선택 (기본: capslock)\n"
-                    L"  saeot_cli macinput chars gdocs-png on | off             Google Docs 거부 문자 고해상도 투명 PNG 붙여넣기 켜기/끄기\n"
+                    L"  saeot_cli macinput chars deadkey <none|combine>         결합 부호 입력 방식 (결합 안함 / 결합 부호 입력 활성화)\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             [실험적] Google Docs 거부 문자 고해상도 투명 PNG 붙여넣기 켜기/끄기\n"
                     L"  saeot_cli macinput chars gdocs-png-size <32|64|128|256|512|1024|2048|4096>\n"
                     L"                                                          Google Docs PNG 출력 해상도(2^n px) 지정 (기본: 2048)\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
@@ -2808,12 +2810,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"                                                          서브워드 이동 예외 프로그램 관리\n\n");
             } else {
                 PrintRawW(
-                    L"\n[saeot_cli macinput Usage · Experimental]\n"
+                    L"\n[saeot_cli macinput Usage]\n"
                     L"  saeot_cli macinput [status]                             Show macOS input settings & detected keyboard\n"
                     L"  saeot_cli macinput chars on | off                       Enable or disable macOS special character shortcuts\n"
-                    L"  saeot_cli macinput chars trigger <capslock|auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"  saeot_cli macinput chars trigger <capslock|lalt|ralt|bothalt|rctrl>\n"
                     L"                                                          Set trigger key for special character shortcuts (default: capslock)\n"
-                    L"  saeot_cli macinput chars gdocs-png on | off             Enable/disable Google Docs high-res transparent PNG paste fallback\n"
+                    L"  saeot_cli macinput chars deadkey <none|combine>         Set combining accent mode (none = no combine / combine = dead-key combining)\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             [Experimental] Enable/disable Google Docs high-res transparent PNG paste fallback\n"
                     L"  saeot_cli macinput chars gdocs-png-size <32|64|128|256|512|1024|2048|4096>\n"
                     L"                                                          Set Google Docs PNG resolution in power-of-2 px (default: 2048)\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
@@ -2875,15 +2878,18 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                    acRunning ? ((ko ? L"⚠ 감지됨 (" : L" ⚠ Active (") + acProc + (ko ? L") — 키보드 훅 자동 해제됨" : L") — hook suspended")).c_str()
                              : (ko ? L"● 대기 (안티치트·보호 게임 미실행)" : L" ● Ready (no anti-cheat/game running)"));
 
-            PrintW(ko ? L"\n  [1] macOS 특수문자 단축키 (데드키 5종 1타 즉시 출력)\n"
-                      : L"\n  [1] macOS Special Character Shortcuts (5 dead keys 1-tap direct)\n");
+            PrintW(ko ? L"\n  [1] macOS 특수문자 단축키\n"
+                      : L"\n  [1] macOS Special Character Shortcuts\n");
             PrintW(ko ? L"      상태:        %s\n" : L"      State:       %s\n",
                    mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
                    MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
                    MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
-            PrintW(ko ? L"      Google Docs: %s (%upx · 현재 글자색·글자 크기 자동 맞춤 · Win11 클립보드 히스토리 제외)\n"
-                      : L"      Google Docs: %s (%upx · matches current text color & font size · Win11 history excluded)\n",
+            PrintW(ko ? L"      결합 부호:   %s (%s)\n" : L"      Combining:   %s (%s)\n",
+                   MacDeadKeyModeToDisplayName(mi.specialCharsDeadKeyMode).c_str(),
+                   MacDeadKeyModeToIniKey(mi.specialCharsDeadKeyMode));
+            PrintW(ko ? L"      Google Docs: %s [실험적] (%upx · 현재 글자색·글자 크기 자동 맞춤 · Win11 클립보드 히스토리 제외)\n"
+                      : L"      Google Docs: %s [Experimental] (%upx · matches current text color & font size · Win11 history excluded)\n",
                    mi.googleDocsPngPaste ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
                    NormalizeGoogleDocsPngSizePx(mi.googleDocsPngSize));
             PrintW(ko ? L"      단축키 활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자 유지)\n"
@@ -3037,21 +3043,40 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             if (act == L"trigger") {
                 if (argc < 5) {
-                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | auto | lalt | ralt | bothalt | rctrl\n"
-                                 : L"[Error] Specify trigger key: capslock | auto | lalt | ralt | bothalt | rctrl\n");
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | lalt | ralt | bothalt | rctrl\n"
+                                 : L"[Error] Specify trigger key: capslock | lalt | ralt | bothalt | rctrl\n");
                     return 1;
                 }
                 MacInputTriggerKey tk = MacInputTriggerKey::CapsLock;
                 if (!ParseMacInputTriggerKey(argv[4], tk) || tk == MacInputTriggerKey::CtrlAlt) {
-                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | auto | lalt | ralt | bothalt | rctrl)\n"
-                              : L"[Error] Unsupported trigger key '%s' (capslock | auto | lalt | ralt | bothalt | rctrl)\n", argv[4]);
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | lalt | ralt | bothalt | rctrl)\n"
+                              : L"[Error] Unsupported trigger key '%s' (capslock | lalt | ralt | bothalt | rctrl)\n", argv[4]);
                     return 1;
                 }
                 mi.specialCharsTrigger = tk;
                 saveAndSyncMacInput(mi);
                 PrintW(ko ? L"[saeot] 특수문자 단축키 트리거 키 저장 및 적용 완료: %s\n"
                           : L"[saeot] Special character trigger key saved & applied: %s\n",
-                       MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+                       MacInputTriggerKeyToSymbolDisplayName(tk).c_str());
+                return 0;
+            }
+            if (act == L"deadkey" || act == L"dead-key" || act == L"combine") {
+                if (argc < 5) {
+                    PrintW(ko ? L"[오류] 결합 부호 모드를 지정하세요 (none | combine)\n"
+                              : L"[Error] Specify combining accent mode (none | combine)\n");
+                    return 1;
+                }
+                MacDeadKeyMode dm = MacDeadKeyMode::NoCombine;
+                if (!ParseMacDeadKeyMode(argv[4], dm)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 결합 부호 모드 '%s' (none | combine)\n"
+                              : L"[Error] Unsupported combining accent mode '%s' (none | combine)\n", argv[4]);
+                    return 1;
+                }
+                mi.specialCharsDeadKeyMode = dm;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] 특수문자 결합 부호 입력 방식 저장 및 적용 완료: %s\n"
+                          : L"[saeot] Special character combining accent mode saved & applied: %s\n",
+                       MacDeadKeyModeToDisplayName(dm).c_str());
                 return 0;
             }
             if (act == L"vscode" || act == L"code") {

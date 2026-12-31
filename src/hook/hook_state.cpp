@@ -9,6 +9,7 @@ namespace saeot::hook {
 std::atomic<bool> g_hookProcessTerminating{ false };
 static std::atomic<DWORD> g_hookTlsSlot{ TLS_OUT_OF_INDEXES };
 static std::atomic<DWORD> g_hookTlsSlot2{ TLS_OUT_OF_INDEXES };
+static std::atomic<DWORD> g_hookTlsNfdCtxSlot{ TLS_OUT_OF_INDEXES };
 static HookRuntimeState g_hookState;
 
 static inline DWORD EnsureSlotAllocated(std::atomic<DWORD>& atom) noexcept {
@@ -56,6 +57,7 @@ static inline void WriteHookTlsBits(uintptr_t bits) noexcept {
 void InitHookTlsSlot() noexcept {
     (void)EnsureSlotAllocated(g_hookTlsSlot);
     (void)EnsureSlotAllocated(g_hookTlsSlot2);
+    (void)EnsureSlotAllocated(g_hookTlsNfdCtxSlot);
 }
 
 void FreeHookTlsSlot() noexcept {
@@ -67,6 +69,31 @@ void FreeHookTlsSlot() noexcept {
     if (slot2 != TLS_OUT_OF_INDEXES) {
         TlsFree(slot2);
     }
+    DWORD slot3 = g_hookTlsNfdCtxSlot.exchange(TLS_OUT_OF_INDEXES, std::memory_order_acq_rel);
+    if (slot3 != TLS_OUT_OF_INDEXES) {
+        TlsFree(slot3);
+    }
+}
+
+const ActiveDWriteNfdContext* GetActiveDWriteNfdContext() noexcept {
+    return reinterpret_cast<const ActiveDWriteNfdContext*>(ReadSlotBits(g_hookTlsNfdCtxSlot));
+}
+
+void SetActiveDWriteNfdContext(const ActiveDWriteNfdContext* ctx) noexcept {
+    WriteSlotBits(g_hookTlsNfdCtxSlot, reinterpret_cast<uintptr_t>(ctx));
+}
+
+// Stored in bits [16..23] of g_hookTlsSlot2 as (255 - alpha) so zero-initialized TLS defaults to 255 (opaque).
+uint8_t GetActiveGdiTextAlpha() noexcept {
+    const uint32_t inv = static_cast<uint32_t>((ReadSlotBits(g_hookTlsSlot2) >> 16) & 0xFFu);
+    return static_cast<uint8_t>(255u - inv);
+}
+
+void SetActiveGdiTextAlpha(uint8_t alpha) noexcept {
+    uintptr_t bits = ReadSlotBits(g_hookTlsSlot2);
+    const uintptr_t inv = static_cast<uintptr_t>(255u - alpha);
+    bits = (bits & ~static_cast<uintptr_t>(0xFF0000u)) | (inv << 16);
+    WriteSlotBits(g_hookTlsSlot2, bits);
 }
 
 bool GetHookTlsFlag(HookTlsFlag flag) noexcept {
@@ -260,6 +287,13 @@ SaeotNfdRenderMode HookRuntimeState::GetNfdRenderMode() noexcept {
     }
     const uint32_t raw = standaloneNfdRenderMode.load(std::memory_order_acquire);
     return (raw <= kNfdRenderNfcDotted) ? static_cast<SaeotNfdRenderMode>(raw) : kNfdRenderNfcDotted;
+}
+
+SaeotNfdIndicatorConfig HookRuntimeState::GetNfdIndicatorConfig() noexcept {
+    if (shared.IsValid()) {
+        return shared.GetNfdIndicatorConfig();
+    }
+    return UnpackNfdIndicatorConfig(standaloneNfdIndicatorPacked.load(std::memory_order_acquire));
 }
 
 LONG HookRuntimeState::GetCurrentGeneration() noexcept {

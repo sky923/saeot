@@ -396,7 +396,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.nav.fontsub"]        = L"폰트 교체";
     m["gui.nav.macinput"]       = L"macOS 키 입력 지원";
     m["gui.nav.macinput.exp_short"] = L"실험적";
-    m["gui.nav.macinput.tip"]   = L"macOS 키 입력 지원 (실험적 기능)";
+    m["gui.nav.macinput.tip"]   = L"macOS 키 입력 지원";
     m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
     m["gui.nav.diag"]           = L"진단 · 로그";
     m["gui.nav.updates"]        = L"업데이트";
@@ -638,7 +638,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli fontsub [명령]    폰트 교체 설정 확인 및 편집              [일반 권한]\n"
-        L"  saeot_cli macinput [명령]   macOS 키 입력(실험적: 특수문자·서브워드) 설정/제어 [일반 권한]\n"
+        L"  saeot_cli macinput [명령]   macOS 키 입력(특수문자·서브워드) 설정/제어  [일반 권한]\n"
         L"  saeot_cli chromium-boost <m> 크로미움 보강: off|hanja|all            [일반 권한]\n"
         L"  saeot_cli channel <채널>    업데이트 채널: release|beta              [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
@@ -826,14 +826,14 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli fontsub clear                                 모든 특정 폰트 대체 규칙 삭제\n"
         L"  saeot_cli fontsub installed [검색어]                     시스템에 등록된 폰트 이름 검색/목록\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
-    m["menu.macinput.chars"]            = L"macOS 특수문자 단축키 (실험적)";
-    m["menu.macinput.subword"]          = L"macOS식 서브워드 커서 이동 (실험적)";
+    // macOS Keyboard Input (Special Characters + Subword Navigation)
+    m["menu.macinput.chars"]            = L"macOS 특수문자 단축키";
+    m["menu.macinput.subword"]          = L"macOS식 서브워드 커서 이동";
     m["balloon.macinput_saved.title"]   = L"macOS 키 입력 설정 적용 완료";
     m["balloon.macinput_saved.msg"]     = L"특수문자 단축키: %s · 서브워드 이동: %s";
     m["gui.macinput.page_title"]        = L"macOS 키 입력 지원";
-    m["gui.macinput.exp_badge"]         = L"실험적 기능";
-    m["gui.macinput.exp_desc"]          = L"macOS Option 특수문자 단축키와 CamelCase·기호 서브워드 커서 이동·삭제를 Windows에서 실험적으로 제공합니다. 일부 앱·IME 환경에 따라 동작이 개선되거나 변경될 수 있습니다.";
+    m["gui.macinput.exp_badge"]         = L"실험적";
+    m["gui.macinput.exp_desc"]          = L"macOS ⌥ 특수문자 단축키와 CamelCase·기호 서브워드 커서 이동·삭제를 Windows에서 제공합니다.";
     m["macinput.trigger.capslock"]      = L"CapsLock (기본 · 권장 · 짧게 누르면 원래 CapsLock 전환)";
     m["macinput.trigger.auto_kr106"]    = L"자동 (한국어 103/106키 감지 → 왼쪽 Alt)";
     m["macinput.trigger.auto_std"]      = L"자동 (표준 키보드 감지 → 양쪽 Alt)";
@@ -842,19 +842,32 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"양쪽 Alt (Left / Right Alt)";
     m["macinput.trigger.rctrl"]         = L"오른쪽 Ctrl (Right Ctrl)";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 조합";
+    m["macinput.trigger_sym.capslock"]  = L"⇪ (기본 · 권장 · 짧게 누르면 원래 ⇪ 전환)";
+    m["macinput.trigger_sym.lalt"]      = L"왼쪽 ⌥";
+    m["macinput.trigger_sym.ralt"]      = L"오른쪽 ⌥";
+    m["macinput.trigger_sym.bothalt"]   = L"양쪽 ⌥";
+    m["macinput.trigger_sym.rctrl"]     = L"오른쪽 ⌃";
+    m["macinput.trigger_sym.ctrlalt"]   = L"⌃ + ⌥";
+    m["macinput.deadkey.none"]          = L"결합 안함";
+    m["macinput.deadkey.combine"]       = L"결합 부호 입력 활성화";
     m["gui.macinput.capslock_advantage"]= L"CapsLock을 트리거 키로 지정하면 왼손 홈 로우에서 바로 누를 수 있고 Windows·브라우저·IDE의 기존 Alt/Ctrl 단축키나 한/영 키와 전혀 충돌하지 않으며, 다른 키 조합 없이 단독으로 누르거나 계속 누르고 있으면 원래 CapsLock 동작(전환·길게 누르기)도 그대로 유지됩니다.";
+    m["gui.macinput.chars.capslock_note"]= L"⇪를 트리거 키로 지정하면 왼손 홈 로우에서 바로 누를 수 있고 기존 ⌥/⌃ 단축키나 한/영 키와 충돌하지 않으며, 단독으로 짧게 누르거나 길게 누르면 원래 ⇪ 동작도 그대로 유지됩니다.";
     m["macinput.fallback.ctrl"]         = L"Windows 단어 이동·삭제(Ctrl+←/→/BS/Del) 폴백";
     m["macinput.fallback.passthrough"]  = L"원본 입력(트리거 키 + ←/→/BS/Del) 그대로 수용";
     m["gui.macinput.safety_title"]      = L"안티치트·게임 자동 보호 및 훅 즉시 해제";
     m["gui.macinput.safety_desc"]       = L"두 기능 모두 기본값은 꺼짐이며, 활성화된 기능이 없거나 안티치트·보호 게임이 실행되면 키보드 훅(WH_KEYBOARD_LL)이 시스템에서 완전히 해제됩니다.";
     m["gui.macinput.tab.chars"]         = L"macOS 특수문자 단축키";
     m["gui.macinput.tab.subword"]       = L"macOS식 서브워드 커서 이동";
-    m["gui.macinput.chars.title"]       = L"macOS Option 특수문자 단축키 (94종 · 물리 키 위치 기준)";
-    m["gui.macinput.chars.desc"]        = L"한/영 입력 상태와 무관하게 물리 키 위치 기준으로 macOS 특수문자를 입력합니다. 데드키 5종(` · e · u · i · n)은 조합 대기 없이 1타로 즉시 출력되며, 체크를 해제한 항목은 원본 트리거 키 + 문자로 그대로 인식됩니다.";
+    m["gui.macinput.chars.title"]       = L"macOS ⌥ 특수문자 단축키 (94종 · 물리 키 위치 기준)";
+    m["gui.macinput.chars.desc"]        = L"한/영 입력 상태와 무관하게 물리 키 위치 기준으로 macOS 특수문자를 입력합니다. 결합 부호 5종(` · E · U · I · N)은 결합 안함 또는 결합 부호 입력 활성화 중 선택할 수 있으며, 체크 해제한 항목은 원본 키로 전달됩니다.";
     m["gui.macinput.chars.trigger_lbl"] = L"기본 트리거 키 선택";
+    m["gui.macinput.chars.deadkey_lbl"] = L"결합 부호 입력 방식";
     m["gui.macinput.kb_badge_kr106"]    = L"감지된 키보드: 한국어 103/106키 — 자동 선택 시 왼쪽 Alt 사용 (오른쪽 한/영 키 보존)";
     m["gui.macinput.kb_badge_std"]      = L"감지된 키보드: 표준 키보드 — 자동 선택 시 양쪽 Alt 사용";
-    m["gui.macinput.deadkey_note"]      = L"데드키 5종 (⌥+`, ⌥+E, ⌥+U, ⌥+I, ⌥+N)은 2타 조합 대기 없이 즉시 1타로 해당 기호를 출력합니다.";
+    m["gui.macinput.chars.kb_badge_kr106"] = L"감지된 키보드: 한국어 103/106키 (오른쪽 ⌥ 위치는 한/영 키로 사용)";
+    m["gui.macinput.chars.kb_badge_std"]   = L"감지된 키보드: 표준 키보드 (양쪽 ⌥ 사용 가능)";
+    m["gui.macinput.deadkey_note"]      = L"결합 안함: 데드키 5종 (%s+`, %s+E, %s+U, %s+I, %s+N)을 조합 대기 없이 해당 기호로 즉시 입력합니다.";
+    m["gui.macinput.deadkey_note_combine"] = L"결합 부호 활성: %s+`, %s+E, %s+U, %s+I, %s+N 후 모음·n을 이어 누르면 조합 문자로 입력됩니다 (예: %s+E → e = é, ⇧+E = É · 공백 = 단독 기호 · ⌫/⎋ = 취소).";
     m["gui.macinput.excl.title"]        = L"예외 프로그램 (원본 입력 유지)";
     m["gui.macinput.excl.desc"]         = L"아래에 등록된 실행 파일이 활성 창일 때는 키 입력을 가로채지 않고 원본 입력을 그대로 전달합니다.";
     m["gui.macinput.excl.placeholder"]  = L"프로세스 이름 입력 (예: code.exe, idea64.exe, windowsterminal.exe)";
@@ -865,9 +878,12 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.list.search_placeholder"] = L"키, 기호 또는 이름으로 검색 (예: 애플, 유로, k, 2, ∞)...";
     m["gui.macinput.list.enable_all"]   = L"전체 선택";
     m["gui.macinput.list.disable_all"]  = L"전체 해제";
-    m["gui.macinput.list.layer1"]       = L"⌥ 트리거 + 키 (47개)";
-    m["gui.macinput.list.layer2"]       = L"⌥ 트리거 + ⇧ Shift + 키 (47개)";
-    m["gui.macinput.list.deadkey_badge"]= L"1타 즉시";
+    m["gui.macinput.list.layer1"]       = L"⌥ + 키 (47개)";
+    m["gui.macinput.list.layer2"]       = L"⌥ + ⇧ + 키 (47개)";
+    m["gui.macinput.list.layer1_fmt"]   = L"%s + 키 (47개)";
+    m["gui.macinput.list.layer2_fmt"]   = L"%s + ⇧ + 키 (47개)";
+    m["gui.macinput.list.deadkey_badge"]= L"결합 안함";
+    m["gui.macinput.list.deadkey_combine_badge"] = L"결합 부호";
     m["gui.macinput.list.no_match"]     = L"검색 조건과 일치하는 단축키가 없습니다.";
     m["gui.macinput.subword.title"]     = L"macOS식 서브워드(CamelCase + 기호) 커서 이동";
     m["gui.macinput.subword.desc"]      = L"트리거 키 + ← / → (Shift 함께 누르면 범위 선택) 입력 시 알파벳 대소문자 구분(CamelCase), 약어(XMLHttp), 숫자, 공백, 특수문자·기호 경계 단위로 커서를 이동하며, 트리거 키 + Backspace / Delete로 이전·다음 서브워드 단위로 삭제합니다. 기본값은 꺼짐이며 안티치트/게임 실행 시 동작하지 않습니다.";
@@ -880,12 +896,14 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.btn_save_apply"]    = L"저장 및 적용";
     m["gui.macinput.dirty_hint"]        = L"저장되지 않은 변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
     m["gui.macinput.status_summary"]    = L"특수문자 단축키: %s (%zu/94)   ·   서브워드 이동: %s";
+    m["gui.macinput.key_legend"]        = L"※ 키 기호 참고: ⇪ CapsLock · ⌥ Alt · ⌃ Ctrl · ⇧ Shift · ⌘ Win · ▤ Menu · ⌫ Backspace · ⎋ Esc";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 거부 문자 고해상도 투명 PNG 자동 붙여넣기";
+    m["gui.macinput.chars.gdocs_exp_badge"]= L"실험적";
     m["gui.macinput.chars.gdocs_chk"]      = L"Google Docs에서 거부되는 특수문자 입력 시 투명 PNG로 자동 붙여넣기";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 출력 해상도 (2ⁿ px):";
-    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 현재 글자색 그대로 고해상도(기본 2048px · A4 가로폭 전체 확대 시에도 선명) 투명 PNG 래스터화 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 해상도는 유지한 채 현재 글자 크기에 맞춰 자동 조절하고 원본 클립보드를 복원합니다.";
+    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 현재 글자색 그대로 고해상도(기본 2048px · A4 가로폭 전체 확대 시에도 선명) 투명 PNG 래스터화 → Windows 11 클립보드 히스토리 제외 포맷과 함께 ⌃+V 후 해상도는 유지한 채 현재 글자 크기에 맞춰 자동 조절하고 원본 클립보드를 복원합니다.";
     m["gui.macinput.subword.ide_sync_note"]= L"트리거 키 변경 후 [저장 및 적용]을 누르면 이미 등록된 VS Code 계열·JetBrains IDE 키 바인딩도 새 트리거 키에 맞춰 자동으로 함께 업데이트됩니다.";
 
     m["macinput.vscode.auto"]           = L"연동 켠 VS Code는 멀티커서 네이티브 브리지로, 미연동·Electron/Monaco 앱은 TSF 읽기로 자동 지원 (권장)";
@@ -950,22 +968,53 @@ void PopulateBuiltInKorean(StringMap& m) {
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"끄기 (원본 NFD 그대로 표시)";
     m["nfd.render.nfc_only"]         = L"켜기 · NFC처럼 표시 (표식 없음)";
-    m["nfd.render.nfc_dotted"]       = L"켜기 · NFC처럼 표시 + 미세 점선 밑줄 (기본값)";
+    m["nfd.render.nfc_dotted"]       = L"켜기 · NFC처럼 표시 + 미세 점선 표식 (기본값)";
     m["nfd.clip.off"]                = L"끄기";
     m["nfd.clip.notify"]             = L"감지 시 알림 · 클릭으로 NFC 변환 (기본값)";
     m["nfd.clip.auto"]               = L"자동으로 클립보드를 NFC로 변환";
-    m["gui.sec.nfd"]                 = L"NFD 자모·결합문자 NFC 표시 및 클립보드 감지";
-    m["gui.nfd.desc"]                = L"한글 자모 분리(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어 결합 부호 등 NFD 문자열을 원본 파일명이나 데이터 변경 없이 NFC처럼 자연스럽게 표시합니다.";
+    m["gui.sec.nfd"]                 = L"NFD";
+    m["gui.nfd.desc"]                = L"한글 자모 분리(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어 결합 부호 등 NFD 문자열을 원본 파일명이나 데이터 변경 없이 NFC처럼 자연스럽게 표시하고 미세 점선으로 구분합니다.";
     m["gui.lbl.nfd_render"]          = L"NFD → NFC 표시 방식";
     m["gui.footnote.nfd_render"]     = L"※ 즉시 반영됩니다. 실제 파일명·텍스트 원본은 변경하지 않고 화면 표시만 NFC로 조합합니다.";
     m["gui.lbl.nfd_clip"]            = L"클립보드 NFD 감지 및 변환";
     m["gui.footnote.nfd_clip"]       = L"※ 텍스트 복사 시에만 동작하며, 파일 복사(탐색기 파일 경로)는 안전하게 무시합니다.";
-    m["gui.nfd.preview.caption"]     = L"원본 NFD 표식 미리보기 (NFD 원본 vs 일반 NFC 비교)";
+    m["gui.nfd.ind.header"]          = L"미세 점선 표식 설정";
+    m["gui.nfd.ind.style"]           = L"표식 스타일";
+    m["gui.nfd.ind.style_line"]      = L"라인";
+    m["gui.nfd.ind.style_box"]       = L"박스";
+    m["gui.nfd.ind.orient"]          = L"라인 방향";
+    m["gui.nfd.ind.orient_horz"]     = L"가로";
+    m["gui.nfd.ind.orient_vert"]     = L"세로";
+    m["gui.nfd.ind.pos_horz"]        = L"가로 라인 높이";
+    m["gui.nfd.ind.pos_vert"]        = L"세로 라인 위치";
+    m["gui.nfd.ind.pos_top"]         = L"맨 위";
+    m["gui.nfd.ind.pos_bottom"]      = L"맨 아래";
+    m["gui.nfd.ind.pos_left"]        = L"맨 왼쪽";
+    m["gui.nfd.ind.pos_right"]       = L"맨 오른쪽";
+    m["gui.nfd.ind.dot_size"]        = L"점선 픽셀 크기";
+    m["gui.nfd.ind.alpha"]           = L"알파 값 (불투명도)";
+    m["gui.nfd.ind.inherit_alpha"]   = L"텍스트 알파 상속";
+    m["gui.nfd.ind.inherit_desc"]    = L"켜면 텍스트 투명도와 곱해져 자연스럽게 맞춰지고, 끄면 텍스트 투명도와 무관하게 지정한 알파로 표시됩니다.";
+    m["gui.nfd.preview.caption"]     = L"실시간 NFD 표식 미리보기 (라이트 / 다크 · 일반 vs 반투명 텍스트)";
     m["gui.nfd.preview.badge_nfd"]   = L"NFD 원본";
     m["gui.nfd.preview.badge_nfc"]   = L"일반 NFC";
+    m["gui.nfd.preview.row_opaque"]  = L"일반 100%";
+    m["gui.nfd.preview.row_alpha"]   = L"반투명 45%";
     m["gui.nfd.preview.note_off"]    = L"꺼짐: 자모·결합문자가 분리된 NFD 원본 형태 그대로 표시됩니다.";
     m["gui.nfd.preview.note_nfc_only"] = L"표식 없음: NFD 문자열이 일반 NFC와 동일하게 조합되어 표시됩니다.";
-    m["gui.nfd.preview.note_dotted"] = L"미세 점선 밑줄: 원본이 NFD인 글자 아래에만 텍스트 색상의 옅은 1px 점선이 표시되어 일반 NFC와 자연스럽게 구분됩니다.";
+    m["gui.nfd.preview.note_dotted"] = L"미세 점선 표식: 원본이 NFD인 글자에만 설정한 스타일·위치·크기·알파로 점선 표식이 표시됩니다.";
+    m["gui.nfd.test.header"]         = L"실시간 NFC ↔ NFD 쌍방 편집 테스트";
+    m["gui.nfd.test.desc"]           = L"NFC 또는 NFD 입력란 중 어느 쪽을 수정해도 반대쪽이 실시간으로 동기화되며 위 미리보기에도 즉시 반영됩니다.";
+    m["gui.nfd.test.nfc_label"]      = L"NFC (조합형)";
+    m["gui.nfd.test.nfd_label"]      = L"NFD (분해형)";
+    m["gui.nfd.test.nfc_ph"]         = L"NFC 문자열을 입력하거나 붙여넣으세요...";
+    m["gui.nfd.test.nfd_ph"]         = L"NFD 문자열을 입력하거나 붙여넣으세요...";
+    m["gui.nfd.test.sample_ko"]      = L"한글";
+    m["gui.nfd.test.sample_ja"]      = L"일본어";
+    m["gui.nfd.test.sample_eu"]      = L"베트남·유럽";
+    m["gui.nfd.test.sample_mix"]     = L"혼합";
+    m["gui.nfd.test.meta_nfc"]       = L"UTF-16: %zu단위";
+    m["gui.nfd.test.meta_nfd"]       = L"UTF-16: %zu단위 · NFD %zu개";
     m["menu.nfd_clip_normalize"]     = L"클립보드 NFD → NFC 변환 (%zu자 · \"%s\")";
     m["balloon.nfd_clip.title"]      = L"클립보드에서 NFD 문자열 감지됨";
     m["balloon.nfd_clip.msg"]        = L"%zu개 분해 문자가 감지되었습니다 (\"%s\"). 이 알림을 클릭하거나 트레이 메뉴에서 즉시 NFC로 변환할 수 있습니다.";
@@ -1509,7 +1558,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.nav.fontsub"]        = L"Font Substitution";
     m["gui.nav.macinput"]       = L"macOS Keyboard Input";
     m["gui.nav.macinput.exp_short"] = L"Exp";
-    m["gui.nav.macinput.tip"]   = L"macOS Keyboard Input (Experimental)";
+    m["gui.nav.macinput.tip"]   = L"macOS Keyboard Input";
     m["gui.nav.ebdt"]           = L"EBDT Mirror Cache";
     m["gui.nav.diag"]           = L"Diagnostics & Logs";
     m["gui.nav.updates"]        = L"Updates";
@@ -1751,7 +1800,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli fontsub [cmd]     View and edit font substitution rules    [Standard User]\n"
-        L"  saeot_cli macinput [cmd]    macOS input (Experimental: chars & subword) [Standard User]\n"
+        L"  saeot_cli macinput [cmd]    macOS input (special chars & subword)    [Standard User]\n"
         L"  saeot_cli chromium-boost <m> Chromium boost: off|hanja|all           [Standard User]\n"
         L"  saeot_cli channel <ch>      Update channel: release|beta             [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
@@ -1939,14 +1988,14 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli fontsub clear                                    Remove all custom replacement rules\n"
         L"  saeot_cli fontsub installed [filter]                       List/search registered system fonts\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
-    m["menu.macinput.chars"]            = L"macOS Special Char Shortcuts (Experimental)";
-    m["menu.macinput.subword"]          = L"macOS Subword Cursor Move (Experimental)";
+    // macOS Keyboard Input (Special Characters + Subword Navigation)
+    m["menu.macinput.chars"]            = L"macOS Special Char Shortcuts";
+    m["menu.macinput.subword"]          = L"macOS Subword Cursor Move";
     m["balloon.macinput_saved.title"]   = L"macOS Keyboard Input Applied";
     m["balloon.macinput_saved.msg"]     = L"Special Chars: %s · Subword Nav: %s";
     m["gui.macinput.page_title"]        = L"macOS Keyboard Input";
     m["gui.macinput.exp_badge"]         = L"Experimental";
-    m["gui.macinput.exp_desc"]          = L"Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation & deletion to Windows. Behavior may evolve across app and IME environments.";
+    m["gui.macinput.exp_desc"]          = L"Brings macOS ⌥ special character shortcuts and CamelCase/symbol subword cursor navigation & deletion to Windows.";
     m["macinput.trigger.capslock"]      = L"CapsLock (Default · Recommended · Single tap toggles CapsLock)";
     m["macinput.trigger.auto_kr106"]    = L"Auto (Korean 103/106 detected → Left Alt)";
     m["macinput.trigger.auto_std"]      = L"Auto (Standard keyboard → Both Alt)";
@@ -1955,19 +2004,32 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"Both Alt (Left & Right Alt)";
     m["macinput.trigger.rctrl"]         = L"Right Ctrl";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt Chord";
+    m["macinput.trigger_sym.capslock"]  = L"⇪ (Default · Recommended · Quick tap toggles ⇪)";
+    m["macinput.trigger_sym.lalt"]      = L"Left ⌥";
+    m["macinput.trigger_sym.ralt"]      = L"Right ⌥";
+    m["macinput.trigger_sym.bothalt"]   = L"Both ⌥";
+    m["macinput.trigger_sym.rctrl"]     = L"Right ⌃";
+    m["macinput.trigger_sym.ctrlalt"]   = L"⌃ + ⌥";
+    m["macinput.deadkey.none"]          = L"No Combining";
+    m["macinput.deadkey.combine"]       = L"Enable Combining Accents";
     m["gui.macinput.capslock_advantage"]= L"Using CapsLock as the trigger key keeps your hand on the home row with zero conflicts against Windows, browser, or IDE Alt/Ctrl shortcuts while preserving normal CapsLock tapping and continuous native hold when no other key is combined.";
+    m["gui.macinput.chars.capslock_note"]= L"Using ⇪ as the trigger key keeps your hand on the home row with zero conflicts against existing ⌥/⌃ shortcuts while preserving normal ⇪ tap and hold behavior when pressed alone.";
     m["macinput.fallback.ctrl"]         = L"Windows word move/delete (Ctrl+←/→/BS/Del)";
     m["macinput.fallback.passthrough"]  = L"Accept original input as-is (Passthrough)";
     m["gui.macinput.safety_title"]      = L"Anti-Cheat & Game Auto-Protection";
     m["gui.macinput.safety_desc"]       = L"Both features default to OFF. Whenever neither is enabled—or when any anti-cheat or protected game runs—the keyboard hook (WH_KEYBOARD_LL) is completely removed.";
     m["gui.macinput.tab.chars"]         = L"macOS Special Characters";
     m["gui.macinput.tab.subword"]       = L"macOS Subword Navigation";
-    m["gui.macinput.chars.title"]       = L"macOS Option Special Character Shortcuts (94 · Physical Scan Code)";
-    m["gui.macinput.chars.desc"]        = L"Types macOS special characters by physical key position regardless of IME state. The 5 dead keys (`, e, u, i, n) output immediately in 1 tap; unchecked items pass through untouched as the original Trigger + Key.";
+    m["gui.macinput.chars.title"]       = L"macOS ⌥ Special Character Shortcuts (94 · Physical Scan Code)";
+    m["gui.macinput.chars.desc"]        = L"Types macOS special characters by physical key position regardless of IME state. Choose between No Combining or Combining Accents for the 5 dead keys (`, E, U, I, N); unchecked items pass through untouched.";
     m["gui.macinput.chars.trigger_lbl"] = L"Default Trigger Key";
+    m["gui.macinput.chars.deadkey_lbl"] = L"Combining Accent Input";
     m["gui.macinput.kb_badge_kr106"]    = L"Detected Keyboard: Korean 103/106-key — Auto uses Left Alt (preserves Han/Eng key)";
     m["gui.macinput.kb_badge_std"]      = L"Detected Keyboard: Standard Keyboard — Auto uses Both Alt";
-    m["gui.macinput.deadkey_note"]      = L"The 5 macOS dead keys (⌥+`, ⌥+E, ⌥+U, ⌥+I, ⌥+N) output their symbol immediately in a single tap.";
+    m["gui.macinput.chars.kb_badge_kr106"] = L"Detected Keyboard: Korean 103/106-key (Right ⌥ position is Han/Eng)";
+    m["gui.macinput.chars.kb_badge_std"]   = L"Detected Keyboard: Standard Keyboard (Both ⌥ available)";
+    m["gui.macinput.deadkey_note"]      = L"No Combining: The 5 dead keys (%s+`, %s+E, %s+U, %s+I, %s+N) immediately emit their standalone accent symbol.";
+    m["gui.macinput.deadkey_note_combine"] = L"Combining Enabled: Press %s+`, %s+E, %s+U, %s+I, %s+N followed by a vowel or N to compose (e.g. %s+E → e = é, ⇧+E = É · Space = symbol · ⌫/⎋ = cancel).";
     m["gui.macinput.excl.title"]        = L"Excluded Programs (Keep Original Input)";
     m["gui.macinput.excl.desc"]         = L"When any executable listed below is the active window, key input passes through untouched.";
     m["gui.macinput.excl.placeholder"]  = L"Enter process name (e.g. code.exe, idea64.exe, windowsterminal.exe)";
@@ -1978,9 +2040,12 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.list.search_placeholder"] = L"Search by key, symbol, or name (e.g. apple, euro, k, 2, ∞)...";
     m["gui.macinput.list.enable_all"]   = L"Enable All";
     m["gui.macinput.list.disable_all"]  = L"Disable All";
-    m["gui.macinput.list.layer1"]       = L"⌥ Trigger + Key (47)";
-    m["gui.macinput.list.layer2"]       = L"⌥ Trigger + ⇧ Shift + Key (47)";
-    m["gui.macinput.list.deadkey_badge"]= L"1-Tap";
+    m["gui.macinput.list.layer1"]       = L"⌥ + Key (47)";
+    m["gui.macinput.list.layer2"]       = L"⌥ + ⇧ + Key (47)";
+    m["gui.macinput.list.layer1_fmt"]   = L"%s + Key (47)";
+    m["gui.macinput.list.layer2_fmt"]   = L"%s + ⇧ + Key (47)";
+    m["gui.macinput.list.deadkey_badge"]= L"No Combine";
+    m["gui.macinput.list.deadkey_combine_badge"] = L"Combining";
     m["gui.macinput.list.no_match"]     = L"No shortcuts match your search.";
     m["gui.macinput.subword.title"]     = L"macOS-Style Subword (CamelCase + Symbol) Navigation";
     m["gui.macinput.subword.desc"]      = L"Press Trigger + ← / → (hold Shift to select) to step across CamelCase boundaries, acronyms (XMLHttp), digits, whitespace, and symbol boundaries, and Trigger + Backspace / Delete to erase one subword backward or forward. Disabled by default and automatically suspended during anti-cheat/games.";
@@ -1993,12 +2058,14 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.btn_save_apply"]    = L"Save & Apply";
     m["gui.macinput.dirty_hint"]        = L"Unsaved changes — click [Save & Apply] to apply.";
     m["gui.macinput.status_summary"]    = L"Special Chars: %s (%zu/94)   ·   Subword Nav: %s";
+    m["gui.macinput.key_legend"]        = L"※ Key symbols: ⇪ CapsLock · ⌥ Alt · ⌃ Ctrl · ⇧ Shift · ⌘ Win · ▤ Menu · ⌫ Backspace · ⎋ Esc";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs High-Res Transparent PNG Auto-Paste Fallback";
+    m["gui.macinput.chars.gdocs_exp_badge"]= L"Experimental";
     m["gui.macinput.chars.gdocs_chk"]      = L"Auto-paste transparent PNG for characters rejected by Google Docs";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG Resolution (2ⁿ px):";
-    m["gui.macinput.chars.gdocs_desc"]     = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), matches the exact current text color, rasterizes at high 2ⁿ resolution (default 2048px — razor-sharp even across full A4 width), pastes with Win11 clipboard history exclusion, automatically sizes inline to the current font size while preserving full resolution, and restores your original clipboard.";
+    m["gui.macinput.chars.gdocs_desc"]     = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), matches the exact current text color, rasterizes at high 2ⁿ resolution (default 2048px — razor-sharp even across full A4 width), pastes with Win11 clipboard history exclusion (⌃+V), automatically sizes inline to the current font size while preserving full resolution, and restores your original clipboard.";
     m["gui.macinput.subword.ide_sync_note"]= L"When you change the trigger key and click [Save & Apply], already-registered VS Code family & JetBrains IDE keybindings are automatically updated to match.";
 
     m["macinput.vscode.auto"]           = L"Auto Hybrid: Native multi-cursor bridge for linked VS Code, TSF read for unlinked & Electron/Monaco (Recommended)";
@@ -2063,22 +2130,53 @@ void PopulateBuiltInEnglish(StringMap& m) {
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"Off (render raw NFD)";
     m["nfd.render.nfc_only"]         = L"On · Render as NFC (no indicator)";
-    m["nfd.render.nfc_dotted"]       = L"On · NFC + Micro-Dotted Underline (Default)";
+    m["nfd.render.nfc_dotted"]       = L"On · NFC + Micro-Dotted Indicator (Default)";
     m["nfd.clip.off"]                = L"Off";
     m["nfd.clip.notify"]             = L"Notify on copy · Click to convert to NFC (Default)";
     m["nfd.clip.auto"]               = L"Auto-convert copied NFD text to NFC";
-    m["gui.sec.nfd"]                 = L"Transparent NFD → NFC Rendering & Clipboard Detection";
-    m["gui.nfd.desc"]                = L"Renders decomposed NFD non-English text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European diacritics) as composed NFC without mutating filenames or text data.";
+    m["gui.sec.nfd"]                 = L"NFD";
+    m["gui.nfd.desc"]                = L"Renders decomposed NFD non-English text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European diacritics) as composed NFC with a customizable micro-dotted indicator without mutating filenames or text data.";
     m["gui.lbl.nfd_render"]          = L"NFD → NFC Display Mode";
     m["gui.footnote.nfd_render"]     = L"* Applies immediately. Underlying files and text buffers remain untouched.";
     m["gui.lbl.nfd_clip"]            = L"Clipboard NFD Detection & Conversion";
     m["gui.footnote.nfd_clip"]       = L"* Applies to copied text only; Explorer file copies (CF_HDROP) are strictly ignored.";
-    m["gui.nfd.preview.caption"]     = L"NFD Origin Indicator Preview (NFD Source vs Native NFC)";
+    m["gui.nfd.ind.header"]          = L"Micro-Dotted Indicator Options";
+    m["gui.nfd.ind.style"]           = L"Indicator Style";
+    m["gui.nfd.ind.style_line"]      = L"Line";
+    m["gui.nfd.ind.style_box"]       = L"Box";
+    m["gui.nfd.ind.orient"]          = L"Line Orientation";
+    m["gui.nfd.ind.orient_horz"]     = L"Horizontal";
+    m["gui.nfd.ind.orient_vert"]     = L"Vertical";
+    m["gui.nfd.ind.pos_horz"]        = L"Horizontal Line Height";
+    m["gui.nfd.ind.pos_vert"]        = L"Vertical Line Position";
+    m["gui.nfd.ind.pos_top"]         = L"Top";
+    m["gui.nfd.ind.pos_bottom"]      = L"Bottom";
+    m["gui.nfd.ind.pos_left"]        = L"Left";
+    m["gui.nfd.ind.pos_right"]       = L"Right";
+    m["gui.nfd.ind.dot_size"]        = L"Dot Pixel Size";
+    m["gui.nfd.ind.alpha"]           = L"Alpha (Opacity)";
+    m["gui.nfd.ind.inherit_alpha"]   = L"Inherit Text Alpha";
+    m["gui.nfd.ind.inherit_desc"]    = L"When enabled, multiplies indicator opacity by the text brush alpha. When off, uses the configured alpha directly regardless of text transparency.";
+    m["gui.nfd.preview.caption"]     = L"Live NFD Indicator Preview (Light / Dark · Opaque vs Translucent Text)";
     m["gui.nfd.preview.badge_nfd"]   = L"NFD Source";
     m["gui.nfd.preview.badge_nfc"]   = L"Native NFC";
+    m["gui.nfd.preview.row_opaque"]  = L"Opaque 100%";
+    m["gui.nfd.preview.row_alpha"]   = L"Alpha 45%";
     m["gui.nfd.preview.note_off"]    = L"Off: Decomposed NFD Jamo and combining marks are rendered as-is.";
     m["gui.nfd.preview.note_nfc_only"] = L"No indicator: NFD text renders identically to precomposed NFC.";
-    m["gui.nfd.preview.note_dotted"] = L"Micro-Dotted Underline: A subtle 1px dotted underline inheriting text color appears only beneath NFD-origin glyphs, leaving native NFC untouched.";
+    m["gui.nfd.preview.note_dotted"] = L"Micro-Dotted Indicator: Displays your configured dotted line or box only on NFD-origin glyphs, leaving native NFC untouched.";
+    m["gui.nfd.test.header"]         = L"Live Bidirectional NFC ↔ NFD Editing Test";
+    m["gui.nfd.test.desc"]           = L"Edit either the NFC or NFD field to sync the other side in real time and preview the live indicator immediately above.";
+    m["gui.nfd.test.nfc_label"]      = L"NFC (Composed)";
+    m["gui.nfd.test.nfd_label"]      = L"NFD (Decomposed)";
+    m["gui.nfd.test.nfc_ph"]         = L"Type or paste NFC text...";
+    m["gui.nfd.test.nfd_ph"]         = L"Type or paste NFD text...";
+    m["gui.nfd.test.sample_ko"]      = L"Korean";
+    m["gui.nfd.test.sample_ja"]      = L"Japanese";
+    m["gui.nfd.test.sample_eu"]      = L"Viet / EU";
+    m["gui.nfd.test.sample_mix"]     = L"Mixed";
+    m["gui.nfd.test.meta_nfc"]       = L"UTF-16: %zu units";
+    m["gui.nfd.test.meta_nfd"]       = L"UTF-16: %zu units · %zu NFD";
     m["menu.nfd_clip_normalize"]     = L"Convert Clipboard NFD → NFC (%zu char(s) · \"%s\")";
     m["balloon.nfd_clip.title"]      = L"NFD Text Detected in Clipboard";
     m["balloon.nfd_clip.msg"]        = L"Detected %zu decomposed NFD sequence(s) (\"%s\"). Click this notification or use the tray menu to convert to NFC.";

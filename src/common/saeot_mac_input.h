@@ -23,6 +23,22 @@ enum class MacInputTriggerKey : uint8_t {
     CapsLock  = 6, // CapsLock dual-role hold trigger (Default! Tap alone toggles CapsLock normally)
 };
 
+// Behavior for the 5 macOS US combining-accent dead keys (` e u i n).
+enum class MacDeadKeyMode : uint8_t {
+    NoCombine     = 0, // Do not combine: output standalone accent immediately in 1 stroke (Default)
+    CombineActive = 1, // Enable 2-step macOS combining accents (e.g. Trigger+E then e -> é, Space -> ´)
+};
+
+// The 5 standard macOS US dead-key accent states.
+enum class MacDeadKeyKind : uint8_t {
+    None       = 0,
+    Grave      = 1, // Option+`  -> ` (U+0060): à è ì ò ù À È Ì Ò Ù
+    Acute      = 2, // Option+E  -> ´ (U+00B4): á é í ó ú Á É Í Ó Ú
+    Diaeresis  = 3, // Option+U  -> ¨ (U+00A8): ä ë ï ö ü ÿ Ä Ë Ï Ö Ü Ÿ
+    Circumflex = 4, // Option+I  -> ˆ (U+02C6): â ê î ô û Â Ê Î Ô Û
+    Tilde      = 5, // Option+N  -> ˜ (U+02DC): ã ñ õ Ã Ñ Õ
+};
+
 // Behavior when UI Automation / Win32 text inspection cannot query the focused edit control
 // during macOS-style Subword (CamelCase + symbol) navigation & deletion.
 enum class MacSubwordFallbackMode : uint8_t {
@@ -81,11 +97,12 @@ struct MacBuiltInExclusionEntry {
 
 // Persistent user settings stored in mac_input.ini (both features default to OFF; default trigger = CapsLock).
 struct MacInputSettings {
-    // 1. macOS Special Character Shortcuts (Trigger+Key / Trigger+Shift+Key, dead keys 1-tap direct)
-    bool                             specialCharsEnabled  = false;
-    MacInputTriggerKey               specialCharsTrigger  = MacInputTriggerKey::CapsLock;
-    bool                             googleDocsPngPaste   = false; // High-res transparent PNG clipboard paste fallback in Google Docs (default OFF; adaptive ink + Win11 history excluded + auto-restore)
-    uint32_t                         googleDocsPngSize    = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
+    // 1. macOS Special Character Shortcuts (Trigger+Key / Trigger+Shift+Key)
+    bool                             specialCharsEnabled     = false;
+    MacInputTriggerKey               specialCharsTrigger     = MacInputTriggerKey::CapsLock;
+    MacDeadKeyMode                   specialCharsDeadKeyMode = MacDeadKeyMode::NoCombine;
+    bool                             googleDocsPngPaste      = false; // High-res transparent PNG clipboard paste fallback in Google Docs (experimental, default OFF)
+    uint32_t                         googleDocsPngSize       = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
     std::vector<std::wstring>        specialCharsExcludedApps;     // Active (enabled) lowercase process basenames (e.g. "code.exe")
     std::vector<MacExcludedAppEntry> specialCharsExclusionEntries; // Complete list including disabled toggles & optional comments
     std::vector<std::string>         disabledShortcutIds;          // Sorted unique ASCII IDs; empty = all 94 enabled
@@ -120,6 +137,7 @@ struct MacInputSettings {
     bool operator==(const MacInputSettings& o) const noexcept {
         return specialCharsEnabled == o.specialCharsEnabled &&
                specialCharsTrigger == o.specialCharsTrigger &&
+               specialCharsDeadKeyMode == o.specialCharsDeadKeyMode &&
                googleDocsPngPaste == o.googleDocsPngPaste &&
                googleDocsPngSize == o.googleDocsPngSize &&
                specialCharsExcludedApps == o.specialCharsExcludedApps &&
@@ -151,7 +169,61 @@ MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured, boo
 const wchar_t* MacInputTriggerKeyToIniKey(MacInputTriggerKey key) noexcept;
 bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey) noexcept;
 std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKorean103106);
+std::wstring MacInputTriggerKeyToSymbolDisplayName(MacInputTriggerKey key);
 std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey);
+
+const wchar_t* MacDeadKeyModeToIniKey(MacDeadKeyMode mode) noexcept;
+bool ParseMacDeadKeyMode(const std::wstring& raw, MacDeadKeyMode& outMode) noexcept;
+std::wstring MacDeadKeyModeToDisplayName(MacDeadKeyMode mode);
+MacDeadKeyKind ScanCodeToMacDeadKeyKind(uint16_t scanCode) noexcept;
+wchar_t MacDeadKeyStandaloneChar(MacDeadKeyKind kind) noexcept;
+wchar_t ComposeMacDeadKeyByScan(MacDeadKeyKind kind, uint16_t baseScanCode, bool upper) noexcept;
+
+enum class MacDeadKeyAction : uint8_t {
+    None                 = 0,
+    ArmedSwallow         = 1, // Armed dead key; swallow 1st keystroke & emit nothing yet
+    EmitSingle           = 2, // Swallow key & emit outChar1 (composed NFC char or standalone accent)
+    EmitPair             = 3, // Swallow key & emit outChar1 then outChar2 (flushed accent + next shortcut)
+    EmitAndReplayOrigKey = 4, // Swallow key & atomically emit outChar1 then replay original physical key
+    CancelSwallow        = 5, // Cancel pending dead key silently & swallow Esc / Backspace
+    CancelPassthrough    = 6, // Cancel pending dead key silently & pass key through untouched
+};
+
+struct MacDeadKeyStepResult {
+    MacDeadKeyAction action   = MacDeadKeyAction::None;
+    wchar_t          outChar1 = 0;
+    wchar_t          outChar2 = 0;
+};
+
+struct MacDeadKeyStateMachine {
+    static constexpr ULONGLONG kPendingTimeoutMs = 10000u;
+
+    MacDeadKeyKind pending     = MacDeadKeyKind::None;
+    uintptr_t      pendingHwnd = 0;
+    ULONGLONG      armedTick   = 0;
+
+    bool IsPending() const noexcept { return pending != MacDeadKeyKind::None; }
+    void Clear() noexcept { pending = MacDeadKeyKind::None; pendingHwnd = 0; armedTick = 0; }
+
+    MacDeadKeyStepResult OnMatchedShortcut(
+        uint16_t scanCode,
+        bool shiftLayer,
+        wchar_t mappedChar,
+        bool combineEnabled,
+        uintptr_t liveHwnd,
+        ULONGLONG nowTick) noexcept;
+
+    MacDeadKeyStepResult OnFollowUpKeyDown(
+        WORD vk,
+        uint16_t scanCode,
+        bool isExt,
+        bool upper,
+        bool ctrlHeld,
+        bool altHeld,
+        bool winHeld,
+        uintptr_t liveHwnd,
+        ULONGLONG nowTick) noexcept;
+};
 
 const wchar_t* MacSubwordFallbackModeToIniKey(MacSubwordFallbackMode mode) noexcept;
 bool ParseMacSubwordFallbackMode(const std::wstring& raw, MacSubwordFallbackMode& outMode) noexcept;

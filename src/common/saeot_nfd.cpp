@@ -258,6 +258,142 @@ bool NormalizeStringNfdToNfc(const std::wstring& src, std::wstring& outNfc, size
     return true;
 }
 
+static bool DecomposeJapaneseKanaNfc(uint16_t ch, uint16_t& outBase, uint16_t& outMark) noexcept {
+    // Hiragana voiced (dakuten U+3099) & semi-voiced (handakuten U+309A)
+    if (ch >= 0x304Cu && ch <= 0x3062u && ((ch - 0x304Cu) % 2u == 0u)) {
+        outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true;
+    }
+    if (ch == 0x3065u || ch == 0x3067u || ch == 0x3069u) {
+        outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true;
+    }
+    if (ch >= 0x3070u && ch <= 0x307Du) {
+        const uint16_t mod = static_cast<uint16_t>((ch - 0x306Fu) % 3u);
+        if (mod == 1u) { outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true; }
+        if (mod == 2u) { outBase = static_cast<uint16_t>(ch - 2u); outMark = 0x309Au; return true; }
+    }
+    if (ch == 0x3094u) { outBase = 0x3046u; outMark = 0x3099u; return true; }
+    if (ch == 0x309Eu) { outBase = 0x309Du; outMark = 0x3099u; return true; }
+
+    // Katakana voiced & semi-voiced
+    if (ch >= 0x30ACu && ch <= 0x30C2u && ((ch - 0x30ACu) % 2u == 0u)) {
+        outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true;
+    }
+    if (ch == 0x30C5u || ch == 0x30C7u || ch == 0x30C9u) {
+        outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true;
+    }
+    if (ch >= 0x30D0u && ch <= 0x30DDu) {
+        const uint16_t mod = static_cast<uint16_t>((ch - 0x30CFu) % 3u);
+        if (mod == 1u) { outBase = static_cast<uint16_t>(ch - 1u); outMark = 0x3099u; return true; }
+        if (mod == 2u) { outBase = static_cast<uint16_t>(ch - 2u); outMark = 0x309Au; return true; }
+    }
+    if (ch == 0x30F4u) { outBase = 0x30A6u; outMark = 0x3099u; return true; }
+    if (ch == 0x30F7u) { outBase = 0x30EFu; outMark = 0x3099u; return true; }
+    if (ch == 0x30F8u) { outBase = 0x30F0u; outMark = 0x3099u; return true; }
+    if (ch == 0x30F9u) { outBase = 0x30F1u; outMark = 0x3099u; return true; }
+    if (ch == 0x30FAu) { outBase = 0x30F2u; outMark = 0x3099u; return true; }
+    if (ch == 0x30FEu) { outBase = 0x30FDu; outMark = 0x3099u; return true; }
+    return false;
+}
+
+bool DecomposeNfcToNfd(const std::wstring& src, std::wstring& outNfd, size_t* outDecomposedCount) {
+    if (outDecomposedCount) *outDecomposedCount = 0;
+    outNfd.clear();
+    if (src.empty()) return false;
+
+    outNfd.reserve(src.size() * 2u);
+    FnNormalizeString fnNorm = nullptr;
+    bool normQueried = false;
+    size_t decompCount = 0u;
+
+    for (size_t i = 0; i < src.size(); ) {
+        const uint16_t ch = static_cast<uint16_t>(src[i]);
+
+        // 1. Fast O(1) Korean Hangul Syllable (U+AC00..U+D7A3) -> L + V (+ optional T)
+        if (ch >= 0xAC00u && ch <= 0xD7A3u) {
+            const uint32_t sIdx = static_cast<uint32_t>(ch - 0xAC00u);
+            const wchar_t L = static_cast<wchar_t>(0x1100u + (sIdx / 588u));
+            const wchar_t V = static_cast<wchar_t>(0x1161u + ((sIdx % 588u) / 28u));
+            const uint32_t tIdx = sIdx % 28u;
+            outNfd.push_back(L);
+            outNfd.push_back(V);
+            if (tIdx > 0u) {
+                outNfd.push_back(static_cast<wchar_t>(0x11A7u + tIdx));
+            }
+            ++decompCount;
+            ++i;
+            continue;
+        }
+
+        // 2. Built-in Japanese voiced/semi-voiced Kana -> Base + U+3099 / U+309A
+        uint16_t kanaBase = 0u, kanaMark = 0u;
+        if (DecomposeJapaneseKanaNfc(ch, kanaBase, kanaMark)) {
+            outNfd.push_back(static_cast<wchar_t>(kanaBase));
+            outNfd.push_back(static_cast<wchar_t>(kanaMark));
+            ++decompCount;
+            ++i;
+            continue;
+        }
+
+        // 3. Plain ASCII passes straight through untouched
+        if (ch < 0x00C0u) {
+            outNfd.push_back(src[i]);
+            ++i;
+            continue;
+        }
+
+        // 4. General Unicode canonical decomposition via Windows NormalizeString(NormalizationD)
+        size_t unitLen = 1u;
+        if (IsHighSurrogate(ch) && (i + 1u) < src.size() && IsLowSurrogate(static_cast<uint16_t>(src[i + 1u]))) {
+            unitLen = 2u;
+        }
+        if (!normQueried) {
+            fnNorm = ResolveNormalizeStringFn();
+            normQueried = true;
+        }
+        if (fnNorm) {
+            wchar_t normBuf[32]{};
+            const int normLen = fnNorm(
+                NormalizationD,
+                src.data() + i,
+                static_cast<int>(unitLen),
+                normBuf,
+                static_cast<int>(sizeof(normBuf) / sizeof(normBuf[0])));
+            if (normLen > static_cast<int>(unitLen)) {
+                outNfd.append(normBuf, static_cast<size_t>(normLen));
+                ++decompCount;
+                i += unitLen;
+                continue;
+            }
+        }
+        outNfd.append(src.data() + i, unitLen);
+        i += unitLen;
+    }
+
+    if (outDecomposedCount) *outDecomposedCount = decompCount;
+    return decompCount > 0u;
+}
+
+std::wstring FormatCodepointsHex(const std::wstring& text, size_t maxUnits) {
+    if (text.empty()) return L"";
+    static constexpr wchar_t kHex[] = L"0123456789ABCDEF";
+    std::wstring out;
+    const size_t lim = std::min(text.size(), maxUnits);
+    out.reserve(lim * 7u + 4u);
+    for (size_t i = 0; i < lim; ++i) {
+        if (i > 0u) out.push_back(L' ');
+        const uint16_t u = static_cast<uint16_t>(text[i]);
+        out += L"U+";
+        out.push_back(kHex[(u >> 12) & 0xFu]);
+        out.push_back(kHex[(u >> 8) & 0xFu]);
+        out.push_back(kHex[(u >> 4) & 0xFu]);
+        out.push_back(kHex[u & 0xFu]);
+    }
+    if (text.size() > lim) {
+        out += L" \u2026";
+    }
+    return out;
+}
+
 std::wstring FormatNfdPreviewSnippet(const std::wstring& text, size_t maxChars) {
     std::wstring out;
     out.reserve(std::min<size_t>(text.size(), maxChars + 4u));

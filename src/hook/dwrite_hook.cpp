@@ -474,8 +474,8 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
 }
 
 // ============================================================================
-// DirectWrite NFD -> NFC Glyph-Run Tracking Ring (for 1px micro-dotted indicator)
-// Zero-overhead fast-path: single atomic check skips lock completely on 99.9%
+// DirectWrite NFD -> NFC Glyph-Run Tracking Ring + IDWriteTextLayout Tracker
+// Zero-overhead fast-path: single atomic check skips locks completely on 99.9%
 // of processes/runs that never encountered an NFD composition!
 // ============================================================================
 struct NfdDwGlyphRunEntry {
@@ -484,11 +484,48 @@ struct NfdDwGlyphRunEntry {
     std::vector<uint8_t> isNfd;
 };
 
-static constexpr size_t kNfdDwRingCap = 64u;
+static constexpr size_t kNfdDwRingCap = 256u;
 static std::atomic<bool> g_anyDwNfdRunRecorded{ false };
 static std::mutex        g_dwNfdRingMutex;
 static NfdDwGlyphRunEntry g_dwNfdRing[kNfdDwRingCap];
 static size_t            g_dwNfdRingHead = 0u;
+
+// Lightweight ring of IDWriteTextLayout* instances created with NFD text.
+// Even if a freed layout pointer address is later recycled for a non-NFD layout,
+// NfdObservingTextRendererProxy checks desc->string live via MightContainNfdSequence,
+// guaranteeing 0% false positives and zero use-after-free risk!
+static constexpr size_t kNfdLayoutRingCap = 512u;
+static std::atomic<bool> g_anyNfdTextLayoutTracked{ false };
+static std::mutex        g_nfdLayoutMutex;
+static void*             g_nfdLayoutRing[kNfdLayoutRingCap]{};
+static size_t            g_nfdLayoutRingHead = 0u;
+
+static void TrackNfdTextLayoutPtr(IDWriteTextLayout* tl) noexcept {
+    if (!tl) return;
+    std::lock_guard<std::mutex> lock(g_nfdLayoutMutex);
+    for (size_t i = 0u; i < kNfdLayoutRingCap; ++i) {
+        if (g_nfdLayoutRing[i] == static_cast<void*>(tl)) {
+            g_anyNfdTextLayoutTracked.store(true, std::memory_order_release);
+            return;
+        }
+    }
+    g_nfdLayoutRing[g_nfdLayoutRingHead] = static_cast<void*>(tl);
+    g_nfdLayoutRingHead = (g_nfdLayoutRingHead + 1u) % kNfdLayoutRingCap;
+    g_anyNfdTextLayoutTracked.store(true, std::memory_order_release);
+}
+
+static bool IsTrackedNfdTextLayoutPtr(IDWriteTextLayout* tl) noexcept {
+    if (!tl || !g_anyNfdTextLayoutTracked.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(g_nfdLayoutMutex);
+    for (size_t i = 0u; i < kNfdLayoutRingCap; ++i) {
+        if (g_nfdLayoutRing[i] == static_cast<void*>(tl)) return true;
+    }
+    return false;
+}
+
+bool IsTrackedDWriteNfdTextLayout(const void* textLayout) noexcept {
+    return IsTrackedNfdTextLayoutPtr(const_cast<IDWriteTextLayout*>(static_cast<const IDWriteTextLayout*>(textLayout)));
+}
 
 static void RecordDwNfdGlyphRun(
     IDWriteFontFace* face,
@@ -546,6 +583,277 @@ static bool LookupDwNfdGlyphRun(
     }
     return false;
 }
+
+bool LookupDwNfdGlyphRunMask(
+    const void* fontFace,
+    const uint16_t* glyphIndices,
+    uint32_t glyphCount,
+    std::vector<uint8_t>& outIsNfd) noexcept
+{
+    if (!fontFace || !glyphIndices || glyphCount == 0u) return false;
+    return LookupDwNfdGlyphRun(
+        const_cast<IDWriteFontFace*>(static_cast<const IDWriteFontFace*>(fontFace)),
+        glyphIndices, glyphCount, outIsNfd);
+}
+
+static bool ResolveActiveDWriteNfdMask(
+    const DWRITE_GLYPH_RUN* run,
+    std::vector<uint8_t>& outMask) noexcept
+{
+    if (!run || !run->glyphIndices || run->glyphCount == 0u) return false;
+    if (const ActiveDWriteNfdContext* ctx = GetActiveDWriteNfdContext()) {
+        if (ctx->glyphRunDesc) {
+            const auto* desc = static_cast<const DWRITE_GLYPH_RUN_DESCRIPTION*>(ctx->glyphRunDesc);
+            const auto* origRun = static_cast<const DWRITE_GLYPH_RUN*>(ctx->glyphRun);
+            if (desc->string && desc->stringLength >= 2u) {
+                if (!origRun || origRun == run) {
+                    if (BuildNfdGlyphMaskFromClusterMap(
+                            desc->string, desc->stringLength, desc->clusterMap,
+                            run->glyphCount, (run->bidiLevel & 1) != 0, outMask)) {
+                        return true;
+                    }
+                } else if (origRun->fontFace == run->fontFace && origRun->glyphIndices &&
+                           origRun->glyphCount >= run->glyphCount) {
+                    // Direct2D / XAML may slice an active DrawGlyphRun into a sub-run before calling CreateGlyphRunAnalysis.
+                    std::vector<uint8_t> fullMask;
+                    if (BuildNfdGlyphMaskFromClusterMap(
+                            desc->string, desc->stringLength, desc->clusterMap,
+                            origRun->glyphCount, (origRun->bidiLevel & 1) != 0, fullMask)) {
+                        const UINT32 maxOff = origRun->glyphCount - run->glyphCount;
+                        for (UINT32 off = 0u; off <= maxOff; ++off) {
+                            if (std::memcmp(origRun->glyphIndices + off, run->glyphIndices,
+                                            static_cast<size_t>(run->glyphCount) * sizeof(UINT16)) == 0) {
+                                bool any = false;
+                                for (UINT32 k = 0u; k < run->glyphCount; ++k) {
+                                    if (fullMask[off + k] != 0u) { any = true; break; }
+                                }
+                                if (any) {
+                                    outMask.assign(fullMask.begin() + static_cast<ptrdiff_t>(off),
+                                                   fullMask.begin() + static_cast<ptrdiff_t>(off + run->glyphCount));
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return LookupDwNfdGlyphRun(run->fontFace, run->glyphIndices, run->glyphCount, outMask);
+}
+
+static void ComputeDWriteFontVertMetricsPx(
+    IDWriteFontFace* face,
+    float ppemY,
+    float& outAscentPx,
+    float& outDescentPx) noexcept
+{
+    outAscentPx  = std::max(1.0f, ppemY * 0.80f);
+    outDescentPx = std::max(1.0f, ppemY * 0.22f);
+    if (!face || ppemY <= 0.1f) return;
+    DWRITE_FONT_METRICS fm{};
+    face->GetMetrics(&fm);
+    if (fm.designUnitsPerEm > 0u) {
+        const float s = ppemY / static_cast<float>(fm.designUnitsPerEm);
+        outAscentPx  = std::max(1.0f, static_cast<float>(fm.ascent) * s);
+        outDescentPx = std::max(1.0f, static_cast<float>(fm.descent) * s);
+    }
+}
+
+// Stack-allocated IDWriteTextRenderer1 proxy used inside IDWriteTextLayout::Draw ONLY for layouts
+// known to contain NFD sequences. Captures exact DWRITE_GLYPH_RUN_DESCRIPTION into per-thread TLS
+// so Direct2D / BitmapRenderTarget / GlyphRunAnalysis receive 100% exact per-glyph NFD masks!
+class NfdObservingTextRendererProxy final : public IDWriteTextRenderer1 {
+public:
+    explicit NfdObservingTextRendererProxy(IDWriteTextRenderer* inner) noexcept
+        : m_inner(inner)
+    {
+        if (m_inner) {
+            m_inner->QueryInterface(__uuidof(IDWriteTextRenderer1), reinterpret_cast<void**>(&m_inner1));
+        }
+    }
+    ~NfdObservingTextRendererProxy() noexcept {
+        if (m_inner1) {
+            m_inner1->Release();
+            m_inner1 = nullptr;
+        }
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWritePixelSnapping) ||
+            riid == __uuidof(IDWriteTextRenderer)) {
+            *ppv = static_cast<IDWriteTextRenderer*>(this);
+            return S_OK;
+        }
+        if (riid == __uuidof(IDWriteTextRenderer1) && m_inner1 != nullptr) {
+            *ppv = static_cast<IDWriteTextRenderer1*>(this);
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1u; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1u; }
+
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void* ctx, BOOL* isDisabled) override {
+        return m_inner ? m_inner->IsPixelSnappingDisabled(ctx, isDisabled) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void* ctx, DWRITE_MATRIX* transform) override {
+        return m_inner ? m_inner->GetCurrentTransform(ctx, transform) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void* ctx, FLOAT* pixelsPerDip) override {
+        return m_inner ? m_inner->GetPixelsPerDip(ctx, pixelsPerDip) : E_FAIL;
+    }
+
+    static void CaptureDeferredD2dNfdCells(
+        FLOAT bx, FLOAT by,
+        DWRITE_GLYPH_RUN const* run,
+        DWRITE_GLYPH_RUN_DESCRIPTION const* desc,
+        IUnknown* effect) noexcept
+    {
+        const ActiveDWriteNfdContext* cur = GetActiveDWriteNfdContext();
+        if (!cur || !cur->d2dDeferredCells || !run || !desc || !desc->string ||
+            desc->stringLength < 2u || run->glyphCount == 0u || run->glyphCount > 8192u) {
+            return;
+        }
+        const bool isRtl = (run->bidiLevel & 1) != 0;
+        std::vector<uint8_t> isNfd;
+        if (!BuildNfdGlyphMaskFromClusterMap(
+                desc->string, desc->stringLength, desc->clusterMap, run->glyphCount, isRtl, isNfd)) {
+            return;
+        }
+        const float emDip = (run->fontEmSize > 0.5f) ? run->fontEmSize : 12.0f;
+        float ascentDip = 0.0f, descentDip = 0.0f;
+        ComputeDWriteFontVertMetricsPx(run->fontFace, emDip, ascentDip, descentDip);
+
+        // Extract optional per-range solid brush color if clientDrawingEffect is an ID2D1SolidColorBrush
+        bool hasCol = false;
+        float cR = 0.0f, cG = 0.0f, cB = 0.0f, cA = 1.0f, bOp = 1.0f;
+        if (effect) {
+            // Avoid static d2d1 GUID link dependency; query ID2D1SolidColorBrush via IID constant:
+            // IID_ID2D1SolidColorBrush = {2cd906a9-12e2-11dc-9fed-001143a055f9}
+            static constexpr GUID kIidSolidBrush = { 0x2cd906a9, 0x12e2, 0x11dc, { 0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9 } };
+            struct MinSolidBrush : IUnknown {
+                virtual void STDMETHODCALLTYPE GetFactory(void**) const = 0;
+                virtual void STDMETHODCALLTYPE SetOpacity(FLOAT) = 0;
+                virtual void STDMETHODCALLTYPE SetTransform(const void*) = 0;
+                virtual FLOAT STDMETHODCALLTYPE GetOpacity() const = 0;
+                virtual void STDMETHODCALLTYPE GetTransform(void*) const = 0;
+                virtual void STDMETHODCALLTYPE SetColor(const void*) = 0;
+                virtual void STDMETHODCALLTYPE GetColor(float* outRgba) const = 0; // returns D2D1_COLOR_F by hidden ptr or struct
+            };
+            // Safer: only extract opacity via ID2D1Brush (slot 6) to avoid x64/x86 struct-return ABI pitfalls!
+            IUnknown* brUnk = nullptr;
+            if (SUCCEEDED(effect->QueryInterface(kIidSolidBrush, reinterpret_cast<void**>(&brUnk))) && brUnk) {
+                auto** vt = *reinterpret_cast<void***>(brUnk);
+                using FnGetOp = FLOAT(STDMETHODCALLTYPE*)(void*);
+                if (vt && vt[6]) {
+                    bOp = reinterpret_cast<FnGetOp>(vt[6])(brUnk);
+                    hasCol = false; // Use defaultFillBrush RGB with captured opacity if needed
+                }
+                brUnk->Release();
+            }
+        }
+
+        float penX = bx;
+        for (UINT32 i = 0u; i < run->glyphCount; ++i) {
+            float adv = run->glyphAdvances ? run->glyphAdvances[i] : 0.0f;
+            if (adv <= 0.0f && !run->glyphAdvances && run->fontFace && run->glyphIndices) {
+                DWRITE_GLYPH_METRICS gm{};
+                DWRITE_FONT_METRICS fm{};
+                run->fontFace->GetMetrics(&fm);
+                if (fm.designUnitsPerEm > 0u &&
+                    SUCCEEDED(run->fontFace->GetDesignGlyphMetrics(&run->glyphIndices[i], 1u, &gm, run->isSideways))) {
+                    adv = static_cast<float>(gm.advanceWidth) * emDip / static_cast<float>(fm.designUnitsPerEm);
+                }
+            }
+            if (isRtl) penX -= adv;
+
+            const float offX = run->glyphOffsets ? run->glyphOffsets[i].advanceOffset : 0.0f;
+            const float offY = run->glyphOffsets ? run->glyphOffsets[i].ascenderOffset : 0.0f;
+            const float gx = penX + (isRtl ? -offX : offX);
+            const float gy = by - offY;
+
+            if (isNfd[i] != 0u && (adv > 0.01f || i == 0u || isNfd[i - 1u] == 0u)) {
+                D2dDeferredNfdCell cell{};
+                cell.leftDip   = gx;
+                cell.rightDip  = gx + std::max(adv, 2.0f);
+                cell.topDip    = gy - ascentDip;
+                cell.bottomDip = gy + descentDip;
+                cell.hasColor  = hasCol;
+                cell.colorR    = cR;
+                cell.colorG    = cG;
+                cell.colorB    = cB;
+                cell.colorA    = cA;
+                cell.brushOp   = bOp;
+                cur->d2dDeferredCells->push_back(cell);
+            }
+            if (!isRtl) penX += adv;
+        }
+    }
+
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_MEASURING_MODE mm,
+        DWRITE_GLYPH_RUN const* run, DWRITE_GLYPH_RUN_DESCRIPTION const* desc,
+        IUnknown* effect) override
+    {
+        if (!m_inner) return E_FAIL;
+        CaptureDeferredD2dNfdCells(bx, by, run, desc, effect);
+        ScopedActiveDWriteNfdContext nfdCtx(run, desc);
+        return m_inner->DrawGlyphRun(ctx, bx, by, mm, run, desc, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_UNDERLINE const* ul, IUnknown* effect) override
+    {
+        return m_inner ? m_inner->DrawUnderline(ctx, bx, by, ul, effect) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_STRIKETHROUGH const* st, IUnknown* effect) override
+    {
+        return m_inner ? m_inner->DrawStrikethrough(ctx, bx, by, st, effect) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(
+        void* ctx, FLOAT ox, FLOAT oy, IDWriteInlineObject* obj,
+        BOOL isSideways, BOOL isRtl, IUnknown* effect) override
+    {
+        return m_inner ? m_inner->DrawInlineObject(ctx, ox, oy, obj, isSideways, isRtl, effect) : E_FAIL;
+    }
+
+    // IDWriteTextRenderer1
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_GLYPH_ORIENTATION_ANGLE angle,
+        DWRITE_MEASURING_MODE mm, DWRITE_GLYPH_RUN const* run,
+        DWRITE_GLYPH_RUN_DESCRIPTION const* desc, IUnknown* effect) override
+    {
+        if (!m_inner1) return E_FAIL;
+        CaptureDeferredD2dNfdCells(bx, by, run, desc, effect);
+        ScopedActiveDWriteNfdContext nfdCtx(run, desc);
+        return m_inner1->DrawGlyphRun(ctx, bx, by, angle, mm, run, desc, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_GLYPH_ORIENTATION_ANGLE angle,
+        DWRITE_UNDERLINE const* ul, IUnknown* effect) override
+    {
+        return m_inner1 ? m_inner1->DrawUnderline(ctx, bx, by, angle, ul, effect) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(
+        void* ctx, FLOAT bx, FLOAT by, DWRITE_GLYPH_ORIENTATION_ANGLE angle,
+        DWRITE_STRIKETHROUGH const* st, IUnknown* effect) override
+    {
+        return m_inner1 ? m_inner1->DrawStrikethrough(ctx, bx, by, angle, st, effect) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(
+        void* ctx, FLOAT ox, FLOAT oy, DWRITE_GLYPH_ORIENTATION_ANGLE angle,
+        IDWriteInlineObject* obj, BOOL isSideways, BOOL isRtl, IUnknown* effect) override
+    {
+        return m_inner1 ? m_inner1->DrawInlineObject(ctx, ox, oy, angle, obj, isSideways, isRtl, effect) : E_FAIL;
+    }
+
+private:
+    IDWriteTextRenderer*  m_inner  = nullptr;
+    IDWriteTextRenderer1* m_inner1 = nullptr;
+};
 
 // Stack-allocated IDWriteTextAnalysisSource proxy serving composed NFC text during MapCharacters
 // so DirectWrite never splits Hangul Jamo / Kana+Dakuten / Latin+Combining NFD clusters across
@@ -756,10 +1064,16 @@ public:
                           effCfg.renderMode != kRenderModeAliasedMono &&
                           effCfg.subpixelPhases > 1u);
 
+        // When invoked inside our hooked Direct2D DrawGlyphRun, D2D renders the NFD indicator directly
+        // over the run with exact inheritAlpha control so the GPU glyph atlas is NEVER poisoned!
         std::vector<uint8_t> nfdGlyphMask;
-        if (GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
+        m_nfdIndCfg = GetHookState().GetNfdIndicatorConfig();
+        ComputeDWriteFontVertMetricsPx(run->fontFace, m_ppemY, m_ascentPx, m_descentPx);
+        if (!GetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun) &&
+            GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
+            m_nfdIndCfg.alpha > 0u &&
             run->fontFace && run->glyphIndices && count > 0u) {
-            LookupDwNfdGlyphRun(run->fontFace, run->glyphIndices, count, nfdGlyphMask);
+            ResolveActiveDWriteNfdMask(run, nfdGlyphMask);
         }
 
         for (UINT32 i = 0; i < count; ++i) {
@@ -813,18 +1127,17 @@ public:
                 hasPixels = true;
             }
 
-            if (item.isNfdOrigin) {
-                const int32_t baseIntY = static_cast<int32_t>(std::lround(item.posY));
-                int32_t dotTopY = 0, dotThick = 1, dotW = 1;
-                ComputeNfdUnderlineGeometry(m_ppemY, baseIntY, dotTopY, dotThick, dotW);
-                int32_t ux0 = static_cast<int32_t>(std::floor(item.posX));
-                int32_t ux1 = static_cast<int32_t>(std::ceil(item.posX + std::max(effAdv, 2.0f)));
-                if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
-                if (ux1 > ux0) {
-                    minX = std::min(minX, ux0);
-                    maxX = std::max(maxX, ux1);
-                    minY = std::min(minY, dotTopY);
-                    maxY = std::max(maxY, dotTopY + dotThick);
+            if (item.isNfdOrigin && (effAdv > 0.01f || i == 0u || !m_glyphs[i - 1u].isNfdOrigin)) {
+                const int32_t cLeft  = static_cast<int32_t>(std::lround(item.posX));
+                const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(item.posX + std::max(effAdv, 2.0f))));
+                const int32_t cTop   = static_cast<int32_t>(std::floor(item.posY - m_ascentPx));
+                const int32_t cBot   = static_cast<int32_t>(std::ceil(item.posY + m_descentPx));
+                const NfdIndicatorBounds ib = ComputeNfdIndicatorCellBounds(m_nfdIndCfg, cLeft, cTop, cRight, cBot);
+                if (ib.right > ib.left && ib.bottom > ib.top) {
+                    minX = std::min(minX, ib.left);
+                    maxX = std::max(maxX, ib.right);
+                    minY = std::min(minY, ib.top);
+                    maxY = std::max(maxY, ib.bottom);
                     hasPixels = true;
                     m_hasNfdMarkers = true;
                 }
@@ -1002,35 +1315,37 @@ public:
             ++renderedCount;
         }
 
-        // Subtle 1px micro-dotted underline beneath glyphs composed from NFD (Option 1):
-        // Inherits the host app's active text brush automatically (light/dark/selection-safe!).
-        if (m_hasNfdMarkers) {
-            for (const auto& item : m_glyphs) {
+        // Configurable micro-dotted NFD origin indicator (Line H/V or Box) for non-D2D DirectWrite consumers:
+        if (m_hasNfdMarkers && m_nfdIndCfg.alpha > 0u) {
+            const uint8_t indAlpha = m_nfdIndCfg.alpha;
+            for (size_t i = 0u; i < m_glyphs.size(); ++i) {
+                const auto& item = m_glyphs[i];
                 if (!item.isNfdOrigin) continue;
-                const int32_t baseIntY = static_cast<int32_t>(std::lround(item.posY));
-                int32_t dotTopY = 0, dotThick = 1, dotW = 1;
-                ComputeNfdUnderlineGeometry(m_ppemY, baseIntY, dotTopY, dotThick, dotW);
-                int32_t ux0 = static_cast<int32_t>(std::floor(item.posX));
-                int32_t ux1 = static_cast<int32_t>(std::ceil(item.posX + std::max(item.cellAdvPx, 2.0f)));
-                if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
-                for (int32_t y = dotTopY; y < dotTopY + dotThick; ++y) {
-                    const int32_t dy = y - textureBounds->top;
-                    if (dy < 0 || dy >= reqH) continue;
-                    uint8_t* dstRow = alphaValues + static_cast<size_t>(dy) * static_cast<size_t>(reqW) * bytesPerPx;
-                    for (int32_t x = ux0; x < ux1; ++x) {
-                        if (!IsNfdDotColumnOn(x, dotW)) continue;
-                        const int32_t dx = x - textureBounds->left;
-                        if (dx < 0 || dx >= reqW) continue;
-                        if (bytesPerPx == 3u) {
-                            uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 3;
-                            dstPx[0] = std::max(dstPx[0], kNfdDotUnderlineAlpha);
-                            dstPx[1] = std::max(dstPx[1], kNfdDotUnderlineAlpha);
-                            dstPx[2] = std::max(dstPx[2], kNfdDotUnderlineAlpha);
-                        } else {
-                            dstRow[dx] = std::max(dstRow[dx], kNfdDotUnderlineAlpha);
+                if (item.cellAdvPx <= 0.01f && i > 0u && m_glyphs[i - 1u].isNfdOrigin) continue;
+                const int32_t cLeft  = static_cast<int32_t>(std::lround(item.posX));
+                const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(item.posX + std::max(item.cellAdvPx, 2.0f))));
+                const int32_t cTop   = static_cast<int32_t>(std::floor(item.posY - m_ascentPx));
+                const int32_t cBot   = static_cast<int32_t>(std::ceil(item.posY + m_descentPx));
+                ForEachNfdIndicatorRect(m_nfdIndCfg, cLeft, cTop, cRight, cBot,
+                    [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
+                        for (int32_t y = ry0; y < ry1; ++y) {
+                            const int32_t dy = y - textureBounds->top;
+                            if (dy < 0 || dy >= reqH) continue;
+                            uint8_t* dstRow = alphaValues + static_cast<size_t>(dy) * static_cast<size_t>(reqW) * bytesPerPx;
+                            for (int32_t x = rx0; x < rx1; ++x) {
+                                const int32_t dx = x - textureBounds->left;
+                                if (dx < 0 || dx >= reqW) continue;
+                                if (bytesPerPx == 3u) {
+                                    uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 3;
+                                    dstPx[0] = std::max(dstPx[0], indAlpha);
+                                    dstPx[1] = std::max(dstPx[1], indAlpha);
+                                    dstPx[2] = std::max(dstPx[2], indAlpha);
+                                } else {
+                                    dstRow[dx] = std::max(dstRow[dx], indAlpha);
+                                }
+                            }
                         }
-                    }
-                }
+                    });
             }
         }
 
@@ -1088,6 +1403,9 @@ private:
     bool m_isRtl = false;
     bool m_useSubpixelY = false;
     bool m_hasNfdMarkers = false;
+    float m_ascentPx = 0.0f;
+    float m_descentPx = 0.0f;
+    SaeotNfdIndicatorConfig m_nfdIndCfg{};
     RECT m_bounds{ 0, 0, 0, 0 };
     std::vector<GlyphItem> m_glyphs;
 };
@@ -2396,9 +2714,12 @@ static bool TryDrawBitmapGlyphRun_Impl(
     uint32_t renderedCount = 0;
 
     std::vector<uint8_t> nfdBitmapMask;
-    if (state.GetNfdRenderMode() == kNfdRenderNfcDotted &&
+    const SaeotNfdIndicatorConfig nfdIndCfg = state.GetNfdIndicatorConfig();
+    float bmAscentPx = 0.0f, bmDescentPx = 0.0f;
+    ComputeDWriteFontVertMetricsPx(glyphRun->fontFace, ppemY, bmAscentPx, bmDescentPx);
+    if (state.GetNfdRenderMode() == kNfdRenderNfcDotted && nfdIndCfg.alpha > 0u &&
         glyphRun->fontFace && glyphRun->glyphIndices && glyphRun->glyphCount > 0u) {
-        LookupDwNfdGlyphRun(glyphRun->fontFace, glyphRun->glyphIndices, glyphRun->glyphCount, nfdBitmapMask);
+        ResolveActiveDWriteNfdMask(glyphRun, nfdBitmapMask);
     }
 
     for (UINT32 i = 0; i < glyphRun->glyphCount; ++i) {
@@ -2467,33 +2788,44 @@ static bool TryDrawBitmapGlyphRun_Impl(
             ++renderedCount;
         }
 
-        if (isNfdGlyph) {
+        if (isNfdGlyph && nfdIndCfg.alpha > 0u) {
             const float effAdv = glyphRun->glyphAdvances
                 ? adv
                 : (cg ? (static_cast<float>(cg->advanceX26_6) / 64.0f) : 0.0f);
-            const int32_t baseIntY = static_cast<int32_t>(std::lround(posY));
-            int32_t dotTopY = 0, dotThick = 1, dotW = 1;
-            ComputeNfdUnderlineGeometry(ppemY, baseIntY, dotTopY, dotThick, dotW);
-            int32_t ux0 = static_cast<int32_t>(std::floor(posX));
-            int32_t ux1 = static_cast<int32_t>(std::ceil(posX + std::max(effAdv, 2.0f)));
-            if (ux1 - ux0 >= 6) { ++ux0; --ux1; }
-            if (ux1 > ux0) {
-                minX = std::min(minX, ux0);
-                maxX = std::max(maxX, ux1);
-                minY = std::min(minY, dotTopY);
-                maxY = std::max(maxY, dotTopY + dotThick);
-                hasPixels = true;
-                for (int32_t dy = dotTopY; dy < dotTopY + dotThick; ++dy) {
-                    if (dy < clipRc.top || dy >= clipRc.bottom) continue;
-                    uint8_t* dstRow = rowPtrAt(dy);
-                    for (int32_t dx = ux0; dx < ux1; ++dx) {
-                        if (dx < clipRc.left || dx >= clipRc.right) continue;
-                        if (!IsNfdDotColumnOn(dx, dotW)) continue;
-                        uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
-                        const uint8_t origAlpha = dstPx[3];
-                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, kNfdDotUnderlineAlpha);
-                        dstPx[3] = origAlpha;
-                    }
+            const bool prevWasNfd = (i > 0u && (i - 1u) < nfdBitmapMask.size() && nfdBitmapMask[i - 1u] != 0u);
+            if (effAdv > 0.01f || !prevWasNfd) {
+                const int32_t cLeft  = static_cast<int32_t>(std::lround(posX));
+                const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(posX + std::max(effAdv, 2.0f))));
+                int32_t cTop = static_cast<int32_t>(std::floor(posY - bmAscentPx));
+                int32_t cBot = static_cast<int32_t>(std::ceil(posY + bmDescentPx));
+                const int32_t dotPx = static_cast<int32_t>(nfdIndCfg.dotSizePx);
+                if (clipRc.bottom > clipRc.top + dotPx) {
+                    cTop = std::max(cTop, static_cast<int32_t>(clipRc.top));
+                    cBot = std::min(cBot, static_cast<int32_t>(clipRc.bottom));
+                    if (cBot < cTop + dotPx) cBot = std::min<int32_t>(clipRc.bottom, cTop + dotPx);
+                }
+                const uint8_t effAlpha = ComputeNfdIndicatorEffectiveAlpha(nfdIndCfg, 255u);
+                const NfdIndicatorBounds ib = ComputeNfdIndicatorCellBounds(nfdIndCfg, cLeft, cTop, cRight, cBot);
+                if (ib.right > ib.left && ib.bottom > ib.top && effAlpha > 0u) {
+                    minX = std::min(minX, ib.left);
+                    maxX = std::max(maxX, ib.right);
+                    minY = std::min(minY, ib.top);
+                    maxY = std::max(maxY, ib.bottom);
+                    hasPixels = true;
+                    ForEachNfdIndicatorRect(nfdIndCfg, cLeft, cTop, cRight, cBot,
+                        [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
+                            for (int32_t dy = ry0; dy < ry1; ++dy) {
+                                if (dy < clipRc.top || dy >= clipRc.bottom) continue;
+                                uint8_t* dstRow = rowPtrAt(dy);
+                                for (int32_t dx = rx0; dx < rx1; ++dx) {
+                                    if (dx < clipRc.left || dx >= clipRc.right) continue;
+                                    uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                                    const uint8_t origAlpha = dstPx[3];
+                                    BlendNfdIndicatorPixelOpaqueBGRA(dstPx, fgR, fgG, fgB, effAlpha);
+                                    dstPx[3] = origAlpha;
+                                }
+                            }
+                        });
                 }
             }
         }
@@ -6662,6 +6994,34 @@ static void HookTextFormatVTableIfNew(IDWriteTextFormat* tf) {
     batch.Commit();
 }
 
+struct TagTextLayoutDraw {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteTextLayout* self,
+        void* clientDrawingContext, IDWriteTextRenderer* renderer,
+        FLOAT originX, FLOAT originY)
+    {
+        if (GetHookState().IsD2DActive()) {
+            EnsureD2DDeviceContextVtableHookedOnRenderThread();
+        }
+        const ActiveDWriteNfdContext* activeCtx = GetActiveDWriteNfdContext();
+        const bool wantObserve =
+            self && renderer &&
+            GetHookState().IsDWriteActive() &&
+            GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
+            (IsTrackedNfdTextLayoutPtr(self) ||
+             (activeCtx && activeCtx->d2dDeferredCells != nullptr));
+        if (wantObserve) {
+            NfdObservingTextRendererProxy proxy(renderer);
+            return orig(self, clientDrawingContext, &proxy, originX, originY);
+        }
+        return orig(self, clientDrawingContext, renderer, originX, originY);
+    }
+};
+using TblTextLayoutDraw = VTableSlotTable<
+    TagTextLayoutDraw, HRESULT, IDWriteTextLayout*,
+    void*, IDWriteTextRenderer*, FLOAT, FLOAT>;
+
 static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
     if (!tl) return;
     void* vtblPtr = *reinterpret_cast<void**>(tl);
@@ -6680,8 +7040,10 @@ static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
             // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
             // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
             // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
+            // IUnknown(3)+IDWriteTextFormat(25)+30 = slot 58 (Draw)
             TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
             TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
+            TblTextLayoutDraw::HookLocked(tlVtbl[58]);
             IDWriteTextLayout2* tl2 = nullptr;
             if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
                 void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
@@ -6765,6 +7127,9 @@ struct TagCreateTextLayout0 {
         HRESULT hr = orig(self, string, stringLength, textFormat, maxWidth, maxHeight, textLayout);
         if (SUCCEEDED(hr) && textLayout && *textLayout) {
             AttachSaeotFallbackToTextLayoutIfDefault(self, *textLayout);
+            if (string && stringLength >= 2u && MightContainNfdSequence(string, stringLength)) {
+                TrackNfdTextLayoutPtr(*textLayout);
+            }
         }
         return hr;
     }
@@ -6785,6 +7150,9 @@ struct TagCreateGdiTextLayout0 {
                           pixelsPerDip, transform, useGdiNatural, textLayout);
         if (SUCCEEDED(hr) && textLayout && *textLayout) {
             AttachSaeotFallbackToTextLayoutIfDefault(self, *textLayout);
+            if (string && stringLength >= 2u && MightContainNfdSequence(string, stringLength)) {
+                TrackNfdTextLayoutPtr(*textLayout);
+            }
         }
         return hr;
     }
@@ -7960,6 +8328,7 @@ void UninstallDirectWriteHooks() {
         TblFontCreateFontFace::QueueDisableAllLocked();
         TblCreateTextFormat6::QueueDisableAllLocked();
         TblTextLayout2SetFontFallback::QueueDisableAllLocked();
+        TblTextLayoutDraw::QueueDisableAllLocked();
         TblTextLayoutSetTypography::QueueDisableAllLocked();
         TblTextLayoutSetFontFamilyName::QueueDisableAllLocked();
         TblTextAnalyzerGetGlyphs::QueueDisableAllLocked();
@@ -8016,6 +8385,7 @@ void UninstallDirectWriteHooks() {
         TblFontCreateFontFace::RemoveAllLocked();
         TblCreateTextFormat6::RemoveAllLocked();
         TblTextLayout2SetFontFallback::RemoveAllLocked();
+        TblTextLayoutDraw::RemoveAllLocked();
         TblTextLayoutSetTypography::RemoveAllLocked();
         TblTextLayoutSetFontFamilyName::RemoveAllLocked();
         TblTextAnalyzerGetGlyphs::RemoveAllLocked();

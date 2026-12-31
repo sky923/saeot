@@ -240,6 +240,7 @@ void ActionChangeUiTheme(const std::wstring& themeKey);
 void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
 void ActionChangeAutoGdiScaling(bool enabled);
 void ActionChangeNfdRenderMode(SaeotNfdRenderMode mode);
+void ActionChangeNfdIndicatorConfig(const SaeotNfdIndicatorConfig& cfg, bool broadcastRefresh = true);
 void ActionChangeClipboardNfdMode(SaeotClipboardNfdMode mode);
 bool ActionNormalizeClipboardNfdNow(bool showFeedbackBalloon = true);
 void ActionChangeApplyToTray(bool enabled);
@@ -272,8 +273,14 @@ void OpenEbdtCacheDirectoryInExplorer();
 bool CopyWideTextToClipboard(HWND owner, const std::wstring& text);
 void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck);
 
-// Live FreeType preview renderer (opaque premultiplied BGRA, alpha=255 for WinUI 3 WriteableBitmap)
+// Live FreeType preview renderers (opaque premultiplied BGRA, alpha=255 for WinUI 3 WriteableBitmap)
 void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<uint8_t>& outBgra);
+void RenderNfdIndicatorPreviewBGRA(
+    int panelW,
+    int panelH,
+    float dpiScale,
+    const std::wstring& nfdSampleText,
+    std::vector<uint8_t>& outBgra);
 
 // Helper for WinUI 3 main window title
 std::wstring BuildMainWindowTitle();
