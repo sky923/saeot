@@ -18617,6 +18617,220 @@ static void TestGlobalRegionsSelfCycleNfdAndInstantSidebar() {
     }
 }
 
+static void TestWtPowerShellEmojiGraphemeAndAtomicEdit() {
+    printf("\n[Test 36] Windows Terminal PowerShell Emoji Grapheme Caret Parity, Stale-Tail Cleanup & Atomic Editing\n");
+
+    // 1. Unicode 16.0 BMP Emoji_Presentation=Yes table & PSReadLine 2.0.0 surrogate parity
+    {
+        const bool bmpYes =
+            IsUnicodeBmpEmojiPresentation(0x2728u) && // ✨
+            IsUnicodeBmpEmojiPresentation(0x2705u) && // ✅
+            IsUnicodeBmpEmojiPresentation(0x274Cu) && // ❌
+            IsUnicodeBmpEmojiPresentation(0x2B50u) && // ⭐
+            IsUnicodeBmpEmojiPresentation(0x26A1u) && // ⚡
+            IsUnicodeBmpEmojiPresentation(0x2615u) && // ☕
+            IsUnicodeBmpEmojiPresentation(0x23F0u) && // ⏰
+            IsUnicodeBmpEmojiPresentation(0x231Bu) && // ⌛
+            IsUnicodeBmpEmojiPresentation(0x26BDu) && // ⚽
+            IsUnicodeBmpEmojiPresentation(0x26C4u) && // ⛄
+            IsUnicodeBmpEmojiPresentation(0x2753u) && // ❓
+            IsUnicodeBmpEmojiPresentation(0x2757u) && // ❗
+            IsUnicodeBmpEmojiPresentation(0x2795u) && // ➕
+            IsUnicodeBmpEmojiPresentation(0x2B1Bu) && // ⬛
+            IsUnicodeBmpEmojiPresentation(0x2B1Cu) && // ⬜
+            IsUnicodeBmpEmojiPresentation(0x2B55u);   // ⭕
+        const bool bmpNo =
+            !IsUnicodeBmpEmojiPresentation(0x2764u) && // ❤ (text presentation without VS16)
+            !IsUnicodeBmpEmojiPresentation(0x2600u) && // ☀
+            !IsUnicodeBmpEmojiPresentation(0x2328u) && // ⌨
+            !IsUnicodeBmpEmojiPresentation(0x00A9u) && // ©
+            !IsUnicodeBmpEmojiPresentation(0x2122u) && // ™
+            !IsUnicodeBmpEmojiPresentation(0xF8FFu) && // 
+            !IsUnicodeBmpEmojiPresentation(L'A') &&
+            !IsUnicodeBmpEmojiPresentation(0xD55Cu);   // 한
+        const bool ps200SurrogateOk =
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xD83Du)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xDE00u)) == 0 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xF8FFu)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0x2764u)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0xFE0Fu)) == 2 &&
+            ComputePsReadLine200BuggyCellWidth(static_cast<wchar_t>(0x200Du)) == 1;
+        CHECK(bmpYes && bmpNo && ps200SurrogateOk,
+              "BMP Emoji_Presentation=Yes table & PSReadLine 2.0.0 low-surrogate=0 width parity are exact");
+    }
+
+    // 2. Unified Emoji + NFD grapheme end-coord & cursor remapping (undercount, overcount, soft-wrap, mixed)
+    {
+        // Case A: 8x ✨ BMP undercount in pwsh 7 (PSRL: 18+8=26, WT: 18+16=34)
+        const std::wstring spark8(8u, static_cast<wchar_t>(0x2728u));
+        int psX = 0, psY = 0, realX = 0, realY = 0;
+        bool hasUnder = false;
+        const bool sparkEndOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               psX, psY, realX, realY, &hasUnder) &&
+            psX == 26 && psY == 0 && realX == 34 && realY == 0 && hasUnder;
+        int rx = 0, ry = 0;
+        size_t uIdx = 0u;
+        const bool sparkRemapEndOk =
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 26, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 34 && ry == 0 && uIdx == 8u;
+        const bool sparkRemapLeftOk =
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 25, 0, 120, spark8.data(), spark8.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 32 && ry == 0 && uIdx == 7u;
+
+        // Case B: Mixed 6 emojis: 😀 ❤️ 👍🏽 🇰🇷 👨‍👩‍👧 1️⃣ (23 UTF-16 code units, 12 real cols -> 18+12=30)
+        const std::wstring mix6 =
+            L"\xD83D\xDE00"                       // 😀 (2u)
+            L"\x2764\xFE0F"                       // ❤️ (2u)
+            L"\xD83D\xDC4D\xD83C\xDFFD"           // 👍🏽 (4u)
+            L"\xD83C\xDDF0\xD83C\xDDF7"           // 🇰🇷 (4u)
+            L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67" // 👨‍👩‍👧 (8u)
+            L"1\xFE0F\x20E3";                     // 1️⃣ (3u)
+        const bool mix6PwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mix6.data(), mix6.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            psX == 41 && psY == 0 && realX == 30 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 41, 0, 120, mix6.data(), mix6.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 30 && ry == 0 && uIdx == 23u;
+        const bool mix6Ps51Ok =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mix6.data(), mix6.size(), true, true,
+                                               psX, psY, realX, realY) &&
+            psX == 44 && psY == 0 && realX == 30 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 44, 0, 120, mix6.data(), mix6.size(), true, true,
+                                               rx, ry, &uIdx) &&
+            rx == 30 && ry == 0 && uIdx == 23u;
+
+        // Case C1: Overcount soft-wrap (15x 👨‍👩‍👧‍👦): PSRL wraps onto Row 1, WT stays on Row 0 col 48
+        const std::wstring fam = L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67\x200D\xD83D\xDC66";
+        std::wstring fam15;
+        for (int k = 0; k < 15; ++k) fam15 += fam;
+        const bool famWrapPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, fam15.data(), fam15.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            psY == 1 && realX == 48 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, fam15.data(), fam15.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 48 && ry == 0 && uIdx == fam15.size();
+
+        // Case C2: Undercount soft-wrap (65x ✨): pwsh 7 stays on Row 0 col 83, WT wraps onto Row 1 col 28
+        const std::wstring spark65(65u, static_cast<wchar_t>(0x2728u));
+        const bool sparkWrapPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, spark65.data(), spark65.size(), false, true,
+                                               psX, psY, realX, realY, &hasUnder) &&
+            psX == 83 && psY == 0 && realX == 28 && realY == 1 && hasUnder &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, 83, 0, 120, spark65.data(), spark65.size(), false, true,
+                                               rx, ry, &uIdx) &&
+            rx == 28 && ry == 1 && uIdx == 65u;
+
+        // Case D: Mixed NFD "한글" + 😀 + 👨‍👩‍👧‍👦 + ✨ +  -> real cols = 2+2+2+2+2+1 = 11 -> 18+11=29
+        const std::wstring mixedAll =
+            L"\x1112\x1161\x11AB\x1100\x1173\x11AF" + std::wstring(L"\xD83D\xDE00") + fam + L"\x2728\xF8FF";
+        const bool mixedAllPwshOk =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mixedAll.data(), mixedAll.size(), false, true,
+                                               psX, psY, realX, realY) &&
+            realX == 29 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, mixedAll.data(), mixedAll.size(), false, true,
+                                               rx, ry) &&
+            rx == 29 && ry == 0;
+        const bool mixedAllPs51Ok =
+            ComputePsReadLineGraphemeEndCoords(18, 0, 120, mixedAll.data(), mixedAll.size(), true, true,
+                                               psX, psY, realX, realY) &&
+            realX == 29 && realY == 0 &&
+            RemapPsReadLineGraphemeCursorCoord(18, 0, psX, psY, 120, mixedAll.data(), mixedAll.size(), true, true,
+                                               rx, ry) &&
+            rx == 29 && ry == 0;
+
+        // Case E: MapRealCoordToPsrlUtf16Index exact inverse mapping
+        const std::wstring trio = L"\xD83D\xDE00\x2764\xFE0F\xD83D\xDC4D\xD83C\xDFFD"; // 😀(2u) ❤️(2u) 👍🏽(4u)
+        const bool invMapOk =
+            MapRealCoordToPsrlUtf16Index(18, 0, 18, 0, 120, trio.data(), trio.size(), false, true) == 0u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 20, 0, 120, trio.data(), trio.size(), false, true) == 2u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 22, 0, 120, trio.data(), trio.size(), false, true) == 4u &&
+            MapRealCoordToPsrlUtf16Index(18, 0, 24, 0, 120, trio.data(), trio.size(), false, true) == 8u;
+
+        CHECK(sparkEndOk && sparkRemapEndOk && sparkRemapLeftOk &&
+              mix6PwshOk && mix6Ps51Ok && famWrapPwshOk && sparkWrapPwshOk &&
+              mixedAllPwshOk && mixedAllPs51Ok && invMapOk,
+              "Unified grapheme cursor remapping handles BMP undercount, compound overcount, multi-row soft-wrap & NFD+Emoji mix");
+    }
+
+    // 3. Atomic emoji Backspace/Delete/Left/Right step calculation (preserving jamo-by-jamo NFD Backspace!)
+    {
+        auto checkSteps = [](const std::wstring& s, bool buggy200, size_t expectBack, size_t expectFwd) -> bool {
+            size_t cs = 0u, ce = 0u;
+            const size_t back = ComputePsrlAtomicEmojiEditSteps(s.data(), s.size(), s.size(), buggy200, true, true, cs, ce);
+            const bool backSpanOk = (cs == 0u && ce == s.size()) || (expectBack == 1u);
+            size_t fs = 0u, fe = 0u;
+            const size_t fwd  = ComputePsrlAtomicEmojiEditSteps(s.data(), s.size(), 0u, buggy200, true, false, fs, fe);
+            const bool fwdSpanOk = (fs == 0u && fe == s.size()) || (expectFwd == 1u);
+            return back == expectBack && fwd == expectFwd && backSpanOk && fwdSpanOk;
+        };
+
+        const std::wstring grin  = L"\xD83D\xDE00";                                                   // 😀 (2u, 1cp)
+        const std::wstring heart = L"\x2764\xFE0F";                                                   // ❤️ (2u, 2cp)
+        const std::wstring skin  = L"\xD83D\xDC4D\xD83C\xDFFD";                                       // 👍🏽 (4u, 2cp)
+        const std::wstring flag  = L"\xD83C\xDDF0\xD83C\xDDF7";                                       // 🇰🇷 (4u, 2cp)
+        const std::wstring key1  = L"1\xFE0F\x20E3";                                                  // 1️⃣ (3u, 3cp)
+        const std::wstring fam   = L"\xD83D\xDC68\x200D\xD83D\xDC69\x200D\xD83D\xDC67\x200D\xD83D\xDC66"; // 👨‍👩‍👧‍👦 (11u, 7cp)
+        const std::wstring eng   = L"\xD83C\xDFF4\xDB40\xDC67\xDB40\xDC62\xDB40\xDC65\xDB40\xDC6E\xDB40\xDC67\xDB40\xDC7F"; // 🏴󠁧󠁢󠁥󠁮󠁧󠁿 (14u, 7cp)
+        const std::wstring spark = L"\x2728";                                                         // ✨ (1u, 1cp)
+        const std::wstring nfdHan = L"\x1112\x1161\x11AB";                                            // NFD 한 (3u, 3cp -> MUST stay 1!)
+
+        size_t ps51GrinS = 99u, ps51GrinE = 99u;
+        const size_t ps51GrinSteps = ComputePsrlAtomicEmojiEditSteps(
+            grin.data(), grin.size(), grin.size(), true, true, true, ps51GrinS, ps51GrinE);
+
+        const bool stepsOk =
+            checkSteps(grin,   false, 2u,  2u)  && (ps51GrinSteps == 1u && ps51GrinS == 0u && ps51GrinE == 2u) &&
+            checkSteps(heart,  false, 2u,  2u)  && checkSteps(heart,  true, 2u, 2u) &&
+            checkSteps(skin,   false, 4u,  4u)  && checkSteps(skin,   true, 2u, 2u) &&
+            checkSteps(flag,   false, 4u,  4u)  && checkSteps(flag,   true, 2u, 2u) &&
+            checkSteps(key1,   false, 3u,  3u)  && checkSteps(key1,   true, 3u, 3u) &&
+            checkSteps(fam,    false, 11u, 11u) && checkSteps(fam,    true, 7u, 7u) &&
+            checkSteps(eng,    false, 14u, 14u) && checkSteps(eng,    true, 7u, 7u) &&
+            checkSteps(spark,  false, 1u,  1u)  && checkSteps(spark,  true, 1u, 1u) &&
+            checkSteps(nfdHan, false, 1u,  1u)  && checkSteps(nfdHan, true, 1u, 1u);
+
+        CHECK(stepsOk,
+              "ComputePsrlAtomicEmojiEditSteps expands all multi-unit emojis (pwsh UTF-16 / PS 5.1 scalar) while preserving 1-jamo NFD Backspace");
+    }
+
+    // 4. Structural verification of psreadline_hook.cpp input & stale-tail hooks
+    {
+        auto readSrc = [](const wchar_t* rel) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream f(cand, std::ios::binary);
+                    if (!f.is_open()) return {};
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string psHook = readSrc(L"src\\hook\\psreadline_hook.cpp");
+        const bool hooksWired =
+            psHook.find("Hook_ReadConsoleInputW") != std::string::npos &&
+            psHook.find("Hook_PeekConsoleInputW") != std::string::npos &&
+            psHook.find("Hook_GetNumberOfConsoleInputEvents") != std::string::npos &&
+            psHook.find("ENABLE_LINE_INPUT") != std::string::npos &&
+            psHook.find("QueuedConsoleInput") != std::string::npos &&
+            psHook.find("PrependSynthEventsLocked") != std::string::npos &&
+            psHook.find("shadowHasSelection") != std::string::npos &&
+            psHook.find("FillConsoleOutputCharacterW") != std::string::npos &&
+            psHook.find("IsPsrlGraphemeCompatActive") != std::string::npos;
+        CHECK(hooksWired,
+              "psreadline_hook.cpp wires ConPTY-gated raw-mode input expansion, tagged burst queue, selection guard & stale-tail cleanup");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -18978,6 +19192,7 @@ int main(int argc, char** argv) {
     TestPerAppGrayscaleAntialiasingAndCleanLogLabels();
     TestTerminalNfdMinttyAndUiRefinements();
     TestGlobalRegionsSelfCycleNfdAndInstantSidebar();
+    TestWtPowerShellEmojiGraphemeAndAtomicEdit();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
