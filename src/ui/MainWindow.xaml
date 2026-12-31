@@ -131,72 +131,90 @@
                                    Visibility="Collapsed" />
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
-                <!-- Unified Status & Version Footer Group directly below General (Admin Shield + Active Toggle + Version, zero scrollbar) -->
-                <Border x:Name="NavVersionFooterBorder" Margin="10,4,10,10" Padding="10,8"
-                        CornerRadius="10" BorderThickness="1"
-                        Background="{ThemeResource SaeotSubtleSurface}"
-                        BorderBrush="{ThemeResource SaeotCardBorder}"
-                        HorizontalAlignment="Stretch">
-                    <StackPanel x:Name="NavFooterGroupStack" Spacing="7" HorizontalAlignment="Stretch">
-                        <Grid x:Name="GridNavFooterStatusRow" ColumnSpacing="8" RowSpacing="6" HorizontalAlignment="Stretch">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition x:Name="ColNavFooterToggle" Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <!-- Outline-Only Administrator Shield Indicator + Privilege Label -->
-                            <StackPanel x:Name="PanelNavPriv" Grid.Row="0" Grid.Column="0"
-                                        Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Grid x:Name="TitlePrivPill" Width="20" Height="20"
-                                      Background="Transparent" VerticalAlignment="Center" UseLayoutRounding="True">
-                                    <Path x:Name="TitlePrivShieldOutline" Width="16" Height="16"
-                                          Data="M 8,1.2 L 13.8,3.4 V 7.8 C 13.8,11.3 11.3,13.9 8,15.0 C 4.7,13.9 2.2,11.3 2.2,7.8 V 3.4 Z"
-                                          Fill="Transparent" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                          Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <FontIcon x:Name="TitlePrivUserWarnIcon" Glyph="&#xE7BA;" FontSize="13"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
-                                </Grid>
-                                <TextBlock x:Name="LblNavPrivState" Text="" FontSize="11.5" FontWeight="SemiBold"
+                <!-- Unified Status & Version Footer Group directly below General (custom minimal NavigationViewItem template avoids left icon indent in collapsed 48px pane) -->
+                <NavigationViewItem x:Name="NavItemVersionFooter"
+                                    SelectsOnInvoked="False"
+                                    IsTabStop="False"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    Padding="0"
+                                    Margin="0">
+                    <NavigationViewItem.Template>
+                        <ControlTemplate TargetType="NavigationViewItem">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch" />
+                        </ControlTemplate>
+                    </NavigationViewItem.Template>
+                    <Border x:Name="NavVersionFooterBorder" Margin="10,4,10,10" Padding="10,8"
+                            CornerRadius="10" BorderThickness="1"
+                            Background="{ThemeResource SaeotSubtleSurface}"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="NavFooterGroupStack" Spacing="7" HorizontalAlignment="Stretch">
+                            <Grid x:Name="GridNavFooterStatusRow" ColumnSpacing="8" RowSpacing="6" HorizontalAlignment="Stretch">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition x:Name="ColNavFooterToggle" Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <!-- Outline-Only Administrator Shield Indicator + Privilege Label -->
+                                <StackPanel x:Name="PanelNavPriv" Grid.Row="0" Grid.Column="0"
+                                            Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Grid x:Name="TitlePrivPill" Width="20" Height="20"
+                                          Background="Transparent" VerticalAlignment="Center" UseLayoutRounding="True">
+                                        <Path x:Name="TitlePrivShieldOutline" Width="16" Height="16"
+                                              Data="M 8,1.2 L 13.8,3.4 V 7.8 C 13.8,11.3 11.3,13.9 8,15.0 C 4.7,13.9 2.2,11.3 2.2,7.8 V 3.4 Z"
+                                              Fill="Transparent" StrokeThickness="1.5" StrokeLineJoin="Round"
+                                              Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <FontIcon x:Name="TitlePrivUserWarnIcon" Glyph="&#xE7BA;" FontSize="13"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                    <TextBlock x:Name="LblNavPrivState" Text="" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource SaeotMutedText}"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <!-- Engine Enable / Disable Vector Toggle Switch -->
+                                <Button x:Name="BtnToggleActive" Grid.Row="0" Grid.Column="1" TabIndex="99"
+                                        Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                        VerticalAlignment="Center" HorizontalAlignment="Right"
+                                        Click="OnToggleActiveClick">
+                                    <Grid x:Name="NavToggleVisualRoot" Width="40" Height="22" VerticalAlignment="Center" UseLayoutRounding="True">
+                                        <Rectangle x:Name="TitleToggleTrack" Width="40" Height="22"
+                                                   RadiusX="11" RadiusY="11" StrokeThickness="0" />
+                                        <Path x:Name="TitleToggleOnGlyph" Width="10" Height="9"
+                                              Data="M 1.2,4.6 L 3.8,7.2 L 8.8,1.8"
+                                              Stroke="White" StrokeThickness="1.6" Stretch="Uniform"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                                              Margin="6,0,0,0" Visibility="Visible" />
+                                        <Ellipse x:Name="TitleToggleOffRing" Width="7" Height="7"
+                                                 StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                 Margin="0,0,7,0" Visibility="Collapsed" />
+                                        <Ellipse x:Name="TitleToggleThumb" Width="14" Height="14"
+                                                 Fill="White" StrokeThickness="0"
+                                                 HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                 Margin="4,0,4,0" />
+                                        <ProgressRing x:Name="TitleToggleBusyRing" Width="13" Height="13"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      IsActive="False" Visibility="Collapsed" />
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                            <Border x:Name="SepNavFooterStatusVer" Height="1"
+                                    Background="{ThemeResource SaeotCardBorder}" Opacity="0.7" />
+                            <Viewbox x:Name="NavVersionFooterViewbox" Stretch="Uniform" StretchDirection="DownOnly"
+                                     HorizontalAlignment="Center" MaxHeight="16">
+                                <TextBlock x:Name="NavVersionFooterText" Text="" FontSize="11"
                                            Foreground="{ThemeResource SaeotMutedText}"
-                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                            <!-- Engine Enable / Disable Vector Toggle Switch -->
-                            <Button x:Name="BtnToggleActive" Grid.Row="0" Grid.Column="1" TabIndex="99"
-                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
-                                    VerticalAlignment="Center" HorizontalAlignment="Right"
-                                    Click="OnToggleActiveClick">
-                                <Grid x:Name="NavToggleVisualRoot" Width="40" Height="22" VerticalAlignment="Center" UseLayoutRounding="True">
-                                    <Rectangle x:Name="TitleToggleTrack" Width="40" Height="22"
-                                               RadiusX="11" RadiusY="11" StrokeThickness="0" />
-                                    <Path x:Name="TitleToggleOnGlyph" Width="10" Height="9"
-                                          Data="M 1.2,4.6 L 3.8,7.2 L 8.8,1.8"
-                                          Stroke="White" StrokeThickness="1.6" Stretch="None"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          Margin="6,0,0,0" Visibility="Visible" />
-                                    <Ellipse x:Name="TitleToggleOffRing" Width="7" Height="7"
-                                             StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                             Margin="0,0,7,0" Visibility="Collapsed" />
-                                    <Ellipse x:Name="TitleToggleThumb" Width="14" Height="14"
-                                             Fill="White" StrokeThickness="0"
-                                             HorizontalAlignment="Right" VerticalAlignment="Center"
-                                             Margin="4,0,4,0" />
-                                    <ProgressRing x:Name="TitleToggleBusyRing" Width="13" Height="13"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  IsActive="False" Visibility="Collapsed" />
-                                </Grid>
-                            </Button>
-                        </Grid>
-                        <Border x:Name="SepNavFooterStatusVer" Height="1"
-                                Background="{ThemeResource SaeotCardBorder}" Opacity="0.7" />
-                        <TextBlock x:Name="NavVersionFooterText" Text="" FontSize="11"
-                                   Foreground="{ThemeResource SaeotMutedText}"
-                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                </Border>
+                                           HorizontalAlignment="Center" TextTrimming="None" />
+                            </Viewbox>
+                        </StackPanel>
+                    </Border>
+                </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
             <!-- Layered Content Viewport Frame (Antigravity-style depth separation vs TitleBar & Menu) -->
@@ -764,23 +782,6 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- Real-Time FreeType NFD Preview -->
-                                    <Border x:Name="BorderNfdVisualPreview" CornerRadius="8" Padding="14,12" BorderThickness="1"
-                                            Background="{ThemeResource SaeotSubtleSurface}"
-                                            BorderBrush="{ThemeResource SaeotCardBorder}">
-                                        <StackPanel Spacing="8">
-                                            <TextBlock x:Name="LblNfdPreviewCaption" FontSize="12" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
-                                            <Border x:Name="NfdPreviewFrame" Height="124" CornerRadius="6" BorderThickness="1"
-                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
-                                                    SizeChanged="OnNfdPreviewFrameSizeChanged">
-                                                <Image x:Name="ImgNfdLivePreview" Stretch="Fill" />
-                                            </Border>
-                                            <TextBlock x:Name="LblNfdPreviewNote" FontSize="11" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotMutedText}" />
-                                        </StackPanel>
-                                    </Border>
-
                                     <!-- Bidirectional Real-Time Linked NFC <-> NFD String Editor Test -->
                                     <Border x:Name="BorderNfdBidirectionalTest" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                             Background="{ThemeResource SaeotSubtleSurface}"
@@ -1210,12 +1211,12 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
-                                                        <Border x:Name="BadgeTabRulesReplaced" Grid.Column="2" Width="15" Height="15"
-                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                        <Border x:Name="BadgeTabRulesReplaced" Grid.Column="2" Width="12" Height="16"
+                                                                Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
                                                                 Visibility="Collapsed">
-                                                            <Path x:Name="IconTabRulesReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                            <Path x:Name="IconTabRulesReplaced" Width="9" Height="9" Stretch="Uniform"
                                                                   Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
                                                     </Grid>
@@ -1260,12 +1261,12 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
-                                                        <Border x:Name="BadgeTabWinUiReplaced" Grid.Column="2" Width="15" Height="15"
-                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                        <Border x:Name="BadgeTabWinUiReplaced" Grid.Column="2" Width="12" Height="16"
+                                                                Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
                                                                 Visibility="Collapsed">
-                                                            <Path x:Name="IconTabWinUiReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                            <Path x:Name="IconTabWinUiReplaced" Width="9" Height="9" Stretch="Uniform"
                                                                   Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
                                                     </Grid>
@@ -1310,12 +1311,12 @@
                                                                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                                        VerticalAlignment="Center" />
                                                         </Button>
-                                                        <Border x:Name="BadgeTabCommonReplaced" Grid.Column="2" Width="15" Height="15"
-                                                                CornerRadius="7.5" BorderThickness="1" VerticalAlignment="Center"
+                                                        <Border x:Name="BadgeTabCommonReplaced" Grid.Column="2" Width="12" Height="16"
+                                                                Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
                                                                 Visibility="Collapsed">
-                                                            <Path x:Name="IconTabCommonReplaced" Width="8" Height="8" Stretch="Uniform"
+                                                            <Path x:Name="IconTabCommonReplaced" Width="9" Height="9" Stretch="Uniform"
                                                                   Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
                                                     </Grid>
@@ -1945,12 +1946,22 @@
 
                                         <!-- Sans-serif -->
                                         <Grid x:Name="WrapCommonSans" Grid.Row="0" Grid.Column="0">
-                                        <Border x:Name="CardCommonSans" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonSans" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <TextBlock x:Name="LblCommonSans" FontSize="13" FontWeight="SemiBold"
-                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="LblCommonSans" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Border x:Name="BadgeReplacedCommonSans" Width="12" Height="16"
+                                                            Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                                                            Visibility="Collapsed">
+                                                        <Path x:Name="IconReplacedCommonSans" Width="9" Height="9" Stretch="Uniform"
+                                                              Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
                                                 <Grid x:Name="GridCommonSansInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -1993,24 +2004,26 @@
                                                 <StackPanel x:Name="PanelFallbackCommonSans" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
-                                        <Border x:Name="BadgeReplacedCommonSans" Width="18" Height="18" CornerRadius="9"
-                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                                Canvas.ZIndex="10" Visibility="Collapsed">
-                                            <Path x:Name="IconReplacedCommonSans" Width="10" Height="10"
-                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
                                         </Grid>
 
                                         <!-- Serif -->
                                         <Grid x:Name="WrapCommonSerif" Grid.Row="1" Grid.Column="0">
-                                        <Border x:Name="CardCommonSerif" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonSerif" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <TextBlock x:Name="LblCommonSerif" FontSize="13" FontWeight="SemiBold"
-                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="LblCommonSerif" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Border x:Name="BadgeReplacedCommonSerif" Width="12" Height="16"
+                                                            Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                                                            Visibility="Collapsed">
+                                                        <Path x:Name="IconReplacedCommonSerif" Width="9" Height="9" Stretch="Uniform"
+                                                              Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
                                                 <Grid x:Name="GridCommonSerifInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -2053,24 +2066,26 @@
                                                 <StackPanel x:Name="PanelFallbackCommonSerif" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
-                                        <Border x:Name="BadgeReplacedCommonSerif" Width="18" Height="18" CornerRadius="9"
-                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                                Canvas.ZIndex="10" Visibility="Collapsed">
-                                            <Path x:Name="IconReplacedCommonSerif" Width="10" Height="10"
-                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
                                         </Grid>
 
                                         <!-- Fixed-width -->
                                         <Grid x:Name="WrapCommonMono" Grid.Row="2" Grid.Column="0">
-                                        <Border x:Name="CardCommonMono" Margin="7,7,0,0" CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonMono" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <TextBlock x:Name="LblCommonMono" FontSize="13" FontWeight="SemiBold"
-                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="LblCommonMono" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Border x:Name="BadgeReplacedCommonMono" Width="12" Height="16"
+                                                            Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                                                            Visibility="Collapsed">
+                                                        <Path x:Name="IconReplacedCommonMono" Width="9" Height="9" Stretch="Uniform"
+                                                              Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
+                                                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
                                                 <Grid x:Name="GridCommonMonoInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -2112,14 +2127,6 @@
                                                 </Border>
                                                 <StackPanel x:Name="PanelFallbackCommonMono" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
-                                        </Border>
-                                        <Border x:Name="BadgeReplacedCommonMono" Width="18" Height="18" CornerRadius="9"
-                                                BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                                Canvas.ZIndex="10" Visibility="Collapsed">
-                                            <Path x:Name="IconReplacedCommonMono" Width="10" Height="10"
-                                                  Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1"
-                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                         </Grid>
                                         </Grid>

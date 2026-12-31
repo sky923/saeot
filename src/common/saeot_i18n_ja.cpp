@@ -958,8 +958,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
 
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"オフ（元の NFD のまま表示）";
-    m["nfd.render.nfc_only"]         = L"オン・NFC として表示（印なし）";
-    m["nfd.render.nfc_dotted"]       = L"オン・NFC 表示＋微細点線インジケーター（既定）";
+    m["nfd.render.nfc_only"]         = L"オン・NFC として表示（既定）";
     m["nfd.clip.off"]                = L"オフ";
     m["nfd.clip.notify"]             = L"検出時に通知・クリックで NFC 変換（既定）";
     m["nfd.clip.auto"]               = L"クリップボードを自動で NFC 変換";
@@ -969,33 +968,8 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.footnote.nfd_render"]     = L"※ 即時反映されます。実際のファイル名やテキスト本体は変更せず、表示のみ合成します。";
     m["gui.lbl.nfd_clip"]            = L"クリップボード NFD 検出・変換";
     m["gui.footnote.nfd_clip"]       = L"※ テキストコピー時のみ動作し、ファイルコピー（エクスプローラー）は安全に無視します。";
-    m["gui.nfd.ind.header"]          = L"微細点線インジケーター設定";
-    m["gui.nfd.ind.style"]           = L"スタイル";
-    m["gui.nfd.ind.style_line"]      = L"ライン";
-    m["gui.nfd.ind.style_box"]       = L"ボックス";
-    m["gui.nfd.ind.orient"]          = L"ラインの向き";
-    m["gui.nfd.ind.orient_horz"]     = L"横";
-    m["gui.nfd.ind.orient_vert"]     = L"縦";
-    m["gui.nfd.ind.pos_horz"]        = L"横ラインの高さ";
-    m["gui.nfd.ind.pos_vert"]        = L"縦ラインの位置";
-    m["gui.nfd.ind.pos_top"]         = L"最上部";
-    m["gui.nfd.ind.pos_bottom"]      = L"最下部";
-    m["gui.nfd.ind.pos_left"]        = L"左端";
-    m["gui.nfd.ind.pos_right"]       = L"右端";
-    m["gui.nfd.ind.dot_size"]        = L"点線ピクセルサイズ";
-    m["gui.nfd.ind.alpha"]           = L"アルファ値（不透明度）";
-    m["gui.nfd.ind.inherit_alpha"]   = L"テキストのアルファを継承";
-    m["gui.nfd.ind.inherit_desc"]    = L"オンにすると文字の透明度と掛け合わせて自然に表示し、オフにすると指定したアルファ値で固定表示します。";
-    m["gui.nfd.preview.caption"]     = L"リアルタイム NFD インジケータープレビュー（ライト / ダーク・通常 vs 半透明）";
-    m["gui.nfd.preview.badge_nfd"]   = L"NFD 原文";
-    m["gui.nfd.preview.badge_nfc"]   = L"通常 NFC";
-    m["gui.nfd.preview.row_opaque"]  = L"通常 100%";
-    m["gui.nfd.preview.row_alpha"]   = L"半透明 45%";
-    m["gui.nfd.preview.note_off"]    = L"オフ：分解された NFD 文字列がそのまま表示されます。";
-    m["gui.nfd.preview.note_nfc_only"] = L"印なし：NFD 文字列が通常の NFC と同じ見た目で表示されます。";
-    m["gui.nfd.preview.note_dotted"] = L"微細点線インジケーター：NFD 由来の文字にのみ設定したスタイル・位置・サイズ・アルファの点線を表示します。";
     m["gui.nfd.test.header"]         = L"リアルタイム NFC ↔ NFD 双方向編集テスト";
-    m["gui.nfd.test.desc"]           = L"NFC・NFD のどちらを編集しても反対側がリアルタイムに同期され、上のプレビューに即座に反映されます。";
+    m["gui.nfd.test.desc"]           = L"NFC・NFD のどちらを編集しても反対側がリアルタイムに同期されます。";
     m["gui.nfd.test.nfc_label"]      = L"NFC（合成済み）";
     m["gui.nfd.test.nfd_label"]      = L"NFD（分解形式）";
     m["gui.nfd.test.nfc_ph"]         = L"NFC 文字列を入力または貼り付け...";

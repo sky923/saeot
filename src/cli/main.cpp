@@ -1764,8 +1764,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             sh.UpdateConfig(def);
             sh.SetChromiumBoostMode(kChromiumBoostOff);
             sh.SetAutoGdiScalingEnabled(true);
-            sh.SetNfdRenderMode(kNfdRenderNfcDotted);
-            sh.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
+            sh.SetNfdRenderMode(kNfdRenderNfcOnly);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
             }
@@ -1975,14 +1974,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             PrintW(ko ? L"  NFD→NFC 표시 방식: %s (%s)\n" : L"  NFD->NFC Rendering: %s (%s)\n",
                    NfdRenderModeToName(cur).c_str(), NfdRenderModeToKey(cur).c_str());
-            PrintW(L"  Available: off | nfc | nfc_dotted (default)\n");
+            PrintW(L"  Available: off | nfc (default)\n");
             return 0;
         }
         std::wstring req = argv[2];
-        SaeotNfdRenderMode mode = kNfdRenderNfcDotted;
+        SaeotNfdRenderMode mode = kNfdRenderNfcOnly;
         if (!ParseNfdRenderMode(req, mode)) {
-            PrintW(ko ? L"[오류] 지원하지 않는 NFD 표시 모드: '%s' (off | nfc | nfc_dotted)\n"
-                      : L"[Error] Unsupported NFD render mode: '%s' (off | nfc | nfc_dotted)\n", req.c_str());
+            PrintW(ko ? L"[오류] 지원하지 않는 NFD 표시 모드: '%s' (off | nfc)\n"
+                      : L"[Error] Unsupported NFD render mode: '%s' (off | nfc)\n", req.c_str());
             return 1;
         }
         SaveNfdRenderModeToIni(mode);

@@ -240,7 +240,6 @@ void ActionChangeUiTheme(const std::wstring& themeKey);
 void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
 void ActionChangeAutoGdiScaling(bool enabled);
 void ActionChangeNfdRenderMode(SaeotNfdRenderMode mode);
-void ActionChangeNfdIndicatorConfig(const SaeotNfdIndicatorConfig& cfg, bool broadcastRefresh = true);
 void ActionChangeClipboardNfdMode(SaeotClipboardNfdMode mode);
 bool ActionNormalizeClipboardNfdNow(bool showFeedbackBalloon = true);
 void ActionChangeApplyToTray(bool enabled);
@@ -322,12 +321,6 @@ void RenderSplitPreviewBGRA(
     int panelH,
     float dpiScale,
     const LivePreviewOptions& opts,
-    std::vector<uint8_t>& outBgra);
-void RenderNfdIndicatorPreviewBGRA(
-    int panelW,
-    int panelH,
-    float dpiScale,
-    const std::wstring& nfdSampleText,
     std::vector<uint8_t>& outBgra);
 
 // Helper for WinUI 3 main window title

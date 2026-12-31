@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.17.0";
+  const FALLBACK_TAG = "v2.17.1";
   const CACHE_KEY = "saeot_gh_cache_v32";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -59,9 +59,9 @@
       "home.proof.c6.cap": "WinUI 3 서브워드 이동·삭제 (실험적) — ←/→/BS/Del · UIA 폴백 · 테스트란 · 안티치트 훅 해제",
       "home.nfd.b": "NEW IN v2.15 · 투명 NFD → NFC",
       "home.nfd.t": "자모 분리(NFD)를 원본 변경 없이 NFC처럼 표시",
-      "home.nfd.d": "타 OS에서 전달된 한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 앱 데이터 변경 없이 DirectWrite·Uniscribe·GDI·GDI+ 전 계층에서 완성형(NFC)으로 렌더링합니다. 원본 NFD 글자 아래에만 미세 점선 밑줄을 표시하고(기본 켜짐), 클립보드 NFD 텍스트 복사 시 클릭 한 번으로 변환할 수 있습니다(파일 복사 제외).",
+      "home.nfd.d": "타 OS에서 전달된 한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 앱 데이터 변경 없이 DirectWrite·Uniscribe·GDI·GDI+ 전 계층과 터미널(Windows Terminal PowerShell·Git Bash, conhost)에서 자연스럽게 완성형(NFC)으로 렌더링합니다. 실시간 NFC↔NFD 쌍방 편집 테스트와 클립보드 NFD 원클릭 변환을 제공합니다(파일 복사 제외).",
       "home.nfd.cta": "NFD → NFC 자세히 보기 →",
-      "home.nfd.cap": "WinUI 3 렌더링 탭 — NFD → NFC 표시(미세 점선 밑줄) · 클립보드 NFD 감지 및 원클릭 변환",
+      "home.nfd.cap": "WinUI 3 폰트 렌더링 탭 — 투명 NFD → NFC 렌더링 · 실시간 쌍방 NFC↔NFD 테스트 및 클립보드 NFD 감지",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "페이지별 안내",
@@ -96,8 +96,8 @@
       "feat.ui.zoom": "🔍 클릭 시 1:1 원본 픽셀 확대 (다크/라이트 연동)",
       "feat.ui.capKo": "한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 토글, 라이트·다크 동시 FreeType 미리보기, 프리셋 제어",
       "feat.ui.capEn": "English UI · Rendering &amp; Preview — 재시작 없는 언어 전환과 실시간 FreeType 미리보기",
-      "feat.ui.capNfdKo": "한국어 UI · NFD → NFC 투명 렌더링 — 원본 NFD 미세 점선 밑줄 비교 미리보기 및 클립보드 NFD 감지",
-      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — NFD micro-dotted underline preview &amp; clipboard NFD detection",
+      "feat.ui.capNfdKo": "한국어 UI · NFD → NFC 투명 렌더링 — 실시간 쌍방 NFC↔NFD 편집 테스트 및 클립보드 NFD 감지",
+      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — live bidirectional NFC↔NFD editor &amp; clipboard NFD detection",
       "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 연결형 3탭, 누락 영역 보완 폰트, 인앱 복사·붙여넣기, 순환 차단",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — 연결형 3탭, 다국어 누락 영역 보완, 등록(초록)/미등록·순환(붉은색) 표시",
       "feat.ui.capMacCharsKo": "한국어 UI · macOS 키 입력 (실험적) — 94종 ⌥/⌥+⇧ 단축키, 데드키 1타, 예외 앱",
@@ -186,8 +186,8 @@
       "feat.nfd.sub": "원본 파일명이나 앱 텍스트 데이터를 변경하지 않고 분리된 NFD 비영어권 문자열을 NFC 완성형처럼 자연스럽게 표시합니다.",
       "feat.nfd.c1.t": "원본 비변경 전 계층 NFC 렌더링",
       "feat.nfd.c1.d": "한글 자모(ㅎㅏㄴㄱㅡㄹ), 일본어 탁점·반탁점, 베트남어·유럽어·그리스어·키릴 NFD를 DirectWrite·Uniscribe·GDI·GDI+에서 투명 조합합니다.",
-      "feat.nfd.c2.t": "미세 점선 밑줄 원본 구분 (기본 켜짐)",
-      "feat.nfd.c2.d": "원본이 NFD인 글자 아래에만 글자색을 따르는 1px(HiDPI 2px) 미세 점선을 그려 순정 NFC와 자연스럽게 구분합니다(<code>nfc</code>/<code>off</code> 전환 가능).",
+      "feat.nfd.c2.t": "터미널(WT · conhost) NFD 캐럿·편집 보정",
+      "feat.nfd.c2.d": "Windows Terminal의 PowerShell·Git Bash 및 <code>conhost</code>에서 NFD 입력·붙여넣기·편집 시 발생하는 캐럿 이탈과 자모 깨짐을 방지합니다.",
       "feat.nfd.c3.t": "클립보드 NFD 감지 &amp; 원클릭 변환",
       "feat.nfd.c3.d": "NFD 텍스트 복사 시 트레이 알림 클릭 한 번으로 NFC 변환(기본값)하거나 즉시 자동 변환할 수 있습니다. 탐색기 파일 복사(<code>CF_HDROP</code>)는 안전하게 제외합니다.",
 
@@ -391,8 +391,8 @@
       "faq.q8.a": "네. 7-bit ASCII는 원본 <code>Terminal</code> 비트맵을 유지하고, 한글·CJK·박스 드로잉·컬러 이모지만 FreeType 폴백으로 콘솔 셀에 맞춰 합성합니다.",
       "faq.q9.q": "Windows 11 ARM64에서도 동작하나요?",
       "faq.q9.a": "ARM64 인라인 훅을 포함해 CI에서 자동 빌드·배포되지만, <strong>실기기 검증은 진행 중</strong>입니다. 테스트 피드백을 환영합니다.",
-      "faq.q9b.q": "NFD → NFC 투명 렌더링과 미세 점선 밑줄, 클립보드 감지는 어떻게 동작하나요?",
-      "faq.q9b.a": "한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 문서 수정 없이 DirectWrite·Uniscribe·GDI·GDI+에서 NFC로 렌더링합니다. 원본이 NFD인 글자 아래에만 글자색을 따르는 1px 미세 점선이 표시되며(기본 켜짐, 설정 <strong>렌더링</strong> 탭에서 변경 가능), NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 클립보드 알림(기본 켜짐·파일 복사 <code>CF_HDROP</code> 제외)을 제공합니다.",
+      "faq.q9b.q": "NFD → NFC 투명 렌더링과 클립보드 감지는 어떻게 동작하나요?",
+      "faq.q9b.a": "한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 문서 수정 없이 DirectWrite·Uniscribe·GDI·GDI+ 및 터미널(Windows Terminal PowerShell·Git Bash, <code>conhost</code>)에서 자연스럽게 NFC로 렌더링합니다(기본 켜짐, 설정 <strong>폰트 렌더링</strong> 탭에서 변경 가능). 또한 NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 클립보드 알림(기본 켜짐·파일 복사 <code>CF_HDROP</code> 제외)과 실시간 NFC↔NFD 쌍방 편집 테스트를 제공합니다.",
       "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
       "faq.cat3.title": "성능 · 문제 해결 · 완전 복구",
       "faq.q10.q": "CPU와 메모리 사용량은?",
@@ -461,9 +461,9 @@
       "home.proof.c6.cap": "WinUI 3 Subword Nav &amp; Delete — ←/→/BS/Del, UIA fallback, test box &amp; anti-cheat unhook",
       "home.nfd.b": "NEW IN v2.15 · TRANSPARENT NFD → NFC",
       "home.nfd.t": "Display Decomposed NFD Text as NFC Without Mutating Data",
-      "home.nfd.d": "Transparently renders decomposed Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, and European NFD text as composed NFC across DirectWrite, Uniscribe, GDI, and GDI+ without altering filenames or buffers. Highlights NFD-origin glyphs with a subtle micro-dotted underline (default ON) and offers one-click clipboard NFD conversion (ignoring file copies).",
+      "home.nfd.d": "Transparently renders decomposed Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, and European NFD text as composed NFC across DirectWrite, Uniscribe, GDI, GDI+, and terminals (Windows Terminal PowerShell/Git Bash, conhost) without altering filenames or buffers, alongside a live NFC↔NFD editor and one-click clipboard conversion (ignoring file copies).",
       "home.nfd.cta": "Explore NFD → NFC →",
-      "home.nfd.cap": "WinUI 3 Rendering Tab — Transparent NFD → NFC (micro-dotted underline) &amp; clipboard NFD detection",
+      "home.nfd.cap": "WinUI 3 Font Rendering Tab — Transparent NFD → NFC · live bidirectional NFC↔NFD test &amp; clipboard NFD detection",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "Explore by Topic",
@@ -498,8 +498,8 @@
       "feat.ui.zoom": "🔍 Click image for 1:1 pixels (syncs with site theme)",
       "feat.ui.capKo": "Korean UI · Rendering &amp; Preview — titlebar toggle, dual Light/Dark FreeType preview &amp; presets",
       "feat.ui.capEn": "English UI · Rendering &amp; Preview — instant language switching and live FreeType preview",
-      "feat.ui.capNfdKo": "Korean UI · Transparent NFD → NFC — micro-dotted underline preview &amp; clipboard NFD detection",
-      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — micro-dotted underline preview &amp; clipboard NFD detection",
+      "feat.ui.capNfdKo": "Korean UI · Transparent NFD → NFC — live bidirectional NFC↔NFD editor &amp; clipboard NFD detection",
+      "feat.ui.capNfdEn": "English UI · Transparent NFD → NFC — live bidirectional NFC↔NFD editor &amp; clipboard NFD detection",
       "feat.ui.capFontSubKo": "Korean UI · Font Substitution — connected 3 tabs, missing-region fallbacks, in-app copy/paste &amp; loop guard",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — connected 3 tabs, missing-region pickers &amp; green/red status",
       "feat.ui.capMacCharsKo": "Korean UI · macOS Shortcuts (Exp) — 94 ⌥/⌥+⇧ toggles, 1-tap dead keys &amp; excluded apps",
@@ -588,8 +588,8 @@
       "feat.nfd.sub": "Displays decomposed non-English NFD strings as composed NFC cleanly without mutating filenames or document buffers.",
       "feat.nfd.c1.t": "Non-Destructive Full-Stack NFC Display",
       "feat.nfd.c1.d": "Transparently composes Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese, European, Greek, and Cyrillic NFD across DirectWrite, Uniscribe, GDI, and GDI+.",
-      "feat.nfd.c2.t": "Micro-Dotted Underline Indicator (Default ON)",
-      "feat.nfd.c2.d": "Draws a subtle 1px (2px HiDPI) text-colored dotted underline beneath NFD-origin glyphs only, distinguishing them from native NFC (switchable to <code>nfc</code>/<code>off</code>).",
+      "feat.nfd.c2.t": "Terminal (WT &amp; conhost) NFD Caret &amp; Editing Fix",
+      "feat.nfd.c2.d": "Prevents caret drift and syllable corruption when pasting or editing NFD text in Windows Terminal (PowerShell &amp; Git Bash) and <code>conhost</code>.",
       "feat.nfd.c3.t": "Clipboard NFD Detection &amp; One-Click Convert",
       "feat.nfd.c3.d": "Alerts on copied NFD text so you can convert to NFC with one click (default) or auto-convert immediately. Explorer file copies (<code>CF_HDROP</code>) are strictly ignored.",
 
@@ -793,8 +793,8 @@
       "faq.q8.a": "Yes. 7-bit ASCII stays native <code>Terminal</code> bitmap while CJK, box-drawing, and color emoji composite via FreeType fitted to each cell.",
       "faq.q9.q": "Does it run on Windows 11 ARM64?",
       "faq.q9.a": "CI builds native <code>ARM64</code> inline-hook packages, but <strong>physical ARM64 verification is still pending</strong>. Field reports are welcome.",
-      "faq.q9b.q": "How does Transparent NFD → NFC rendering, micro-dotted underline, and clipboard detection work?",
-      "faq.q9b.a": "Decomposed NFD text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European combining marks) renders visually as composed NFC across DirectWrite, Uniscribe, GDI, and GDI+ without altering filenames or text buffers. A subtle 1px text-colored dotted underline appears only under NFD-origin glyphs (default ON, configurable in <strong>Settings → Rendering</strong>), alongside one-click clipboard NFD conversion alerts (default ON, strictly ignoring <code>CF_HDROP</code> file copies).",
+      "faq.q9b.q": "How does Transparent NFD → NFC rendering and clipboard detection work?",
+      "faq.q9b.a": "Decomposed NFD text (Hangul Jamo, Japanese Kana dakuten/handakuten, Vietnamese/European combining marks) renders visually as composed NFC across DirectWrite, Uniscribe, GDI, GDI+, and terminals (Windows Terminal PowerShell/Git Bash, <code>conhost</code>) without altering filenames or text buffers (default ON, configurable in <strong>Settings → Font Rendering</strong>), alongside a live NFC↔NFD editor and one-click clipboard NFD conversion alerts (default ON, strictly ignoring <code>CF_HDROP</code> file copies).",
       "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
       "faq.cat3.title": "Performance, Troubleshooting &amp; Removal",
       "faq.q10.q": "How much CPU and RAM does saeot use?",

@@ -2715,75 +2715,6 @@ static bool RenderGdiTextCore_Impl(
     const GOFFSET* pGoffset,
     const INT* lpOrigAdv = nullptr);
 
-// ============================================================================
-// GDI/Uniscribe NFD -> NFC Glyph-Run Ring Cache (for 1px micro-dotted marker)
-// ============================================================================
-struct NfdGdiGlyphRunEntry {
-    HFONT                hFont = nullptr;
-    std::vector<WORD>    glyphs;
-    std::vector<uint8_t> isNfd;
-};
-
-static constexpr size_t    kNfdGdiRingCap = 256u;
-static std::atomic<bool>   g_anyGdiNfdRunRecorded{ false };
-static std::mutex          g_gdiNfdRingMutex;
-static NfdGdiGlyphRunEntry g_gdiNfdRing[kNfdGdiRingCap];
-static size_t              g_gdiNfdRingHead = 0u;
-
-static void RecordGdiNfdGlyphRun(
-    HFONT hFont,
-    const WORD* glyphs,
-    int count,
-    const std::vector<uint8_t>& isNfd)
-{
-    if (!glyphs || count <= 0 || count > 4096 || isNfd.size() != static_cast<size_t>(count)) return;
-    bool anyNfd = false;
-    for (uint8_t v : isNfd) {
-        if (v != 0u) { anyNfd = true; break; }
-    }
-    if (!anyNfd) return;
-    std::lock_guard<std::mutex> lock(g_gdiNfdRingMutex);
-    auto& slot = g_gdiNfdRing[g_gdiNfdRingHead];
-    slot.hFont = hFont;
-    slot.glyphs.assign(glyphs, glyphs + count);
-    slot.isNfd = isNfd;
-    g_gdiNfdRingHead = (g_gdiNfdRingHead + 1u) % kNfdGdiRingCap;
-    g_anyGdiNfdRunRecorded.store(true, std::memory_order_release);
-}
-
-static bool LookupGdiNfdGlyphRun(
-    HFONT hFont,
-    const WORD* glyphs,
-    UINT count,
-    std::vector<uint8_t>& outIsNfd)
-{
-    if (!g_anyGdiNfdRunRecorded.load(std::memory_order_acquire)) return false;
-    if (!glyphs || count == 0u || count > 4096u) return false;
-    std::lock_guard<std::mutex> lock(g_gdiNfdRingMutex);
-    for (size_t step = 0u; step < kNfdGdiRingCap; ++step) {
-        const size_t idx = (g_gdiNfdRingHead + kNfdGdiRingCap - 1u - step) % kNfdGdiRingCap;
-        const auto& e = g_gdiNfdRing[idx];
-        if (e.hFont != nullptr && hFont != nullptr && e.hFont != hFont) continue;
-        if (e.glyphs.size() < count) continue;
-        if (count == 1u && e.glyphs.size() != 1u) continue;
-        const size_t maxOff = e.glyphs.size() - count;
-        for (size_t off = 0u; off <= maxOff; ++off) {
-            if (std::memcmp(e.glyphs.data() + off, glyphs, static_cast<size_t>(count) * sizeof(WORD)) == 0) {
-                bool anyNfd = false;
-                for (UINT k = 0u; k < count; ++k) {
-                    if (e.isNfd[off + k] != 0u) { anyNfd = true; break; }
-                }
-                if (anyNfd) {
-                    outIsNfd.assign(e.isNfd.begin() + static_cast<ptrdiff_t>(off),
-                                    e.isNfd.begin() + static_cast<ptrdiff_t>(off + count));
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
 static bool RenderGdiTextCore_Impl(
     HDC hdc,
     int x,
@@ -2976,16 +2907,12 @@ static bool RenderGdiTextCore_Impl(
         uint32_t effSynth = 0;
         float posX = 0.0f;
         float posY = 0.0f;
-        float cellAdvPx = 0.0f;
-        bool  isNfdOrigin = false;
     };
 
     // Transparent NFD -> NFC composition for GDI UTF-16 text (including conhost.exe plain-text runs!)
-    // and glyph-index lookup for Uniscribe runs.
     const SaeotNfdRenderMode nfdMode = state.GetNfdRenderMode();
     NfdComposeResult gdiNfdRes{};
     std::vector<INT> gdiNfdCollapsedDx;
-    std::vector<uint8_t> gdiNfdGlyphMask;
     if (nfdMode != kNfdRenderOff && !isGlyphIndex && lpString && c >= 2u && c <= 16384u &&
         MightContainNfdSequence(lpString, c))
     {
@@ -3031,14 +2958,7 @@ static bool RenderGdiTextCore_Impl(
             }
             lpString = gdiNfdRes.nfcText.data();
             c = static_cast<UINT>(nfcLen);
-            if (nfdMode == kNfdRenderNfcDotted) {
-                gdiNfdGlyphMask = gdiNfdRes.nfcWasComposedFromNfd;
-            }
         }
-    } else if (nfdMode == kNfdRenderNfcDotted && isGlyphIndex && !isSingleGlyphAlphaMask &&
-               lpString && c > 0u && c <= 4096u && g_anyGdiNfdRunRecorded.load(std::memory_order_acquire))
-    {
-        LookupGdiNfdGlyphRun(fontInfo.hFont, reinterpret_cast<const WORD*>(lpString), c, gdiNfdGlyphMask);
     }
 
     struct RasterAsciiSpan {
@@ -3764,26 +3684,8 @@ static bool RenderGdiTextCore_Impl(
             }
         }
 
-        const bool glyphIsNfd = (i < gdiNfdGlyphMask.size() && gdiNfdGlyphMask[i] != 0u);
-        float glyphStepX = 0.0f;
-        if (lpDx) {
-            if (isPdy) {
-                glyphStepX = static_cast<float>(lpDx[i * 2]) * scaleX + static_cast<float>(lpDx[i * 2 + 1]) * shearM21;
-                if (consumedSurrogate && (i + 1) < c) {
-                    glyphStepX += static_cast<float>(lpDx[(i + 1) * 2]) * scaleX + static_cast<float>(lpDx[(i + 1) * 2 + 1]) * shearM21;
-                }
-            } else {
-                glyphStepX = static_cast<float>(lpDx[i]) * scaleX;
-                if (consumedSurrogate && (i + 1) < c) {
-                    glyphStepX += static_cast<float>(lpDx[i + 1]) * scaleX;
-                }
-            }
-        } else if (cg) {
-            glyphStepX = static_cast<float>(cg->advanceX26_6) / 64.0f + charExtraPx;
-        }
-
         if (cg) {
-            glyphs.push_back({cg, activeFace, gidx, effSynth, drawX, drawY, glyphStepX, glyphIsNfd});
+            glyphs.push_back({cg, activeFace, gidx, effSynth, drawX, drawY});
         }
 
         if (lpDx) {
@@ -3839,10 +3741,6 @@ static bool RenderGdiTextCore_Impl(
     int32_t minY = static_cast<int32_t>(std::floor(baselineY - scaledAscent)) - 2;
     int32_t maxY = static_cast<int32_t>(std::ceil(baselineY + scaledDescent)) + 2;
 
-    const SaeotNfdIndicatorConfig gdiNfdIndCfg = state.GetNfdIndicatorConfig();
-    const uint8_t gdiTextAlpha = GetActiveGdiTextAlpha();
-    const uint8_t gdiEffNfdAlpha = ComputeNfdIndicatorEffectiveAlpha(gdiNfdIndCfg, gdiTextAlpha);
-    bool hasGdiNfdMarkers = false;
     for (const auto& pg : glyphs) {
         int32_t gx0 = static_cast<int32_t>(std::floor(startX + pg.posX)) + pg.glyph->bearingX;
         int32_t gy0 = (useSubpixelY
@@ -3852,20 +3750,6 @@ static bool RenderGdiTextCore_Impl(
         minY = std::min(minY, gy0);
         maxX = std::max(maxX, gx0 + pg.glyph->width);
         maxY = std::max(maxY, gy0 + pg.glyph->height);
-        if (pg.isNfdOrigin && gdiEffNfdAlpha > 0u) {
-            const int32_t cLeft  = static_cast<int32_t>(std::lround(startX + pg.posX));
-            const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f))));
-            const int32_t cTop   = static_cast<int32_t>(std::floor(baselineY + pg.posY - scaledAscent));
-            const int32_t cBot   = static_cast<int32_t>(std::ceil(baselineY + pg.posY + scaledDescent));
-            const NfdIndicatorBounds ib = ComputeNfdIndicatorCellBounds(gdiNfdIndCfg, cLeft, cTop, cRight, cBot);
-            if (ib.right > ib.left && ib.bottom > ib.top) {
-                minX = std::min(minX, ib.left);
-                maxX = std::max(maxX, ib.right);
-                minY = std::min(minY, ib.top);
-                maxY = std::max(maxY, ib.bottom);
-                hasGdiNfdMarkers = true;
-            }
-        }
     }
 
     RECT pageRect{};
@@ -4258,51 +4142,6 @@ static bool RenderGdiTextCore_Impl(
                     dstPx[3] = 0;
                 }
             }
-        }
-    }
-
-    // Configurable micro-dotted NFD origin indicator (Line H/V or Box) in GDI/Uniscribe/GDI+:
-    // Clamps character box cleanly inside ETO_CLIPPED bounds so tight 1-line controls never clip it!
-    if (hasGdiNfdMarkers && gdiEffNfdAlpha > 0u) {
-        const int32_t absClipTop = drawRect.top + clipMinY;
-        const int32_t absClipBot = drawRect.top + clipMaxY;
-        const int32_t dotPx = static_cast<int32_t>(gdiNfdIndCfg.dotSizePx);
-        for (size_t gi = 0u; gi < glyphs.size(); ++gi) {
-            const auto& pg = glyphs[gi];
-            if (!pg.isNfdOrigin) continue;
-            if (pg.cellAdvPx <= 0.01f && gi > 0u && glyphs[gi - 1u].isNfdOrigin) continue;
-            const int32_t cLeft  = static_cast<int32_t>(std::lround(startX + pg.posX));
-            const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(startX + pg.posX + std::max(pg.cellAdvPx, 2.0f))));
-            int32_t cTop = static_cast<int32_t>(std::floor(baselineY + pg.posY - scaledAscent));
-            int32_t cBot = static_cast<int32_t>(std::ceil(baselineY + pg.posY + scaledDescent));
-            if (absClipBot > absClipTop + dotPx) {
-                cTop = std::max(cTop, absClipTop);
-                cBot = std::min(cBot, absClipBot);
-                if (cBot < cTop + dotPx) cBot = std::min(absClipBot, cTop + dotPx);
-            }
-            ForEachNfdIndicatorRect(gdiNfdIndCfg, cLeft, cTop, cRight, cBot,
-                [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
-                    for (int32_t absY = ry0; absY < ry1; ++absY) {
-                        const int32_t dy = absY - drawRect.top;
-                        if (dy < clipMinY || dy >= clipMaxY) continue;
-                        uint8_t* dstRow = dibBits + static_cast<size_t>(dy) * static_cast<size_t>(stride);
-                        for (int32_t absX = rx0; absX < rx1; ++absX) {
-                            const int32_t dx = absX - drawRect.left;
-                            if (dx < clipMinX || dx >= clipMaxX) continue;
-                            uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
-                            const bool pixelUsePremul = isPremulArgbSurface &&
-                                (dstPx[0] <= dstPx[3] && dstPx[1] <= dstPx[3] && dstPx[2] <= dstPx[3]);
-                            if (pixelUsePremul) {
-                                BlendNfdIndicatorPixelPremulBGRA(dstPx, fgR, fgG, fgB, gdiEffNfdAlpha);
-                            } else {
-                                BlendNfdIndicatorPixelOpaqueBGRA(dstPx, fgR, fgG, fgB, gdiEffNfdAlpha);
-                            }
-                            if (preserveZeroAlphaXrgb) {
-                                dstPx[3] = 0;
-                            }
-                        }
-                    }
-                });
         }
     }
 
@@ -5157,18 +4996,6 @@ static HRESULT WINAPI Hook_ScriptShape(
                                 pwLogClust[i] = tmpLogClust[nfdRes.origToNfcIdx[static_cast<size_t>(i)]];
                             }
                         }
-                        if (nfdMode == kNfdRenderNfcDotted) {
-                            std::vector<uint8_t> glyphIsNfd(static_cast<size_t>(*pcGlyphs), 0u);
-                            for (int ej = 0; ej < nfcLen; ++ej) {
-                                if (nfdRes.nfcWasComposedFromNfd[static_cast<size_t>(ej)] == 0u) continue;
-                                const WORD g = tmpLogClust[static_cast<size_t>(ej)];
-                                if (g < static_cast<WORD>(*pcGlyphs)) {
-                                    glyphIsNfd[g] = 1u;
-                                }
-                            }
-                            HFONT hF = hdc ? static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT)) : nullptr;
-                            RecordGdiNfdGlyphRun(hF, pwOutGlyphs, *pcGlyphs, glyphIsNfd);
-                        }
                         return hrNfd;
                     }
                 }
@@ -5402,18 +5229,6 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
                             const uint32_t ej = nfdRes.origToNfcIdx[static_cast<size_t>(i)];
                             if (pwLogClust) pwLogClust[i] = tmpLogClust[ej];
                             if (pCharProps) pCharProps[i] = tmpCharProps[ej];
-                        }
-                        if (nfdMode == kNfdRenderNfcDotted) {
-                            std::vector<uint8_t> glyphIsNfd(static_cast<size_t>(*pcGlyphs), 0u);
-                            for (int ej = 0; ej < nfcLen; ++ej) {
-                                if (nfdRes.nfcWasComposedFromNfd[static_cast<size_t>(ej)] == 0u) continue;
-                                const WORD g = tmpLogClust[static_cast<size_t>(ej)];
-                                if (g < static_cast<WORD>(*pcGlyphs)) {
-                                    glyphIsNfd[g] = 1u;
-                                }
-                            }
-                            HFONT hF = hdc ? static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT)) : nullptr;
-                            RecordGdiNfdGlyphRun(hF, pwOutGlyphs, *pcGlyphs, glyphIsNfd);
                         }
                         return hrNfd;
                     }

@@ -366,16 +366,6 @@ static bool WriteConfigSingleFile(
             std::wstring clipNfdKey = ClipboardNfdModeToKey(general->clipboardNfdMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ClipboardNfdMode",
                 clipNfdKey.c_str(), targetPath.c_str()) != FALSE);
-            const SaeotNfdIndicatorConfig ind = ClampNfdIndicatorConfig(general->nfdIndicator);
-            const std::wstring indStyleKey = NfdIndicatorStyleToKey(ind.style);
-            const std::wstring indOrientKey = NfdLineOrientationToKey(ind.orientation);
-            ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", indStyleKey.c_str(), targetPath.c_str()) != FALSE);
-            ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", indOrientKey.c_str(), targetPath.c_str()) != FALSE);
-            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorHorzPos", ind.horzPosPct, targetPath);
-            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorVertPos", ind.vertPosPct, targetPath);
-            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorDotSize", ind.dotSizePx, targetPath);
-            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorAlpha", ind.alpha, targetPath);
-            ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorInheritAlpha", ind.inheritAlpha ? 1u : 0u, targetPath);
         }
 
         ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, targetPath);
@@ -444,9 +434,8 @@ bool LoadConfigFromIni(
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
         outGeneral->updateChannel     = kUpdateChannelRelease;
         outGeneral->autoGdiScaling    = true;
-        outGeneral->nfdRenderMode     = kNfdRenderNfcDotted;
+        outGeneral->nfdRenderMode     = kNfdRenderNfcOnly;
         outGeneral->clipboardNfdMode  = kClipboardNfdNotify;
-        outGeneral->nfdIndicator      = SaeotNfdIndicatorConfig{};
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
         outGeneral->diagSideBySide    = false;
     }
@@ -485,8 +474,8 @@ bool LoadConfigFromIni(
         }
         outGeneral->autoGdiScaling = (GetPrivateProfileIntW(L"Rendering", L"AutoGdiScaling", 1, iniPath.c_str()) != 0);
         wchar_t nfdBuf[64]{};
-        GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc_dotted", nfdBuf, 64, iniPath.c_str());
-        SaeotNfdRenderMode parsedNfd = kNfdRenderNfcDotted;
+        GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc", nfdBuf, 64, iniPath.c_str());
+        SaeotNfdRenderMode parsedNfd = kNfdRenderNfcOnly;
         if (ParseNfdRenderMode(nfdBuf, parsedNfd)) {
             outGeneral->nfdRenderMode = parsedNfd;
         }
@@ -496,19 +485,6 @@ bool LoadConfigFromIni(
         if (ParseClipboardNfdMode(clipNfdBuf, parsedClipNfd)) {
             outGeneral->clipboardNfdMode = parsedClipNfd;
         }
-        SaeotNfdIndicatorConfig ind{};
-        wchar_t indStyleBuf[64]{};
-        GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", L"line", indStyleBuf, 64, iniPath.c_str());
-        ParseNfdIndicatorStyle(indStyleBuf, ind.style);
-        wchar_t indOrientBuf[64]{};
-        GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", L"horizontal", indOrientBuf, 64, iniPath.c_str());
-        ParseNfdLineOrientation(indOrientBuf, ind.orientation);
-        ind.horzPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorHorzPos", 100, iniPath.c_str())));
-        ind.vertPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorVertPos", 0, iniPath.c_str())));
-        ind.dotSizePx    = static_cast<uint8_t>(std::clamp<UINT>(GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorDotSize", 1, iniPath.c_str()), 1u, 6u));
-        ind.alpha        = static_cast<uint8_t>(std::min<UINT>(255u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorAlpha", 180, iniPath.c_str())));
-        ind.inheritAlpha = (GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorInheritAlpha", 1, iniPath.c_str()) != 0);
-        outGeneral->nfdIndicator = ClampNfdIndicatorConfig(ind);
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kDefaultPreset, iniPath.c_str());
@@ -664,31 +640,20 @@ bool ParseNfdRenderMode(const std::wstring& raw, SaeotNfdRenderMode& outMode) {
         outMode = kNfdRenderOff;
         return true;
     }
-    if (s == L"nfc" || s == L"nfc_only" || s == L"plain" || s == L"1") {
+    if (s == L"nfc" || s == L"nfc_only" || s == L"plain" || s == L"on" || s == L"default" || s == L"1" ||
+        s == L"nfc_dotted" || s == L"dotted" || s == L"underline" || s == L"2") {
         outMode = kNfdRenderNfcOnly;
-        return true;
-    }
-    if (s == L"nfc_dotted" || s == L"dotted" || s == L"underline" || s == L"on" || s == L"default" || s == L"2") {
-        outMode = kNfdRenderNfcDotted;
         return true;
     }
     return false;
 }
 
 std::wstring NfdRenderModeToKey(SaeotNfdRenderMode mode) {
-    switch (mode) {
-        case kNfdRenderOff:     return L"off";
-        case kNfdRenderNfcOnly: return L"nfc";
-        default:                return L"nfc_dotted";
-    }
+    return (mode == kNfdRenderOff) ? L"off" : L"nfc";
 }
 
 std::wstring NfdRenderModeToName(SaeotNfdRenderMode mode) {
-    switch (mode) {
-        case kNfdRenderOff:     return i18n::Tr("nfd.render.off");
-        case kNfdRenderNfcOnly: return i18n::Tr("nfd.render.nfc_only");
-        default:                return i18n::Tr("nfd.render.nfc_dotted");
-    }
+    return (mode == kNfdRenderOff) ? i18n::Tr("nfd.render.off") : i18n::Tr("nfd.render.nfc_only");
 }
 
 bool SaveNfdRenderModeToIni(SaeotNfdRenderMode mode) {
@@ -707,12 +672,12 @@ SaeotNfdRenderMode LoadNfdRenderModeFromIni() {
     ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return kNfdRenderNfcDotted;
+        return kNfdRenderNfcOnly;
     }
     wchar_t buf[64]{};
-    GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc_dotted", buf, 64, path.c_str());
-    SaeotNfdRenderMode parsed = kNfdRenderNfcDotted;
-    return ParseNfdRenderMode(buf, parsed) ? parsed : kNfdRenderNfcDotted;
+    GetPrivateProfileStringW(L"Rendering", L"NfdRenderMode", L"nfc", buf, 64, path.c_str());
+    SaeotNfdRenderMode parsed = kNfdRenderNfcOnly;
+    return ParseNfdRenderMode(buf, parsed) ? parsed : kNfdRenderNfcOnly;
 }
 
 bool ParseClipboardNfdMode(const std::wstring& raw, SaeotClipboardNfdMode& outMode) {
@@ -774,91 +739,6 @@ SaeotClipboardNfdMode LoadClipboardNfdModeFromIni() {
     GetPrivateProfileStringW(L"Rendering", L"ClipboardNfdMode", L"notify", buf, 64, path.c_str());
     SaeotClipboardNfdMode parsed = kClipboardNfdNotify;
     return ParseClipboardNfdMode(buf, parsed) ? parsed : kClipboardNfdNotify;
-}
-
-bool ParseNfdIndicatorStyle(const std::wstring& raw, SaeotNfdIndicatorStyle& outStyle) {
-    std::wstring s;
-    s.reserve(raw.size());
-    for (wchar_t ch : raw) {
-        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
-    }
-    if (s == L"line" || s == L"0" || s == L"underline") {
-        outStyle = kNfdIndicatorLine;
-        return true;
-    }
-    if (s == L"box" || s == L"rect" || s == L"frame" || s == L"1") {
-        outStyle = kNfdIndicatorBox;
-        return true;
-    }
-    return false;
-}
-
-std::wstring NfdIndicatorStyleToKey(SaeotNfdIndicatorStyle style) {
-    return (style == kNfdIndicatorBox) ? L"box" : L"line";
-}
-
-bool ParseNfdLineOrientation(const std::wstring& raw, SaeotNfdLineOrientation& outOrient) {
-    std::wstring s;
-    s.reserve(raw.size());
-    for (wchar_t ch : raw) {
-        if (!std::iswspace(ch)) s.push_back(static_cast<wchar_t>(std::towlower(ch)));
-    }
-    if (s == L"horizontal" || s == L"horz" || s == L"h" || s == L"0") {
-        outOrient = kNfdLineHorizontal;
-        return true;
-    }
-    if (s == L"vertical" || s == L"vert" || s == L"v" || s == L"1") {
-        outOrient = kNfdLineVertical;
-        return true;
-    }
-    return false;
-}
-
-std::wstring NfdLineOrientationToKey(SaeotNfdLineOrientation orient) {
-    return (orient == kNfdLineVertical) ? L"vertical" : L"horizontal";
-}
-
-bool SaveNfdIndicatorConfigToIni(const SaeotNfdIndicatorConfig& raw) {
-    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
-    const SaeotNfdIndicatorConfig c = ClampNfdIndicatorConfig(raw);
-    const std::wstring styleKey  = NfdIndicatorStyleToKey(c.style);
-    const std::wstring orientKey = NfdLineOrientationToKey(c.orientation);
-    auto writeOne = [&](const std::wstring& p) -> bool {
-        bool ok = true;
-        ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", styleKey.c_str(), p.c_str()) != FALSE);
-        ok &= (WritePrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", orientKey.c_str(), p.c_str()) != FALSE);
-        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorHorzPos", c.horzPosPct, p);
-        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorVertPos", c.vertPosPct, p);
-        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorDotSize", c.dotSizePx, p);
-        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorAlpha", c.alpha, p);
-        ok &= WriteIniUInt(L"Rendering", L"NfdIndicatorInheritAlpha", c.inheritAlpha ? 1u : 0u, p);
-        FlushWin32IniCache(p);
-        return ok;
-    };
-    const bool ok1 = writeOne(GetUserConfigPath());
-    const bool ok2 = writeOne(GetSystemConfigPath());
-    return ok1 || ok2;
-}
-
-SaeotNfdIndicatorConfig LoadNfdIndicatorConfigFromIni() {
-    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
-    const std::wstring path = GetDefaultConfigPath();
-    SaeotNfdIndicatorConfig ind{};
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return ind;
-    }
-    wchar_t styleBuf[64]{};
-    GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorStyle", L"line", styleBuf, 64, path.c_str());
-    ParseNfdIndicatorStyle(styleBuf, ind.style);
-    wchar_t orientBuf[64]{};
-    GetPrivateProfileStringW(L"Rendering", L"NfdIndicatorOrientation", L"horizontal", orientBuf, 64, path.c_str());
-    ParseNfdLineOrientation(orientBuf, ind.orientation);
-    ind.horzPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorHorzPos", 100, path.c_str())));
-    ind.vertPosPct   = static_cast<uint8_t>(std::min<UINT>(100u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorVertPos", 0, path.c_str())));
-    ind.dotSizePx    = static_cast<uint8_t>(std::clamp<UINT>(GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorDotSize", 1, path.c_str()), 1u, 6u));
-    ind.alpha        = static_cast<uint8_t>(std::min<UINT>(255u, GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorAlpha", 180, path.c_str())));
-    ind.inheritAlpha = (GetPrivateProfileIntW(L"Rendering", L"NfdIndicatorInheritAlpha", 1, path.c_str()) != 0);
-    return ClampNfdIndicatorConfig(ind);
 }
 
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
@@ -1062,9 +942,8 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         // Reset Chromium rendering boost mode, AutoGdiScaling & NFD modes alongside font rendering defaults while preserving language/UI/channel/exclusions
         gen.chromiumBoostMode = kChromiumBoostOff;
         gen.autoGdiScaling    = true;
-        gen.nfdRenderMode     = kNfdRenderNfcDotted;
+        gen.nfdRenderMode     = kNfdRenderNfcOnly;
         gen.clipboardNfdMode  = kClipboardNfdNotify;
-        gen.nfdIndicator      = SaeotNfdIndicatorConfig{};
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;
@@ -1438,11 +1317,11 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"saeot_setup.exe",
         L"saeot_tests.exe",
         // Headless CLI, build tools, indexers & background workers (never need GUI font hooks -> saves massive RAM/CPU)
-        // Note: interactive powershell.exe is selectively gated in Console-Only Mode (PSReadLine 2.0.0 caret fix),
-        // while non-interactive powershell.exe scripts (-Command/-File/-EncodedCommand/-NonInteractive) stay excluded!
+        // Note: interactive powershell.exe & pwsh.exe are selectively gated in Console-Only Mode (PSReadLine caret parity),
+        // while non-interactive scripts (-Command/-File/-EncodedCommand/-NonInteractive) stay excluded!
         L"cmd.exe",
-        L"pwsh.exe",
         L"git.exe",
+        L"git-bash.exe",
         L"p4.exe",
         L"svn.exe",
         L"hg.exe",
@@ -1650,7 +1529,7 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
 
         // 4. Headless CLI, Build Tools & Background System Workers
         addGroup(BuiltInExclusionCategory::CliAndBackground, {
-            L"cmd.exe", L"pwsh.exe", L"git.exe", L"p4.exe", L"svn.exe",
+            L"cmd.exe", L"git.exe", L"git-bash.exe", L"p4.exe", L"svn.exe",
             L"hg.exe", L"ssh.exe", L"node.exe", L"python.exe", L"pythonw.exe",
             L"cl.exe", L"link.exe", L"lib.exe", L"ninja.exe", L"cmake.exe", L"msbuild.exe",
             L"mspdbsrv.exe", L"searchindexer.exe", L"searchprotocolhost.exe", L"searchfilterhost.exe",
@@ -1700,6 +1579,18 @@ bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcep
 
 bool IsWinPowerShellProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"powershell.exe";
+}
+
+bool IsPowerShellConsoleCompatProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"powershell.exe" || procNameLower == L"pwsh.exe";
+}
+
+bool IsWindowsTerminalProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"windowsterminal.exe";
+}
+
+bool IsCygwinMsysTerminalProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"mintty.exe";
 }
 
 bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept {

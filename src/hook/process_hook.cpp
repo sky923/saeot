@@ -203,6 +203,12 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     if (IsConsoleHostProcessName(baseLower)) {
         return false;
     }
+    // Never early-APC inject Cygwin/MSYS2 terminals (e.g. Git Bash mintty.exe):
+    // msys-2.0.dll runs a time-critical CSI 6n DSR handshake during /etc/profile -> git.exe startup;
+    // defer cleanly to saeot_svc post-settle injection so PTY echo/icanon never breaks!
+    if (IsCygwinMsysTerminalProcessName(baseLower)) {
+        return false;
+    }
     if (IsComSurrogateProcessName(baseLower) && !IsInteractiveUiComSurrogateCommandLine(cmdLine)) {
         return false;
     }
@@ -232,7 +238,7 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
         IsJavaConsoleLauncherProcessName(baseLower) &&
         IsInteractiveJavaUiCommandLine(cmdLine, exePath);
     const bool isInteractiveWinPs =
-        IsWinPowerShellProcessName(baseLower) &&
+        IsPowerShellConsoleCompatProcessName(baseLower) &&
         IsInteractiveWinPowerShellCommandLine(cmdLine);
     if (!pe.IsGuiSubsystem() && !isInteractiveJavaUi && !isInteractiveWinPs) {
         return false;

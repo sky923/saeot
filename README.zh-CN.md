@@ -59,7 +59,7 @@ flowchart LR
 |---|---|
 | **零依赖原生构建** | 支持 Windows 10 (1809+/22H2) 与 Windows 11（`x64` / `x86` / `ARM64`），静态 `/MT` CRT — **0 外部 DLL、0 系统文件修改**。 |
 | **全栈字体渲染** | 覆盖 GDI（支持 8K `16384×2048`）、Uniscribe、DirectWrite（`dwrite`/`DWriteCore`）、Direct2D、GDI+（`PARGB`）、Java Swing/JBR（`freetype.dll`）、可见 `conhost.exe`、交互式 MSI 与传统 Win32 标题栏。 |
-| **透明 NFD → NFC 与剪贴板检测** | 不修改原文本与文件名，透明将韩文字母、日文浊音/半浊音及越南/欧洲组合字符按 NFC 渲染；仅在 NFD 字符下显示 **微细点状下划线**（默认开启），并支持 **剪贴板 NFD 通知/转换**（默认通知，跳过 `CF_HDROP` 文件复制）。 |
+| **透明 NFD → NFC 与剪贴板检测** | 不修改原文本与文件名，透明将韩文字母、日文浊音/半浊音及越南/欧洲组合字符在 DirectWrite/Uniscribe/GDI/GDI+ 及终端（`wt.exe` PowerShell/Git Bash、`conhost`）中自然按 NFC 渲染，并提供实时 NFC↔NFD 双向测试与 **剪贴板 NFD 通知/转换**（跳过 `CF_HDROP` 文件复制）。 |
 | **三级全局字体替换** | 按 **自定义字体规则 > Windows UI（含字号）> 通用样式** 优先级作用于 Win32 与 WinUI 3/XAML，支持 `*` 替换角标、缺失字符区补全、应用内复制/粘贴与循环拦截。 |
 | **全彩 Emoji 与专属符号** | 支持 `COLRv1`/`sbix`/`CBDT` 全彩 Emoji（ZWJ、肤色、键帽）及运行期生效的 **Saeot Symbols**（``、`⌘⌥⌃⇧`、Nintendo、Tux），字体替换下完整保留。 |
 | **HiDPI 标题栏与 Shell 图标** | `100%–600%` DPI 与 11 种边框 0px 对齐、1:1 拖拽跟随，支持按图标尺寸自定义快捷方式箭头与 UAC 盾牌图标。 |
@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) 系统安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.15.0-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
+前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下载 `saeot-v2.17.1-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）运行安装。
 
 > [!NOTE]
 > **Windows 11 智能应用控制 (SAC):** 开启 SAC 时会拦截未签名程序（无“仍要运行”按钮）。请在 **Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置** 中设为 *关闭*（Defender 与 SmartScreen 保持启用）。详情见 [FAQ.md](FAQ.md)。
@@ -115,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 编译 Release + 生成安装包与 ZIP [普通用户]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 运行 269 项自动化测试 [普通用户]
+# 4. 运行 288 项自动化测试 [普通用户]
 .\dist\x64\saeot_tests.exe
 
 # 5. 注册自启动 / 完全卸载 [建议管理员]

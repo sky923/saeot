@@ -59,7 +59,7 @@ flowchart LR
 |---|---|
 | **Zero-Dependency Native Builds** | Windows 10 (1809+/22H2) & Windows 11 (`x64`, `x86`, `ARM64`), static `/MT` CRT — **0 external DLLs**, **0 OS file edits**. |
 | **Full-Stack Font Rendering** | GDI (up to 8K `16384×2048`), Uniscribe, DirectWrite (`dwrite`/`DWriteCore`), Direct2D, GDI+ (`PARGB`), Java Swing/JBR (`freetype.dll`), visible `conhost.exe`, interactive MSI dialogs, and legacy Win32 titlebars. |
-| **Transparent NFD → NFC & Clipboard** | Renders decomposed NFD scripts (Hangul Jamo, Japanese Kana, Vietnamese/European combining marks) as composed NFC without mutating text/paths, with subtle **micro-dotted underline** on NFD-origin glyphs (default ON) and **clipboard NFD detection/conversion** (default Notify, `CF_HDROP`-safe). |
+| **Transparent NFD → NFC & Clipboard** | Renders decomposed NFD scripts (Hangul Jamo, Japanese Kana, Vietnamese/European combining marks) as composed NFC across DirectWrite/Uniscribe/GDI/GDI+ and terminals (`wt.exe` PowerShell/Git Bash, `conhost`) without mutating text/paths, plus live NFC↔NFD editor & **clipboard NFD detection/conversion** (`CF_HDROP`-safe). |
 | **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with `*` replacement badges, missing-region fallbacks, in-app copy/paste, and cycle blocking. |
 | **Color Emoji & Platform Symbols** | `COLRv1`/`sbix`/`CBDT` color emoji (ZWJ, skin tones, keycaps) plus **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo, Tux) while active — preserved under Font Substitution. |
 | **HiDPI Titlebars & Shell Icons** | 0px DWM alignment (`100%–600%` DPI, 11 border styles), 1:1 drag tracking, animation-synced DWM handoff, and per-size shortcut arrow / UAC shield icon customization. |
@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.15.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.17.1-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
@@ -115,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release + installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run 269-item test suite [Standard user]
+# 4. Run 288-item test suite [Standard user]
 .\dist\x64\saeot_tests.exe
 
 # 5. Register auto-start / full uninstall [Administrator recommended]

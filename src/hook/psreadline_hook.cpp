@@ -2,30 +2,32 @@
 #include "hook_state.h"
 #include "saeot_hook_api.h"
 #include "../common/saeot_psreadline_compat.h"
+#include "../common/saeot_wt_nfd.h"
 
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <cwctype>
+#include <string>
 #include <vector>
 
 namespace saeot::hook {
 
 namespace {
 
-using FnSetConsoleCursorInfo      = BOOL(WINAPI*)(HANDLE, const CONSOLE_CURSOR_INFO*);
-using FnSetConsoleCursorPosition  = BOOL(WINAPI*)(HANDLE, COORD);
+using FnSetConsoleCursorInfo       = BOOL(WINAPI*)(HANDLE, const CONSOLE_CURSOR_INFO*);
+using FnSetConsoleCursorPosition   = BOOL(WINAPI*)(HANDLE, COORD);
 using FnGetConsoleScreenBufferInfo = BOOL(WINAPI*)(HANDLE, PCONSOLE_SCREEN_BUFFER_INFO);
-using FnWriteConsoleW             = BOOL(WINAPI*)(HANDLE, const VOID*, DWORD, LPDWORD, LPVOID);
-using FnWriteFile                 = BOOL(WINAPI*)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
-using FnK32GetMappedFileNameW     = DWORD(WINAPI*)(HANDLE, LPVOID, LPWSTR, DWORD);
+using FnWriteConsoleW              = BOOL(WINAPI*)(HANDLE, const VOID*, DWORD, LPDWORD, LPVOID);
+using FnWriteFile                  = BOOL(WINAPI*)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
+using FnK32GetMappedFileNameW      = DWORD(WINAPI*)(HANDLE, LPVOID, LPWSTR, DWORD);
 
-static void* g_tgtSetCursorInfo      = nullptr;
-static void* g_tgtSetCursorPos       = nullptr;
-static void* g_tgtGetCsbi            = nullptr;
-static void* g_tgtWriteConsoleW      = nullptr;
-static void* g_tgtWriteFile          = nullptr;
+static void* g_tgtSetCursorInfo = nullptr;
+static void* g_tgtSetCursorPos  = nullptr;
+static void* g_tgtGetCsbi       = nullptr;
+static void* g_tgtWriteConsoleW = nullptr;
+static void* g_tgtWriteFile     = nullptr;
 
 static FnSetConsoleCursorInfo       g_origSetCursorInfo = nullptr;
 static FnSetConsoleCursorPosition   g_origSetCursorPos  = nullptr;
@@ -34,24 +36,37 @@ static FnWriteConsoleW              g_origWriteConsoleW = nullptr;
 static FnWriteFile                  g_origWriteFile     = nullptr;
 
 static std::atomic<bool> g_psrlHooksInstalled{ false };
-// -1 = unknown/not yet mapped, 0 = safe/upgraded PSReadLine (no-op), 1 = buggy PSReadLine 2.0.0 confirmed
-static std::atomic<int>  g_buggyPsrl200State{ -1 };
+// -1 = unknown/not yet mapped, 0 = safe/upgraded PSReadLine (2.1+/2.4.5+), 1 = buggy PSReadLine 2.0.0 confirmed
+static std::atomic<int>       g_buggyPsrl200State{ -1 };
 static std::atomic<ULONGLONG> g_lastPsrlProbeTick{ 0 };
+
+// Windows Terminal ConPTY WriteFile NFD input hook state
+static void*            g_tgtWtWriteFile   = nullptr;
+static FnWriteFile      g_origWtWriteFile  = nullptr;
+static std::atomic<bool> g_wtNfdHookInstalled{ false };
 
 // Trivially-destructible synchronization & POD console state (zero static PE .tls / zero exit UAF)
 static SRWLOCK g_psrlStateLock = SRWLOCK_INIT;
+static constexpr size_t kPsrlRenderCap = 4096u;
 
 struct PsrlConsoleState {
-    HANDLE hOut                     = nullptr;
-    bool   inRenderPass             = false;
-    bool   hasPromptAnchor          = false;
-    COORD  promptAnchor             = { 0, 0 };
-    SHORT  anchorBufWidth           = 0;
-    bool   hasLastCursorAfterRender = false;
-    COORD  lastCursorAfterRender    = { 0, 0 };
-    bool   lastRemapActive          = false;
-    COORD  lastRemapReal            = { 0, 0 };
-    COORD  lastRemapBuggy           = { 0, 0 };
+    HANDLE  hOut                     = nullptr;
+    bool    inRenderPass             = false;
+    bool    hasPromptAnchor          = false;
+    COORD   promptAnchor             = { 0, 0 };
+    SHORT   anchorBufWidth           = 0;
+    bool    hasLastCursorAfterRender = false;
+    COORD   lastCursorAfterRender    = { 0, 0 };
+    bool    lastRemapActive          = false;
+    COORD   lastRemapReal            = { 0, 0 };
+    COORD   lastRemapBuggy           = { 0, 0 };
+    bool    wroteDuringPass          = false;
+    bool    curPassHasNfd            = false;
+    size_t  curPassLen               = 0;
+    wchar_t curPassBuf[kPsrlRenderCap]{};
+    bool    prevPassHasNfd           = false;
+    size_t  prevPassLen              = 0;
+    wchar_t prevPassBuf[kPsrlRenderCap]{};
 };
 static PsrlConsoleState g_psrlState{};
 
@@ -76,7 +91,7 @@ static int ScanMappedRegionForBuggyPsrl(const uint8_t* base, size_t size) noexce
 
 // Scans mapped memory once (lazily upon first PSReadLine render pass) for Microsoft.PowerShell.PSReadLine.dll
 // and verifies the exact 19-byte buggy IL sequence from Windows 11's built-in PSReadLine 2.0.0.
-// Automatically returns false (permanent no-op) if PSReadLine 2.1+/2.4.5+ is loaded!
+// Automatically returns false on fixed PSReadLine 2.1+/2.4.5+ (pwsh.exe).
 static bool IsBuggyPsReadLine200Loaded() noexcept {
     const int cached = g_buggyPsrl200State.load(std::memory_order_acquire);
     if (cached >= 0) return cached == 1;
@@ -144,17 +159,33 @@ static bool IsBuggyPsReadLine200Loaded() noexcept {
         return true;
     }
     if (foundPsrlDll) {
-        // Upgraded / patched PSReadLine detected -> permanently disable remapper!
         g_buggyPsrl200State.store(0, std::memory_order_release);
         return false;
     }
     return false;
 }
 
-static bool IsConsoleOutputHandle(HANDLE h) noexcept {
-    if (!h || h == INVALID_HANDLE_VALUE) return false;
-    DWORD mode = 0;
-    return GetConsoleMode(h, &mode) != FALSE;
+static bool IsPsrlNfdRemapActive() noexcept {
+    auto& st = GetHookState();
+    return st.IsPsReadLineCompatActive() && st.GetNfdRenderMode() != kNfdRenderOff;
+}
+
+static void AppendRenderChunkLocked(const wchar_t* wbuf, size_t wlen) noexcept {
+    if (!wbuf || wlen == 0u || g_psrlState.curPassLen >= kPsrlRenderCap) return;
+    std::wstring tmp;
+    AppendAnsiStrippedConsoleText(wbuf, wlen, tmp, kPsrlRenderCap - g_psrlState.curPassLen);
+    if (tmp.empty()) return;
+    const size_t avail = kPsrlRenderCap - g_psrlState.curPassLen;
+    const size_t copyN = std::min(tmp.size(), avail);
+    if (copyN > 0u) {
+        std::wmemcpy(g_psrlState.curPassBuf + g_psrlState.curPassLen, tmp.data(), copyN);
+        g_psrlState.curPassLen += copyN;
+        g_psrlState.wroteDuringPass = true;
+        if (!g_psrlState.curPassHasNfd &&
+            MightContainNfdSequence(g_psrlState.curPassBuf, g_psrlState.curPassLen)) {
+            g_psrlState.curPassHasNfd = true;
+        }
+    }
 }
 
 static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOLE_CURSOR_INFO* lpConsoleCursorInfo) {
@@ -166,7 +197,9 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
         return ok;
     }
     LastErrorGuard errGuard;
-    if (!IsBuggyPsReadLine200Loaded()) {
+    const bool buggy200  = IsBuggyPsReadLine200Loaded();
+    const bool nfdActive = IsPsrlNfdRemapActive();
+    if (!buggy200 && !nfdActive) {
         return ok;
     }
 
@@ -179,8 +212,13 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
             g_psrlState.hasPromptAnchor = false;
             g_psrlState.hasLastCursorAfterRender = false;
             g_psrlState.lastRemapActive = false;
+            g_psrlState.prevPassLen = 0;
+            g_psrlState.prevPassHasNfd = false;
         }
-        g_psrlState.inRenderPass = true;
+        g_psrlState.inRenderPass    = true;
+        g_psrlState.wroteDuringPass = false;
+        g_psrlState.curPassLen      = 0;
+        g_psrlState.curPassHasNfd   = false;
         if (gotCsbi) {
             if (g_psrlState.hasPromptAnchor &&
                 (csbi.dwSize.X != g_psrlState.anchorBufWidth ||
@@ -189,6 +227,8 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
                   csbi.dwCursorPosition.Y > g_psrlState.lastCursorAfterRender.Y))) {
                 g_psrlState.hasPromptAnchor = false;
                 g_psrlState.lastRemapActive = false;
+                g_psrlState.prevPassLen     = 0;
+                g_psrlState.prevPassHasNfd  = false;
             }
             if (!g_psrlState.hasPromptAnchor) {
                 g_psrlState.promptAnchor    = csbi.dwCursorPosition;
@@ -203,6 +243,13 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
         AcquireSRWLockExclusive(&g_psrlStateLock);
         if (g_psrlState.hOut == hConsoleOutput) {
             g_psrlState.inRenderPass = false;
+            if (g_psrlState.wroteDuringPass) {
+                g_psrlState.prevPassLen    = g_psrlState.curPassLen;
+                g_psrlState.prevPassHasNfd = g_psrlState.curPassHasNfd;
+                if (g_psrlState.curPassLen > 0u) {
+                    std::wmemcpy(g_psrlState.prevPassBuf, g_psrlState.curPassBuf, g_psrlState.curPassLen);
+                }
+            }
             if (gotCsbi) {
                 g_psrlState.lastCursorAfterRender    = csbi.dwCursorPosition;
                 g_psrlState.hasLastCursorAfterRender = true;
@@ -213,13 +260,19 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
     return ok;
 }
 
-static void OnConsoleWriteActivity(HANDLE hOut, bool hasNewline) noexcept {
+static void OnConsoleWriteActivity(HANDLE hOut, const wchar_t* wbuf, DWORD wlen, bool hasNewline) noexcept {
     AcquireSRWLockExclusive(&g_psrlStateLock);
     if (g_psrlState.hOut == hOut) {
         g_psrlState.lastRemapActive = false;
-        if (hasNewline && !g_psrlState.inRenderPass) {
+        if (g_psrlState.inRenderPass) {
+            if (wbuf && wlen > 0u) {
+                AppendRenderChunkLocked(wbuf, static_cast<size_t>(wlen));
+            }
+        } else if (hasNewline) {
             g_psrlState.hasPromptAnchor = false;
             g_psrlState.hasLastCursorAfterRender = false;
+            g_psrlState.prevPassLen = 0;
+            g_psrlState.prevPassHasNfd = false;
         }
     }
     ReleaseSRWLockExclusive(&g_psrlStateLock);
@@ -236,14 +289,16 @@ static BOOL WINAPI Hook_WriteConsoleW(
         return g_origWriteConsoleW ? g_origWriteConsoleW(hConsoleOutput, lpBuffer, nNumberOfCharsToWrite, lpNumberOfCharsWritten, lpReserved) : FALSE;
     }
     const BOOL ok = g_origWriteConsoleW(hConsoleOutput, lpBuffer, nNumberOfCharsToWrite, lpNumberOfCharsWritten, lpReserved);
-    if (ok && lpBuffer && nNumberOfCharsToWrite > 0 && g_buggyPsrl200State.load(std::memory_order_relaxed) == 1) {
+    if (ok && lpBuffer && nNumberOfCharsToWrite > 0 &&
+        (g_buggyPsrl200State.load(std::memory_order_relaxed) == 1 || IsPsrlNfdRemapActive())) {
+        LastErrorGuard errGuard;
         bool hasNl = false;
         const wchar_t* wbuf = static_cast<const wchar_t*>(lpBuffer);
         const DWORD scanLim = std::min<DWORD>(nNumberOfCharsToWrite, 4096u);
         for (DWORD i = 0; i < scanLim; ++i) {
             if (wbuf[i] == L'\n') { hasNl = true; break; }
         }
-        OnConsoleWriteActivity(hConsoleOutput, hasNl);
+        OnConsoleWriteActivity(hConsoleOutput, wbuf, scanLim, hasNl);
     }
     return ok;
 }
@@ -260,16 +315,32 @@ static BOOL WINAPI Hook_WriteFile(
     }
     const BOOL ok = g_origWriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, lpOverlapped);
     if (ok && lpBuffer && nNumberOfBytesToWrite > 0 && !lpOverlapped &&
-        g_buggyPsrl200State.load(std::memory_order_relaxed) == 1) {
+        (g_buggyPsrl200State.load(std::memory_order_relaxed) == 1 || IsPsrlNfdRemapActive())) {
+        LastErrorGuard errGuard;
         bool isTrackedHandle = false;
+        bool inPass = false;
         AcquireSRWLockShared(&g_psrlStateLock);
         isTrackedHandle = (g_psrlState.hOut == hFile);
+        inPass = g_psrlState.inRenderPass;
         ReleaseSRWLockShared(&g_psrlStateLock);
         if (isTrackedHandle) {
             const uint8_t* bytes = static_cast<const uint8_t*>(lpBuffer);
-            const DWORD scanLim = std::min<DWORD>(nNumberOfBytesToWrite, 4096u);
+            const DWORD scanLim = std::min<DWORD>(nNumberOfBytesToWrite, 8192u);
             const bool hasNl = (std::memchr(bytes, '\n', scanLim) != nullptr);
-            OnConsoleWriteActivity(hFile, hasNl);
+            if (inPass) {
+                const int wLen = MultiByteToWideChar(
+                    CP_UTF8, 0, reinterpret_cast<LPCCH>(bytes), static_cast<int>(scanLim), nullptr, 0);
+                if (wLen > 0 && wLen <= 4096) {
+                    std::wstring wide(static_cast<size_t>(wLen), L'\0');
+                    MultiByteToWideChar(
+                        CP_UTF8, 0, reinterpret_cast<LPCCH>(bytes), static_cast<int>(scanLim), wide.data(), wLen);
+                    OnConsoleWriteActivity(hFile, wide.data(), static_cast<DWORD>(wide.size()), hasNl);
+                } else {
+                    OnConsoleWriteActivity(hFile, nullptr, 0, hasNl);
+                }
+            } else {
+                OnConsoleWriteActivity(hFile, nullptr, 0, hasNl);
+            }
         }
     }
     return ok;
@@ -283,12 +354,11 @@ static BOOL WINAPI Hook_GetConsoleScreenBufferInfo(
         return g_origGetCsbi ? g_origGetCsbi(hConsoleOutput, lpConsoleScreenBufferInfo) : FALSE;
     }
     const BOOL ok = g_origGetCsbi(hConsoleOutput, lpConsoleScreenBufferInfo);
-    if (!ok || !lpConsoleScreenBufferInfo || !GetHookState().IsPsReadLineCompatActive() ||
-        g_buggyPsrl200State.load(std::memory_order_relaxed) != 1) {
+    if (!ok || !lpConsoleScreenBufferInfo || !GetHookState().IsPsReadLineCompatActive()) {
         return ok;
     }
     // Preserve PSReadLine RecomputeInitialCoords() CursorTop consistency across soft-wrapped rows
-    // where buggy 2-cell width wrapped onto row Y+1 while real 1-cell width stayed on row Y.
+    // where PSReadLine's overcounted width wrapped onto row Y+1 while real width stayed on row Y.
     AcquireSRWLockShared(&g_psrlStateLock);
     if (g_psrlState.lastRemapActive &&
         g_psrlState.hOut == hConsoleOutput &&
@@ -305,7 +375,9 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
     if (IsHookProcessTerminating() || !g_origSetCursorPos) {
         return g_origSetCursorPos ? g_origSetCursorPos(hConsoleOutput, dwCursorPosition) : FALSE;
     }
-    if (!GetHookState().IsPsReadLineCompatActive() || g_buggyPsrl200State.load(std::memory_order_acquire) != 1) {
+    const bool buggy200  = (g_buggyPsrl200State.load(std::memory_order_acquire) == 1);
+    const bool nfdActive = IsPsrlNfdRemapActive();
+    if (!GetHookState().IsPsReadLineCompatActive() || (!buggy200 && !nfdActive)) {
         return g_origSetCursorPos(hConsoleOutput, dwCursorPosition);
     }
 
@@ -317,11 +389,25 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
         COORD anchor{};
         SHORT anchorBufW = 0;
         bool  hasAnchor = false;
+        bool  inPass    = false;
+        bool  hasRenderedNfd = false;
+        std::wstring renderedCopy;
+
         AcquireSRWLockShared(&g_psrlStateLock);
         if (g_psrlState.hOut == hConsoleOutput && g_psrlState.hasPromptAnchor) {
             anchor     = g_psrlState.promptAnchor;
             anchorBufW = g_psrlState.anchorBufWidth;
             hasAnchor  = true;
+            inPass     = g_psrlState.inRenderPass;
+            if (nfdActive) {
+                if (g_psrlState.wroteDuringPass && g_psrlState.curPassHasNfd && g_psrlState.curPassLen >= 2u) {
+                    hasRenderedNfd = true;
+                    renderedCopy.assign(g_psrlState.curPassBuf, g_psrlState.curPassLen);
+                } else if (!g_psrlState.wroteDuringPass && g_psrlState.prevPassHasNfd && g_psrlState.prevPassLen >= 2u) {
+                    hasRenderedNfd = true;
+                    renderedCopy.assign(g_psrlState.prevPassBuf, g_psrlState.prevPassLen);
+                }
+            }
         }
         ReleaseSRWLockShared(&g_psrlStateLock);
 
@@ -336,6 +422,10 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
                 g_psrlState.hasPromptAnchor = false;
                 g_psrlState.hasLastCursorAfterRender = false;
                 g_psrlState.lastRemapActive = false;
+                g_psrlState.curPassLen      = 0;
+                g_psrlState.curPassHasNfd   = false;
+                g_psrlState.prevPassLen     = 0;
+                g_psrlState.prevPassHasNfd  = false;
             }
             ReleaseSRWLockExclusive(&g_psrlStateLock);
             return g_origSetCursorPos(hConsoleOutput, dwCursorPosition);
@@ -347,6 +437,12 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
             AcquireSRWLockExclusive(&g_psrlStateLock);
             if (g_psrlState.hOut == hConsoleOutput) {
                 g_psrlState.lastRemapActive = false;
+                if (inPass && dwCursorPosition.X == anchor.X && dwCursorPosition.Y == anchor.Y) {
+                    // Fresh PSReadLine rewrite starting at promptAnchor: reset current-pass capture buffer
+                    g_psrlState.curPassLen      = 0;
+                    g_psrlState.curPassHasNfd   = false;
+                    g_psrlState.wroteDuringPass = false;
+                }
             }
             ReleaseSRWLockExclusive(&g_psrlStateLock);
             return g_origSetCursorPos(hConsoleOutput, dwCursorPosition);
@@ -363,6 +459,8 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
                 g_psrlState.hasPromptAnchor = false;
                 g_psrlState.hasLastCursorAfterRender = false;
                 g_psrlState.lastRemapActive = false;
+                g_psrlState.prevPassLen     = 0;
+                g_psrlState.prevPassHasNfd  = false;
             }
             ReleaseSRWLockExclusive(&g_psrlStateLock);
             return g_origSetCursorPos(hConsoleOutput, dwCursorPosition);
@@ -375,78 +473,88 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
             return g_origSetCursorPos(hConsoleOutput, dwCursorPosition);
         }
 
-        if (dwCursorPosition.Y == anchor.Y) {
-            // Fast single-row path (99.9% of interactive commands)
-            const SHORT readW = static_cast<SHORT>(bufW - anchor.X);
-            if (readW > 0 && readW <= 2048) {
-                std::vector<CHAR_INFO> rawCells(static_cast<size_t>(readW));
-                COORD bufSz{ readW, 1 };
-                COORD bufOrigin{ 0, 0 };
-                SMALL_RECT rc{ anchor.X, anchor.Y, static_cast<SHORT>(bufW - 1), anchor.Y };
-                if (ReadConsoleOutputW(hConsoleOutput, rawCells.data(), bufSz, bufOrigin, &rc)) {
-                    std::vector<ConsoleBufferCellInfo> cells(static_cast<size_t>(readW));
-                    for (SHORT i = 0; i < readW; ++i) {
-                        const auto& c = rawCells[static_cast<size_t>(i)];
-                        cells[static_cast<size_t>(i)] = {
-                            c.Char.UnicodeChar,
-                            (c.Attributes & COMMON_LVB_LEADING_BYTE) != 0,
-                            (c.Attributes & COMMON_LVB_TRAILING_BYTE) != 0
-                        };
-                    }
-                    int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
-                    if (RemapPsReadLine200CursorCoord(
-                            anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
-                            cells.data(), cells.size(), /*singleRow=*/true, rx, ry)) {
-                        mappedPos.X = static_cast<SHORT>(rx);
-                        mappedPos.Y = static_cast<SHORT>(ry);
-                        didRemap = true;
-                    }
-                }
+        // Priority 1: NFD width overcount parity (covers pwsh.exe PSReadLine 2.4.5+ AND powershell.exe 2.0.0)
+        if (hasRenderedNfd && !renderedCopy.empty()) {
+            int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
+            if (RemapPsReadLineNfdCursorCoord(
+                    anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
+                    renderedCopy.data(), renderedCopy.size(), buggy200, rx, ry)) {
+                mappedPos.X = static_cast<SHORT>(rx);
+                mappedPos.Y = static_cast<SHORT>(ry);
+                didRemap = true;
             }
-        } else {
-            // Multi-row path: read rows [anchor.Y .. dwCursorPosition.Y] to distinguish explicit
-            // newline continuation (`Shift+Enter` -> `>> `) from soft-wrap across the right edge.
-            const size_t totalCells = static_cast<size_t>(bufW) * static_cast<size_t>(rowSpan);
-            if (totalCells > 0u && totalCells <= 16384u) {
-                std::vector<CHAR_INFO> rawCells(totalCells);
-                COORD bufSz{ bufW, static_cast<SHORT>(rowSpan) };
-                COORD bufOrigin{ 0, 0 };
-                SMALL_RECT rc{ 0, anchor.Y, static_cast<SHORT>(bufW - 1), dwCursorPosition.Y };
-                if (ReadConsoleOutputW(hConsoleOutput, rawCells.data(), bufSz, bufOrigin, &rc)) {
-                    std::vector<ConsoleBufferCellInfo> cells(totalCells);
-                    for (size_t i = 0; i < totalCells; ++i) {
-                        const auto& c = rawCells[i];
-                        cells[i] = {
-                            c.Char.UnicodeChar,
-                            (c.Attributes & COMMON_LVB_LEADING_BYTE) != 0,
-                            (c.Attributes & COMMON_LVB_TRAILING_BYTE) != 0
-                        };
-                    }
-                    // Check if the row immediately preceding dwCursorPosition.Y ended early (explicit '\n')
-                    const size_t prevRowEnd = static_cast<size_t>(rowSpan - 1) * static_cast<size_t>(bufW);
-                    const bool prevRowWrapped =
-                        (prevRowEnd >= 2u) &&
-                        ((cells[prevRowEnd - 1u].ch != L' ' && cells[prevRowEnd - 1u].ch != L'\0') ||
-                         (cells[prevRowEnd - 2u].ch != L' ' && cells[prevRowEnd - 2u].ch != L'\0'));
+        }
 
-                    int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
-                    if (!prevRowWrapped) {
-                        // Explicit multi-line continuation (e.g. `>> a`) -> map strictly within reqY from col 0
-                        const size_t curRowOff = static_cast<size_t>(rowSpan - 1) * static_cast<size_t>(bufW);
+        // Priority 2: Windows 11 PSReadLine 2.0.0 narrow-symbol (U+2189..U+FFE6, e.g. ) 2-cell width bug
+        if (!didRemap && buggy200) {
+            if (dwCursorPosition.Y == anchor.Y) {
+                const SHORT readW = static_cast<SHORT>(bufW - anchor.X);
+                if (readW > 0 && readW <= 2048) {
+                    std::vector<CHAR_INFO> rawCells(static_cast<size_t>(readW));
+                    COORD bufSz{ readW, 1 };
+                    COORD bufOrigin{ 0, 0 };
+                    SMALL_RECT rc{ anchor.X, anchor.Y, static_cast<SHORT>(bufW - 1), anchor.Y };
+                    if (ReadConsoleOutputW(hConsoleOutput, rawCells.data(), bufSz, bufOrigin, &rc)) {
+                        std::vector<ConsoleBufferCellInfo> cells(static_cast<size_t>(readW));
+                        for (SHORT i = 0; i < readW; ++i) {
+                            const auto& c = rawCells[static_cast<size_t>(i)];
+                            cells[static_cast<size_t>(i)] = {
+                                c.Char.UnicodeChar,
+                                (c.Attributes & COMMON_LVB_LEADING_BYTE) != 0,
+                                (c.Attributes & COMMON_LVB_TRAILING_BYTE) != 0
+                            };
+                        }
+                        int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
                         if (RemapPsReadLine200CursorCoord(
-                                0, dwCursorPosition.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
-                                cells.data() + curRowOff, static_cast<size_t>(bufW), /*singleRow=*/true, rx, ry)) {
+                                anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
+                                cells.data(), cells.size(), /*singleRow=*/true, rx, ry)) {
                             mappedPos.X = static_cast<SHORT>(rx);
                             mappedPos.Y = static_cast<SHORT>(ry);
                             didRemap = true;
                         }
-                    } else {
-                        if (RemapPsReadLine200CursorCoord(
-                                anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
-                                cells.data(), cells.size(), /*singleRow=*/false, rx, ry)) {
-                            mappedPos.X = static_cast<SHORT>(rx);
-                            mappedPos.Y = static_cast<SHORT>(ry);
-                            didRemap = true;
+                    }
+                }
+            } else {
+                const size_t totalCells = static_cast<size_t>(bufW) * static_cast<size_t>(rowSpan);
+                if (totalCells > 0u && totalCells <= 16384u) {
+                    std::vector<CHAR_INFO> rawCells(totalCells);
+                    COORD bufSz{ bufW, static_cast<SHORT>(rowSpan) };
+                    COORD bufOrigin{ 0, 0 };
+                    SMALL_RECT rc{ 0, anchor.Y, static_cast<SHORT>(bufW - 1), dwCursorPosition.Y };
+                    if (ReadConsoleOutputW(hConsoleOutput, rawCells.data(), bufSz, bufOrigin, &rc)) {
+                        std::vector<ConsoleBufferCellInfo> cells(totalCells);
+                        for (size_t i = 0; i < totalCells; ++i) {
+                            const auto& c = rawCells[i];
+                            cells[i] = {
+                                c.Char.UnicodeChar,
+                                (c.Attributes & COMMON_LVB_LEADING_BYTE) != 0,
+                                (c.Attributes & COMMON_LVB_TRAILING_BYTE) != 0
+                            };
+                        }
+                        const size_t prevRowEnd = static_cast<size_t>(rowSpan - 1) * static_cast<size_t>(bufW);
+                        const bool prevRowWrapped =
+                            (prevRowEnd >= 2u) &&
+                            ((cells[prevRowEnd - 1u].ch != L' ' && cells[prevRowEnd - 1u].ch != L'\0') ||
+                             (cells[prevRowEnd - 2u].ch != L' ' && cells[prevRowEnd - 2u].ch != L'\0'));
+
+                        int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
+                        if (!prevRowWrapped) {
+                            const size_t curRowOff = static_cast<size_t>(rowSpan - 1) * static_cast<size_t>(bufW);
+                            if (RemapPsReadLine200CursorCoord(
+                                    0, dwCursorPosition.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
+                                    cells.data() + curRowOff, static_cast<size_t>(bufW), /*singleRow=*/true, rx, ry)) {
+                                mappedPos.X = static_cast<SHORT>(rx);
+                                mappedPos.Y = static_cast<SHORT>(ry);
+                                didRemap = true;
+                            }
+                        } else {
+                            if (RemapPsReadLine200CursorCoord(
+                                    anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
+                                    cells.data(), cells.size(), /*singleRow=*/false, rx, ry)) {
+                                mappedPos.X = static_cast<SHORT>(rx);
+                                mappedPos.Y = static_cast<SHORT>(ry);
+                                didRemap = true;
+                            }
                         }
                     }
                 }
@@ -463,6 +571,53 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
     }
 
     return g_origSetCursorPos(hConsoleOutput, mappedPos);
+}
+
+// ============================================================================
+// Windows Terminal (WindowsTerminal.exe) ConPTY Input NFD Normalizer Hook
+// ============================================================================
+static BOOL WINAPI Hook_WtWriteFile(
+    HANDLE hFile,
+    LPCVOID lpBuffer,
+    DWORD nNumberOfBytesToWrite,
+    LPDWORD lpNumberOfBytesWritten,
+    LPOVERLAPPED lpOverlapped)
+{
+    if (IsHookProcessTerminating() || !g_origWtWriteFile) {
+        return g_origWtWriteFile
+            ? g_origWtWriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, lpOverlapped)
+            : FALSE;
+    }
+
+    if (!lpOverlapped && lpBuffer && nNumberOfBytesToWrite >= 2u && nNumberOfBytesToWrite <= 262144u) {
+        const auto* rawBytes = static_cast<const uint8_t*>(lpBuffer);
+        // Ultra-fast O(n) pre-filter (~3ns for normal ASCII/NFC/escape writes) BEFORE touching handle type or state
+        if (MightContainUtf8OrWin32InputNfd(rawBytes, nNumberOfBytesToWrite)) {
+            auto& st = GetHookState();
+            if (st.IsDWriteActive() && st.GetNfdRenderMode() != kNfdRenderOff &&
+                GetFileType(hFile) == FILE_TYPE_PIPE) {
+                std::vector<uint8_t> normalized;
+                if (NormalizeTerminalConptyInputNfd(rawBytes, nNumberOfBytesToWrite, normalized) &&
+                    !normalized.empty()) {
+                    DWORD normWritten = 0;
+                    const BOOL ok = g_origWtWriteFile(
+                        hFile, normalized.data(), static_cast<DWORD>(normalized.size()), &normWritten, nullptr);
+                    if (lpNumberOfBytesWritten) {
+                        if (ok && normWritten == normalized.size()) {
+                            // Report caller's full requested byte count so ConptyConnection::WriteInput
+                            // never re-sends trailing bytes from the original NFD buffer!
+                            *lpNumberOfBytesWritten = nNumberOfBytesToWrite;
+                        } else {
+                            *lpNumberOfBytesWritten = std::min<DWORD>(normWritten, nNumberOfBytesToWrite);
+                        }
+                    }
+                    return ok;
+                }
+            }
+        }
+    }
+
+    return g_origWtWriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, lpOverlapped);
 }
 
 } // namespace
@@ -519,6 +674,41 @@ void UninstallPsReadLineConsoleHooks() {
 
 bool IsPsReadLineConsoleHookInstalled() noexcept {
     return g_psrlHooksInstalled.load(std::memory_order_acquire);
+}
+
+bool InstallWindowsTerminalNfdInputHook() {
+    if (g_wtNfdHookInstalled.load(std::memory_order_acquire)) {
+        return true;
+    }
+    HMODULE hMod = GetModuleHandleW(L"kernelbase.dll");
+    if (!hMod) hMod = GetModuleHandleW(L"kernel32.dll");
+    if (!hMod) return false;
+    void* fn = reinterpret_cast<void*>(GetProcAddress(hMod, "WriteFile"));
+    if (!fn) return false;
+    if (MH_CreateHook(fn, reinterpret_cast<void*>(&Hook_WtWriteFile),
+                      reinterpret_cast<void**>(&g_origWtWriteFile)) == MH_OK) {
+        MH_QueueEnableHook(fn);
+        g_tgtWtWriteFile = fn;
+        g_wtNfdHookInstalled.store(true, std::memory_order_release);
+        return true;
+    }
+    return false;
+}
+
+void UninstallWindowsTerminalNfdInputHook() {
+    if (!g_wtNfdHookInstalled.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+    if (g_tgtWtWriteFile) {
+        MH_DisableHook(g_tgtWtWriteFile);
+        MH_RemoveHook(g_tgtWtWriteFile);
+        g_tgtWtWriteFile  = nullptr;
+        g_origWtWriteFile = nullptr;
+    }
+}
+
+bool IsWindowsTerminalNfdInputHookInstalled() noexcept {
+    return g_wtNfdHookInstalled.load(std::memory_order_acquire);
 }
 
 } // namespace saeot::hook

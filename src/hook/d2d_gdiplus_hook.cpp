@@ -2,7 +2,6 @@
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
-#include "../common/saeot_nfd.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_titlebar_layout.h"
 #include "../engine/macos_color_emoji.h"
@@ -37,8 +36,6 @@ using FnD2D1CreateDeviceContext  = HRESULT(WINAPI*)(IDXGISurface*, const D2D1_CR
 using FnSetTextAntialiasMode     = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_TEXT_ANTIALIAS_MODE);
 using FnD2DDrawText              = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const WCHAR*, UINT32, IDWriteTextFormat*, const D2D1_RECT_F*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS, DWRITE_MEASURING_MODE);
 using FnD2DDrawTextLayout        = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_POINT_2F, IDWriteTextLayout*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS);
-using FnD2DDrawGlyphRun          = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_POINT_2F, const DWRITE_GLYPH_RUN*, ID2D1Brush*, DWRITE_MEASURING_MODE);
-using FnD2DDcDrawGlyphRun        = void(STDMETHODCALLTYPE*)(ID2D1DeviceContext*, D2D1_POINT_2F, const DWRITE_GLYPH_RUN*, const DWRITE_GLYPH_RUN_DESCRIPTION*, ID2D1Brush*, DWRITE_MEASURING_MODE);
 using FnCreateWicRT              = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, IWICBitmap*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1RenderTarget**);
 using FnCreateHwndRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, const D2D1_RENDER_TARGET_PROPERTIES*, const D2D1_HWND_RENDER_TARGET_PROPERTIES*, ID2D1HwndRenderTarget**);
 using FnCreateDxgiRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, IDXGISurface*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1RenderTarget**);
@@ -64,7 +61,6 @@ static void* g_targetCreateDcRT        = nullptr;
 
 static std::atomic<bool> g_d2dFactoryHooked{false};
 static std::atomic<bool> g_d2dDeviceHooked{false};
-static std::atomic<bool> g_d2dLateProbeDone{false};
 
 // Support up to 8 distinct COM vtable implementations across ID2D1Factory1..7, ID2D1Device0..6,
 // ID2D1RenderTarget (WIC/DC/Hwnd/DXGI), and ID2D1DeviceContext (WinUI 3 / XAML / Notepad / Explorer).
@@ -76,10 +72,6 @@ static void* g_targetDrawText[kMaxSetTextAASlots]{};
 static FnD2DDrawText g_origDrawText[kMaxSetTextAASlots]{};
 static void* g_targetDrawTextLayout[kMaxSetTextAASlots]{};
 static FnD2DDrawTextLayout g_origDrawTextLayout[kMaxSetTextAASlots]{};
-static void* g_targetDrawGlyphRun[kMaxSetTextAASlots]{};
-static FnD2DDrawGlyphRun g_origDrawGlyphRun[kMaxSetTextAASlots]{};
-static void* g_targetDcDrawGlyphRun[kMaxSetTextAASlots]{};
-static FnD2DDcDrawGlyphRun g_origDcDrawGlyphRun[kMaxSetTextAASlots]{};
 static void* g_targetFacCreateDev[kMaxSetTextAASlots]{};
 static FnFacCreateDevice g_origFacCreateDev[kMaxSetTextAASlots]{};
 static void* g_targetDevCreateCtx[kMaxSetTextAASlots]{};
@@ -115,275 +107,6 @@ static inline D2D1_DRAW_TEXT_OPTIONS EnableColorFontIfEligible(
     return options;
 }
 
-static void DrawD2dNfdIndicatorsIfNeeded(
-    ID2D1RenderTarget* rt,
-    D2D1_POINT_2F baselineOrigin,
-    const DWRITE_GLYPH_RUN* glyphRun,
-    const DWRITE_GLYPH_RUN_DESCRIPTION* desc,
-    ID2D1Brush* foregroundBrush)
-{
-    if (!rt || !glyphRun || !foregroundBrush || glyphRun->glyphCount == 0u || glyphRun->glyphCount > 8192u) {
-        return;
-    }
-    auto& state = GetHookState();
-    if (!state.IsD2DActive() || state.GetNfdRenderMode() != kNfdRenderNfcDotted) {
-        return;
-    }
-    const SaeotNfdIndicatorConfig indCfg = state.GetNfdIndicatorConfig();
-    if (indCfg.alpha == 0u) return;
-
-    const bool isRtl = (glyphRun->bidiLevel & 1) != 0;
-    std::vector<uint8_t> isNfd;
-    bool hasNfd = false;
-
-    // 1. Direct glyphRunDescription (ID2D1DeviceContext::DrawGlyphRun — WinUI 3 / XAML / Explorer / Notepad!)
-    if (desc && desc->string && desc->stringLength >= 2u) {
-        hasNfd = BuildNfdGlyphMaskFromClusterMap(
-            desc->string, desc->stringLength, desc->clusterMap, glyphRun->glyphCount, isRtl, isNfd);
-    }
-
-    // 2. Active per-thread TLS description from IDWriteTextLayout::Draw / ID2D1RenderTarget::DrawText
-    if (!hasNfd) {
-        if (const ActiveDWriteNfdContext* tlsCtx = GetActiveDWriteNfdContext()) {
-            if (tlsCtx->glyphRunDesc && (!tlsCtx->glyphRun || tlsCtx->glyphRun == glyphRun)) {
-                const auto* td = static_cast<const DWRITE_GLYPH_RUN_DESCRIPTION*>(tlsCtx->glyphRunDesc);
-                if (td->string && td->stringLength >= 2u) {
-                    hasNfd = BuildNfdGlyphMaskFromClusterMap(
-                        td->string, td->stringLength, td->clusterMap, glyphRun->glyphCount, isRtl, isNfd);
-                }
-            }
-            if (!hasNfd && tlsCtx->drawTextStr && tlsCtx->drawTextLen >= 2u) {
-                hasNfd = BuildNfdGlyphMaskFromClusterMap(
-                    tlsCtx->drawTextStr, tlsCtx->drawTextLen, nullptr, glyphRun->glyphCount, isRtl, isNfd);
-            }
-        }
-    }
-
-    // 3. Fallback to DirectWrite TextAnalyzer::GetGlyphs ring buffer (direct DWrite callers with null desc)
-    if (!hasNfd && glyphRun->fontFace && glyphRun->glyphIndices) {
-        hasNfd = LookupDwNfdGlyphRunMask(glyphRun->fontFace, glyphRun->glyphIndices, glyphRun->glyphCount, isNfd);
-    }
-
-    if (!hasNfd || isNfd.size() != glyphRun->glyphCount) return;
-
-    // Compute physical pixel scale (DIPs -> physical device pixels) so dotSizePx is razor-sharp at every DPI!
-    float dpiX = 96.0f, dpiY = 96.0f;
-    rt->GetDpi(&dpiX, &dpiY);
-    if (dpiX < 1.0f) dpiX = 96.0f;
-    if (dpiY < 1.0f) dpiY = 96.0f;
-    float unitScaleX = dpiX / 96.0f;
-    float unitScaleY = dpiY / 96.0f;
-    {
-        ID2D1DeviceContext* dc = nullptr;
-        if (SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc))) && dc) {
-            if (dc->GetUnitMode() == D2D1_UNIT_MODE_PIXELS) {
-                unitScaleX = 1.0f;
-                unitScaleY = 1.0f;
-            }
-            dc->Release();
-        }
-    }
-    D2D1_MATRIX_3X2_F xf{};
-    rt->GetTransform(&xf);
-    const float xfScaleX = std::hypot(xf._11, xf._12);
-    const float xfScaleY = std::hypot(xf._21, xf._22);
-    const float scaleX = std::clamp(unitScaleX * ((xfScaleX > 0.05f) ? xfScaleX : 1.0f), 0.25f, 8.0f);
-    const float scaleY = std::clamp(unitScaleY * ((xfScaleY > 0.05f) ? xfScaleY : 1.0f), 0.25f, 8.0f);
-    const float invScaleX = 1.0f / scaleX;
-    const float invScaleY = 1.0f / scaleY;
-
-    // Font vertical metrics in DIPs for accurate top (0%) .. bottom (100%) character box positioning
-    const float emDip = (glyphRun->fontEmSize > 0.5f) ? glyphRun->fontEmSize : 12.0f;
-    float ascentDip  = emDip * 0.80f;
-    float descentDip = emDip * 0.22f;
-    if (glyphRun->fontFace) {
-        DWRITE_FONT_METRICS fm{};
-        glyphRun->fontFace->GetMetrics(&fm);
-        if (fm.designUnitsPerEm > 0u) {
-            const float s = emDip / static_cast<float>(fm.designUnitsPerEm);
-            ascentDip  = std::max(1.0f, static_cast<float>(fm.ascent) * s);
-            descentDip = std::max(1.0f, static_cast<float>(fm.descent) * s);
-        }
-    }
-
-    // Prepare brush honoring indCfg.alpha and indCfg.inheritAlpha
-    const float cfgAlphaF = static_cast<float>(indCfg.alpha) / 255.0f;
-    ID2D1Brush* drawBrush = foregroundBrush;
-    ID2D1SolidColorBrush* tempSolidBrush = nullptr;
-    bool modifiedOrigOpacity = false;
-    const float savedOpacity = foregroundBrush->GetOpacity();
-
-    if (indCfg.inheritAlpha) {
-        foregroundBrush->SetOpacity(savedOpacity * cfgAlphaF);
-        modifiedOrigOpacity = true;
-    } else {
-        ID2D1SolidColorBrush* solidOrig = nullptr;
-        if (SUCCEEDED(foregroundBrush->QueryInterface(__uuidof(ID2D1SolidColorBrush), reinterpret_cast<void**>(&solidOrig))) && solidOrig) {
-            D2D1_COLOR_F col = solidOrig->GetColor();
-            col.a = cfgAlphaF;
-            solidOrig->Release();
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col, &tempSolidBrush)) && tempSolidBrush) {
-                drawBrush = tempSolidBrush;
-            }
-        }
-        if (!tempSolidBrush) {
-            foregroundBrush->SetOpacity(cfgAlphaF);
-            modifiedOrigOpacity = true;
-        }
-    }
-
-    const D2D1_ANTIALIAS_MODE savedAa = rt->GetAntialiasMode();
-    rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-
-    float penX = baselineOrigin.x;
-    for (UINT32 i = 0u; i < glyphRun->glyphCount; ++i) {
-        float adv = 0.0f;
-        if (glyphRun->glyphAdvances) {
-            adv = glyphRun->glyphAdvances[i];
-        } else if (glyphRun->fontFace && glyphRun->glyphIndices) {
-            DWRITE_GLYPH_METRICS gm{};
-            if (SUCCEEDED(glyphRun->fontFace->GetDesignGlyphMetrics(&glyphRun->glyphIndices[i], 1u, &gm, glyphRun->isSideways))) {
-                DWRITE_FONT_METRICS fm{};
-                glyphRun->fontFace->GetMetrics(&fm);
-                if (fm.designUnitsPerEm > 0u) {
-                    adv = static_cast<float>(gm.advanceWidth) * emDip / static_cast<float>(fm.designUnitsPerEm);
-                }
-            }
-        }
-        if (isRtl) penX -= adv;
-
-        const float offX = glyphRun->glyphOffsets ? glyphRun->glyphOffsets[i].advanceOffset : 0.0f;
-        const float offY = glyphRun->glyphOffsets ? glyphRun->glyphOffsets[i].ascenderOffset : 0.0f;
-        const float gxDip = penX + (isRtl ? -offX : offX);
-        const float gyDip = baselineOrigin.y - offY;
-
-        if (isNfd[i] != 0u && (adv > 0.01f || i == 0u || isNfd[i - 1u] == 0u)) {
-            const float effAdv = std::max(adv, 2.0f * invScaleX);
-            const int32_t cLeft  = static_cast<int32_t>(std::lround(gxDip * scaleX));
-            const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround((gxDip + effAdv) * scaleX)));
-            const int32_t cTop   = static_cast<int32_t>(std::floor((gyDip - ascentDip) * scaleY));
-            const int32_t cBot   = static_cast<int32_t>(std::ceil((gyDip + descentDip) * scaleY));
-            ForEachNfdIndicatorRect(indCfg, cLeft, cTop, cRight, cBot,
-                [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
-                    const D2D1_RECT_F rc{
-                        static_cast<FLOAT>(rx0) * invScaleX,
-                        static_cast<FLOAT>(ry0) * invScaleY,
-                        static_cast<FLOAT>(rx1) * invScaleX,
-                        static_cast<FLOAT>(ry1) * invScaleY
-                    };
-                    rt->FillRectangle(rc, drawBrush);
-                });
-        }
-
-        if (!isRtl) penX += adv;
-    }
-
-    rt->SetAntialiasMode(savedAa);
-    if (modifiedOrigOpacity) {
-        foregroundBrush->SetOpacity(savedOpacity);
-    }
-    if (tempSolidBrush) {
-        tempSolidBrush->Release();
-    }
-}
-
-static void DrawD2dDeferredNfdCells(
-    ID2D1RenderTarget* rt,
-    const std::vector<D2dDeferredNfdCell>& cells,
-    ID2D1Brush* foregroundBrush,
-    const D2D1_RECT_F* clipRect)
-{
-    if (!rt || cells.empty() || !foregroundBrush) return;
-    auto& state = GetHookState();
-    if (!state.IsD2DActive() || state.GetNfdRenderMode() != kNfdRenderNfcDotted) return;
-    const SaeotNfdIndicatorConfig indCfg = state.GetNfdIndicatorConfig();
-    if (indCfg.alpha == 0u) return;
-
-    float dpiX = 96.0f, dpiY = 96.0f;
-    rt->GetDpi(&dpiX, &dpiY);
-    if (dpiX < 1.0f) dpiX = 96.0f;
-    if (dpiY < 1.0f) dpiY = 96.0f;
-    float unitScaleX = dpiX / 96.0f;
-    float unitScaleY = dpiY / 96.0f;
-    {
-        ID2D1DeviceContext* dc = nullptr;
-        if (SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc))) && dc) {
-            if (dc->GetUnitMode() == D2D1_UNIT_MODE_PIXELS) {
-                unitScaleX = 1.0f;
-                unitScaleY = 1.0f;
-            }
-            dc->Release();
-        }
-    }
-    D2D1_MATRIX_3X2_F xf{};
-    rt->GetTransform(&xf);
-    const float xfScaleX = std::hypot(xf._11, xf._12);
-    const float xfScaleY = std::hypot(xf._21, xf._22);
-    const float scaleX = std::clamp(unitScaleX * ((xfScaleX > 0.05f) ? xfScaleX : 1.0f), 0.25f, 8.0f);
-    const float scaleY = std::clamp(unitScaleY * ((xfScaleY > 0.05f) ? xfScaleY : 1.0f), 0.25f, 8.0f);
-    const float invScaleX = 1.0f / scaleX;
-    const float invScaleY = 1.0f / scaleY;
-
-    const float cfgAlphaF = static_cast<float>(indCfg.alpha) / 255.0f;
-    ID2D1Brush* drawBrush = foregroundBrush;
-    ID2D1SolidColorBrush* tempSolidBrush = nullptr;
-    bool modifiedOrigOpacity = false;
-    const float savedOpacity = foregroundBrush->GetOpacity();
-
-    if (indCfg.inheritAlpha) {
-        foregroundBrush->SetOpacity(savedOpacity * cfgAlphaF);
-        modifiedOrigOpacity = true;
-    } else {
-        ID2D1SolidColorBrush* solidOrig = nullptr;
-        if (SUCCEEDED(foregroundBrush->QueryInterface(__uuidof(ID2D1SolidColorBrush), reinterpret_cast<void**>(&solidOrig))) && solidOrig) {
-            D2D1_COLOR_F col = solidOrig->GetColor();
-            col.a = cfgAlphaF;
-            solidOrig->Release();
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col, &tempSolidBrush)) && tempSolidBrush) {
-                drawBrush = tempSolidBrush;
-            }
-        }
-        if (!tempSolidBrush) {
-            foregroundBrush->SetOpacity(cfgAlphaF);
-            modifiedOrigOpacity = true;
-        }
-    }
-
-    if (clipRect) {
-        rt->PushAxisAlignedClip(*clipRect, D2D1_ANTIALIAS_MODE_ALIASED);
-    }
-    const D2D1_ANTIALIAS_MODE savedAa = rt->GetAntialiasMode();
-    rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-
-    for (const auto& cell : cells) {
-        const int32_t cLeft  = static_cast<int32_t>(std::lround(cell.leftDip * scaleX));
-        const int32_t cRight = std::max<int32_t>(cLeft + 1, static_cast<int32_t>(std::lround(cell.rightDip * scaleX)));
-        const int32_t cTop   = static_cast<int32_t>(std::floor(cell.topDip * scaleY));
-        const int32_t cBot   = static_cast<int32_t>(std::ceil(cell.bottomDip * scaleY));
-        ForEachNfdIndicatorRect(indCfg, cLeft, cTop, cRight, cBot,
-            [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) noexcept {
-                const D2D1_RECT_F rc{
-                    static_cast<FLOAT>(rx0) * invScaleX,
-                    static_cast<FLOAT>(ry0) * invScaleY,
-                    static_cast<FLOAT>(rx1) * invScaleX,
-                    static_cast<FLOAT>(ry1) * invScaleY
-                };
-                rt->FillRectangle(rc, drawBrush);
-            });
-    }
-
-    rt->SetAntialiasMode(savedAa);
-    if (clipRect) {
-        rt->PopAxisAlignedClip();
-    }
-    if (modifiedOrigOpacity) {
-        foregroundBrush->SetOpacity(savedOpacity);
-    }
-    if (tempSolidBrush) {
-        tempSolidBrush->Release();
-    }
-}
-
 static void Dispatch_D2DDrawText(
     size_t slot, ID2D1RenderTarget* self,
     const WCHAR* string, UINT32 stringLength, IDWriteTextFormat* textFormat,
@@ -394,26 +117,8 @@ static void Dispatch_D2DDrawText(
     LARGE_INTEGER t0{};
     if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
-    const bool trackNfd = active && !GetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun) &&
-                          string && stringLength >= 2u && defaultFillBrush &&
-                          GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
-                          MightContainNfdSequence(string, stringLength);
     if (g_origDrawText[slot]) {
-        if (trackNfd) {
-            std::vector<D2dDeferredNfdCell> deferredCells;
-            SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, true);
-            {
-                ScopedActiveDWriteNfdContext nfdCtx(nullptr, nullptr, string, stringLength, &deferredCells);
-                g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
-            }
-            if (!deferredCells.empty() && !IsHookProcessTerminating()) {
-                const D2D1_RECT_F* clip = ((options & D2D1_DRAW_TEXT_OPTIONS_CLIP) != 0) ? layoutRect : nullptr;
-                DrawD2dDeferredNfdCells(self, deferredCells, defaultFillBrush, clip);
-            }
-            SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, false);
-        } else {
-            g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
-        }
+        g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
     }
     if (active) {
         LARGE_INTEGER t1{};
@@ -431,74 +136,14 @@ static void Dispatch_D2DDrawTextLayout(
     LARGE_INTEGER t0{};
     if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
-    const bool trackNfd = active && !GetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun) &&
-                          textLayout && defaultFillBrush &&
-                          GetHookState().GetNfdRenderMode() == kNfdRenderNfcDotted &&
-                          IsTrackedDWriteNfdTextLayout(textLayout);
     if (g_origDrawTextLayout[slot]) {
-        if (trackNfd) {
-            std::vector<D2dDeferredNfdCell> deferredCells;
-            SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, true);
-            {
-                ScopedActiveDWriteNfdContext nfdCtx(nullptr, nullptr, nullptr, 0u, &deferredCells);
-                g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
-            }
-            if (!deferredCells.empty() && !IsHookProcessTerminating()) {
-                D2D1_RECT_F clipRc{};
-                const D2D1_RECT_F* clip = nullptr;
-                if ((options & D2D1_DRAW_TEXT_OPTIONS_CLIP) != 0) {
-                    clipRc = { origin.x, origin.y, origin.x + textLayout->GetMaxWidth(), origin.y + textLayout->GetMaxHeight() };
-                    clip = &clipRc;
-                }
-                DrawD2dDeferredNfdCells(self, deferredCells, defaultFillBrush, clip);
-            }
-            SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, false);
-        } else {
-            g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
-        }
+        g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
     }
     if (active) {
         LARGE_INTEGER t1{};
         QueryPerformanceCounter(&t1);
         GetHookState().RecordD2dGpuCall((t1.QuadPart > t0.QuadPart) ? (t1.QuadPart - t0.QuadPart) : 0);
     }
-}
-
-static void Dispatch_D2DDrawGlyphRun(
-    size_t slot, ID2D1RenderTarget* self,
-    D2D1_POINT_2F baselineOrigin, const DWRITE_GLYPH_RUN* glyphRun,
-    ID2D1Brush* foregroundBrush, DWRITE_MEASURING_MODE measuringMode)
-{
-    if (!g_origDrawGlyphRun[slot]) return;
-    if (IsHookProcessTerminating() || GetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun)) {
-        g_origDrawGlyphRun[slot](self, baselineOrigin, glyphRun, foregroundBrush, measuringMode);
-        return;
-    }
-    SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, true);
-    g_origDrawGlyphRun[slot](self, baselineOrigin, glyphRun, foregroundBrush, measuringMode);
-    if (!IsHookProcessTerminating()) {
-        DrawD2dNfdIndicatorsIfNeeded(self, baselineOrigin, glyphRun, nullptr, foregroundBrush);
-    }
-    SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, false);
-}
-
-static void Dispatch_D2DDcDrawGlyphRun(
-    size_t slot, ID2D1DeviceContext* self,
-    D2D1_POINT_2F baselineOrigin, const DWRITE_GLYPH_RUN* glyphRun,
-    const DWRITE_GLYPH_RUN_DESCRIPTION* glyphRunDescription,
-    ID2D1Brush* foregroundBrush, DWRITE_MEASURING_MODE measuringMode)
-{
-    if (!g_origDcDrawGlyphRun[slot]) return;
-    if (IsHookProcessTerminating() || GetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun)) {
-        g_origDcDrawGlyphRun[slot](self, baselineOrigin, glyphRun, glyphRunDescription, foregroundBrush, measuringMode);
-        return;
-    }
-    SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, true);
-    g_origDcDrawGlyphRun[slot](self, baselineOrigin, glyphRun, glyphRunDescription, foregroundBrush, measuringMode);
-    if (!IsHookProcessTerminating()) {
-        DrawD2dNfdIndicatorsIfNeeded(self, baselineOrigin, glyphRun, glyphRunDescription, foregroundBrush);
-    }
-    SetHookTlsFlag(HookTlsFlag::InD2dDrawGlyphRun, false);
 }
 
 static void HookD2DDeviceOnce(ID2D1Device* dev);
@@ -528,8 +173,6 @@ static HRESULT Dispatch_DevCreateDeviceContext(size_t slot, ID2D1Device* self, D
     static void STDMETHODCALLTYPE Hook_SetTextAA_##N(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(N, s, m); } \
     static void STDMETHODCALLTYPE Hook_D2DDrawText_##N(ID2D1RenderTarget* s, const WCHAR* st, UINT32 l, IDWriteTextFormat* tf, const D2D1_RECT_F* r, ID2D1Brush* b, D2D1_DRAW_TEXT_OPTIONS o, DWRITE_MEASURING_MODE mm) { Dispatch_D2DDrawText(N, s, st, l, tf, r, b, o, mm); } \
     static void STDMETHODCALLTYPE Hook_D2DDrawTextLayout_##N(ID2D1RenderTarget* s, D2D1_POINT_2F pt, IDWriteTextLayout* tl, ID2D1Brush* b, D2D1_DRAW_TEXT_OPTIONS o) { Dispatch_D2DDrawTextLayout(N, s, pt, tl, b, o); } \
-    static void STDMETHODCALLTYPE Hook_D2DDrawGlyphRun_##N(ID2D1RenderTarget* s, D2D1_POINT_2F pt, const DWRITE_GLYPH_RUN* gr, ID2D1Brush* b, DWRITE_MEASURING_MODE mm) { Dispatch_D2DDrawGlyphRun(N, s, pt, gr, b, mm); } \
-    static void STDMETHODCALLTYPE Hook_D2DDcDrawGlyphRun_##N(ID2D1DeviceContext* s, D2D1_POINT_2F pt, const DWRITE_GLYPH_RUN* gr, const DWRITE_GLYPH_RUN_DESCRIPTION* d, ID2D1Brush* b, DWRITE_MEASURING_MODE mm) { Dispatch_D2DDcDrawGlyphRun(N, s, pt, gr, d, b, mm); } \
     static HRESULT STDMETHODCALLTYPE Hook_FacCreateDev_##N(IUnknown* s, IDXGIDevice* dx, ID2D1Device** od) { return Dispatch_FacCreateDevice(N, s, dx, od); } \
     static HRESULT STDMETHODCALLTYPE Hook_DevCreateCtx_##N(ID2D1Device* s, D2D1_DEVICE_CONTEXT_OPTIONS o, ID2D1DeviceContext** oc) { return Dispatch_DevCreateDeviceContext(N, s, o, oc); }
 
@@ -560,18 +203,6 @@ static void* const kDrawTextLayoutDetours[kMaxSetTextAASlots] = {
     reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_2), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_3),
     reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_4), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_5),
     reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_6), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_7),
-};
-static void* const kDrawGlyphRunDetours[kMaxSetTextAASlots] = {
-    reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_0), reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_1),
-    reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_2), reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_3),
-    reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_4), reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_5),
-    reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_6), reinterpret_cast<void*>(&Hook_D2DDrawGlyphRun_7),
-};
-static void* const kDcDrawGlyphRunDetours[kMaxSetTextAASlots] = {
-    reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_0), reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_1),
-    reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_2), reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_3),
-    reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_4), reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_5),
-    reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_6), reinterpret_cast<void*>(&Hook_D2DDcDrawGlyphRun_7),
 };
 static void* const kFacCreateDevDetours[kMaxSetTextAASlots] = {
     reinterpret_cast<void*>(&Hook_FacCreateDev_0), reinterpret_cast<void*>(&Hook_FacCreateDev_1),
@@ -623,37 +254,21 @@ static bool QueueHookRtSlotLocked(
 static void ConfigureAndHookRenderTarget(ID2D1RenderTarget* rt) {
     if (!rt) return;
 
-    // Hook verified Windows 11 SDK 10.0.26100.0 d2d1.h / d2d1_1.h slots:
-    //   ID2D1RenderTarget: slot 27 = DrawText, slot 28 = DrawTextLayout, slot 29 = DrawGlyphRun, slot 34 = SetTextAntialiasMode
-    //   ID2D1DeviceContext: slot 82 = DrawGlyphRun(with glyphRunDescription)
+    // Hook verified Windows 11 SDK 10.0.26100.0 d2d1.h slots:
+    //   ID2D1RenderTarget: slot 27 = DrawText, slot 28 = DrawTextLayout, slot 34 = SetTextAntialiasMode
     void** vtbl = *reinterpret_cast<void***>(rt);
-    ID2D1DeviceContext* dc = nullptr;
-    void** dcVtbl = nullptr;
-    if (SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc))) && dc) {
-        dcVtbl = *reinterpret_cast<void***>(dc);
-    }
-
-    if (vtbl || dcVtbl) {
+    if (vtbl) {
         bool queuedAny = false;
         {
             std::lock_guard<std::mutex> lock(g_setTextAAMutex);
-            if (vtbl) {
-                queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
-                queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
-                queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
-                queuedAny |= QueueHookRtSlotLocked(vtbl[29], g_targetDrawGlyphRun,   g_origDrawGlyphRun,   kDrawGlyphRunDetours);
-            }
-            if (dcVtbl) {
-                queuedAny |= QueueHookRtSlotLocked(dcVtbl[82], g_targetDcDrawGlyphRun, g_origDcDrawGlyphRun, kDcDrawGlyphRunDetours);
-            }
+            queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
+            queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
         }
         if (queuedAny) {
             WaitForOsLoaderLockDrain();
             MH_ApplyQueued();
         }
-    }
-    if (dc) {
-        dc->Release();
     }
 
     // Immediately configure newly created render target to match active Saeot pixel mode
@@ -893,78 +508,6 @@ bool InstallDirect2DHooks() {
     return true;
 }
 
-void EnsureD2DDeviceContextVtableHookedOnRenderThread() noexcept {
-    if (g_d2dLateProbeDone.load(std::memory_order_relaxed)) return;
-    if (g_d2dDeviceHooked.load(std::memory_order_relaxed)) {
-        g_d2dLateProbeDone.store(true, std::memory_order_relaxed);
-        return;
-    }
-    if (IsHookProcessTerminating() || ReentrancyGuard::IsInsideHook() || !HasSufficientStackHeadroom()) return;
-    HMODULE hD2D = GetModuleHandleW(L"d2d1.dll");
-    if (!hD2D || !g_targetD2D1CreateFactory) return;
-
-    if (g_d2dLateProbeDone.exchange(true, std::memory_order_acq_rel)) return;
-
-    LastErrorGuard leGuard;
-    ReentrancyGuard guard;
-
-    FnD2D1CreateFactory createFac = g_origD2D1CreateFactory
-        ? g_origD2D1CreateFactory
-        : reinterpret_cast<FnD2D1CreateFactory>(GetProcAddress(hD2D, "D2D1CreateFactory"));
-    if (!createFac) return;
-
-    ID2D1Factory1* fac1 = nullptr;
-    if (FAILED(createFac(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, reinterpret_cast<void**>(&fac1))) || !fac1) {
-        return;
-    }
-
-    // 1. Hook D2D 1.0 CD2DRenderTarget vtable via lightweight GDI DC render target (zero DXGI)
-    D2D1_RENDER_TARGET_PROPERTIES dcProps = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-        96.0f, 96.0f);
-    ID2D1DCRenderTarget* dcRt = nullptr;
-    if (SUCCEEDED(fac1->CreateDCRenderTarget(&dcProps, &dcRt)) && dcRt) {
-        ConfigureAndHookRenderTarget(dcRt);
-        dcRt->Release();
-    }
-
-    // 2. Hook D2D 1.1+ ID2D1DeviceContext vtable (Explorer, Notepad, WinUI 3, Edge, Office) using
-    //    pure-CPU WARP on already-loaded d3d11.dll (ZERO LoadLibraryW, ZERO hardware GPU adapter touch).
-    HMODULE hD3D11 = GetModuleHandleW(L"d3d11.dll");
-    if (hD3D11) {
-        using FnD3D11CreateDevice = HRESULT(WINAPI*)(
-            void*, UINT, HMODULE, UINT, const UINT*, UINT, UINT, IUnknown**, UINT*, IUnknown**);
-        auto pD3D11CreateDevice = reinterpret_cast<FnD3D11CreateDevice>(GetProcAddress(hD3D11, "D3D11CreateDevice"));
-        if (pD3D11CreateDevice) {
-            constexpr UINT kWarpDriverType = 5u;         // D3D_DRIVER_TYPE_WARP
-            constexpr UINT kBgraSupportFlag = 0x20u;     // D3D11_CREATE_DEVICE_BGRA_SUPPORT
-            constexpr UINT kD3d11SdkVersion = 7u;        // D3D11_SDK_VERSION
-            IUnknown* d3dDev = nullptr;
-            if (SUCCEEDED(pD3D11CreateDevice(nullptr, kWarpDriverType, nullptr, kBgraSupportFlag,
-                                             nullptr, 0, kD3d11SdkVersion, &d3dDev, nullptr, nullptr)) && d3dDev) {
-                IDXGIDevice* dxgiDev = nullptr;
-                if (SUCCEEDED(d3dDev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDev))) && dxgiDev) {
-                    ID2D1Device* d2dDev = nullptr;
-                    if (SUCCEEDED(fac1->CreateDevice(dxgiDev, &d2dDev)) && d2dDev) {
-                        HookD2DDeviceOnce(d2dDev);
-                        ID2D1DeviceContext* d2dDc = nullptr;
-                        if (SUCCEEDED(d2dDev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &d2dDc)) && d2dDc) {
-                            ConfigureAndHookRenderTarget(d2dDc);
-                            d2dDc->Release();
-                        }
-                        d2dDev->Release();
-                    }
-                    dxgiDev->Release();
-                }
-                d3dDev->Release();
-            }
-        }
-    }
-
-    fac1->Release();
-}
-
 void UninstallDirect2DHooks() {
     auto rem = [](void*& t) {
         if (t) {
@@ -976,10 +519,6 @@ void UninstallDirect2DHooks() {
     {
         std::lock_guard<std::mutex> lock(g_setTextAAMutex);
         for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
-            rem(g_targetDcDrawGlyphRun[i]);
-            g_origDcDrawGlyphRun[i] = nullptr;
-            rem(g_targetDrawGlyphRun[i]);
-            g_origDrawGlyphRun[i] = nullptr;
             rem(g_targetDrawTextLayout[i]);
             g_origDrawTextLayout[i] = nullptr;
             rem(g_targetDrawText[i]);
@@ -1001,7 +540,6 @@ void UninstallDirect2DHooks() {
     rem(g_targetD2D1CreateFactory);
     g_d2dFactoryHooked.store(false);
     g_d2dDeviceHooked.store(false);
-    g_d2dLateProbeDone.store(false);
 }
 
 // ============================================================================

@@ -1,8 +1,11 @@
 #pragma once
 
+#include "saeot_nfd.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace saeot {
 
@@ -191,6 +194,200 @@ inline bool RemapPsReadLine200CursorCoord(
     }
 
     if (!sawDiscrepancy) return false;
+    outRealX = std::clamp(realCol, 0, bufW - 1);
+    outRealY = realRow;
+    return (outRealX != reqX || outRealY != reqY);
+}
+
+// ============================================================================
+// PowerShell 7 (PSReadLine 2.4.5+) & Windows PowerShell 5.1 NFD Caret Parity
+//
+// PSReadLine's `LengthInBufferCells(char c)` measures every UTF-16 code unit
+// independently without Unicode grapheme-cluster awareness:
+//   - Hangul L-Jamo (U+1100..U+115F) = 2, V/T-Jamo (U+1160..U+11FF) = 1
+//     => NFD "한" (U+1112 U+1161 U+11AB) = 4 cells in PSReadLine vs 2 cells in
+//        Windows Terminal (`OpenConsole --textMeasurement graphemes`)!
+//   - Latin combining marks (U+0300..U+036F) = 1
+//     => NFD "é" (`e` + U+0301) = 2 cells in PSReadLine vs 1 cell in WT!
+//   - Japanese Kana Dakuten (U+3099..U+309A) = 2
+//     => NFD "が" (`か` + U+3099) = 4 cells in PSReadLine vs 2 cells in WT!
+//
+// When NFD text enters PSReadLine (e.g. Tab-completion of an NFD filename on
+// disk, command history recall, or unnormalized input), mapping PSReadLine's
+// requested `SetConsoleCursorPosition` coordinate from PSReadLine's NFD width
+// space back to `OpenConsole`'s grapheme-cluster cell space keeps caret drift
+// strictly at 0 cells across both `pwsh.exe` and `powershell.exe`.
+// ============================================================================
+
+inline constexpr int ComputePsReadLine245CellWidth(wchar_t ch) noexcept {
+    const uint32_t c = static_cast<uint32_t>(ch);
+    if (c < 0x0100u) return 1;
+    // Exact East Asian Wide ranges used by PSReadLine 2.1+ / 2.4.5 LengthInBufferCells(char)
+    if ((c >= 0x1100u && c <= 0x115Fu) ||
+        c == 0x2329u || c == 0x232Au ||
+        (c >= 0x2E80u && c <= 0xA4CFu && c != 0x303Fu) ||
+        (c >= 0xAC00u && c <= 0xD7A3u) ||
+        (c >= 0xF900u && c <= 0xFAFFu) ||
+        (c >= 0xFE10u && c <= 0xFE19u) ||
+        (c >= 0xFE30u && c <= 0xFE6Fu) ||
+        (c >= 0xFF00u && c <= 0xFF60u) ||
+        (c >= 0xFFE0u && c <= 0xFFE6u)) {
+        return 2;
+    }
+    return 1;
+}
+
+// Strips ANSI CSI/OSC escape sequences (e.g. PSReadLine syntax highlight colors `\x1B[93m`)
+// from a console write chunk, appending pure printable characters to `outPlain`.
+inline void AppendAnsiStrippedConsoleText(const wchar_t* text, size_t len, std::wstring& outPlain, size_t maxCap = 4096u) {
+    if (!text || len == 0u || outPlain.size() >= maxCap) return;
+    size_t i = 0u;
+    while (i < len && outPlain.size() < maxCap) {
+        const wchar_t ch = text[i];
+        if (ch == 0x1Bu) {
+            if (i + 1u < len && text[i + 1u] == L'[') {
+                i += 2u;
+                while (i < len && !(text[i] >= 0x40u && text[i] <= 0x7Eu)) ++i;
+                if (i < len) ++i;
+                continue;
+            }
+            if (i + 1u < len && text[i + 1u] == L']') {
+                i += 2u;
+                while (i < len) {
+                    if (text[i] == 0x07u) { ++i; break; }
+                    if (text[i] == 0x1Bu && i + 1u < len && text[i + 1u] == L'\\') { i += 2u; break; }
+                    ++i;
+                }
+                continue;
+            }
+            i += (i + 1u < len) ? 2u : 1u;
+            continue;
+        }
+        if (ch == L'\r' || ch == L'\n') {
+            outPlain.push_back(ch);
+        } else if (ch >= 0x20u) {
+            outPlain.push_back(ch);
+        }
+        ++i;
+    }
+}
+
+// Maps a PSReadLine requested cursor coordinate `(reqX, reqY)` from PSReadLine's per-codepoint
+// NFD width space back to `OpenConsole --textMeasurement graphemes` composed cell space using
+// the ANSI-stripped plain UTF-16 text rendered starting at `(anchorX, anchorY)`.
+// Returns true iff the remapped coordinate differs from `(reqX, reqY)`.
+inline bool RemapPsReadLineNfdCursorCoord(
+    int anchorX,
+    int anchorY,
+    int reqX,
+    int reqY,
+    int bufW,
+    const wchar_t* renderedText,
+    size_t renderedLen,
+    bool isBuggyPsrl200,
+    int& outRealX,
+    int& outRealY) noexcept
+{
+    outRealX = reqX;
+    outRealY = reqY;
+    if (!renderedText || renderedLen < 2u || bufW <= 0) return false;
+    if (reqY < anchorY || (reqY == anchorY && reqX <= anchorX)) return false;
+    if (!MightContainNfdSequence(renderedText, renderedLen)) return false;
+
+    NfdComposeResult res{};
+    if (!ComposeNfdToNfcWithClusters(renderedText, renderedLen, res) || !res.changed || res.nfcText.empty()) {
+        return false;
+    }
+
+    int psCol   = anchorX;
+    int psRow   = anchorY;
+    int realCol = anchorX;
+    int realRow = anchorY;
+    bool sawDiscrepancy = false;
+
+    size_t j = 0u;
+    const size_t nfcLen = res.nfcText.size();
+    while (j < nfcLen && (psRow < reqY || (psRow == reqY && psCol < reqX))) {
+        const uint32_t oStart = res.nfcOrigStart[j];
+        const uint32_t oLen   = res.nfcOrigLen[j];
+        size_t jEnd = j + 1u;
+        while (jEnd < nfcLen && res.nfcOrigStart[jEnd] == oStart) {
+            ++jEnd;
+        }
+
+        // Handle explicit line breaks inside multi-line PowerShell input
+        if (oLen == 1u && oStart < renderedLen && renderedText[oStart] == L'\n') {
+            psCol = 0; ++psRow;
+            realCol = 0; ++realRow;
+            j = jEnd;
+            continue;
+        }
+        if (oLen == 1u && oStart < renderedLen && renderedText[oStart] == L'\r') {
+            psCol = 0;
+            realCol = 0;
+            j = jEnd;
+            continue;
+        }
+
+        int psClusterW = 0;
+        for (uint32_t k = 0u; k < oLen && (oStart + k) < renderedLen; ++k) {
+            const wchar_t wc = renderedText[oStart + k];
+            psClusterW += isBuggyPsrl200
+                ? ComputePsReadLine200BuggyCellWidth(wc)
+                : ComputePsReadLine245CellWidth(wc);
+        }
+
+        const int realClusterW = ComputeConhostNfcClusterWidth(
+            res.nfcText.data() + j, jEnd - j, 1);
+
+        if (psClusterW != realClusterW) {
+            sawDiscrepancy = true;
+        }
+
+        // Advance PSReadLine coordinates (matching ConvertOffsetToPoint wrap behavior)
+        if (psCol + psClusterW > bufW) {
+            if (psClusterW <= bufW) {
+                psCol = 0;
+                ++psRow;
+            }
+        }
+        if (psRow > reqY || (psRow == reqY && psCol >= reqX)) {
+            break;
+        }
+        if (psRow == reqY && psCol + psClusterW > reqX) {
+            // Caret requested inside an NFD cluster -> snap cleanly to start of that composed cluster
+            break;
+        }
+        psCol += psClusterW;
+        while (psCol >= bufW) {
+            psCol -= bufW;
+            ++psRow;
+        }
+
+        // Advance real terminal coordinates
+        if (realCol + realClusterW > bufW) {
+            realCol = 0;
+            ++realRow;
+        }
+        realCol += realClusterW;
+        if (realCol >= bufW) {
+            realCol = 0;
+            ++realRow;
+        }
+
+        j = jEnd;
+    }
+
+    if (!sawDiscrepancy) return false;
+    // Preserve any trailing cells beyond the captured rendered text (e.g. spaces/ASCII typed past the NFD prefix)
+    if (psRow == reqY && reqX > psCol) {
+        const int rem = reqX - psCol;
+        realCol += rem;
+        while (realCol >= bufW) {
+            realCol -= bufW;
+            ++realRow;
+        }
+    }
     outRealX = std::clamp(realCol, 0, bufW - 1);
     outRealY = realRow;
     return (outRealX != reqX || outRealY != reqY);
