@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -363,8 +364,11 @@ private:
     void ConfigureWindowChrome();
     void UpdateTitleBarResponsiveLayout(double winW);
     void RefreshTitleBarToggleSwitch();
-    void UpdateNavPaneFooterAndBadges();
+    void UpdateNavPaneFooterAndBadges(std::optional<bool> overrideOpen = std::nullopt);
+    void OnNavPaneOpenStateTransition(bool targetOpen, bool isSettled = false);
     void DisableNavFooterScrollbars();
+    void WireNavSplitViewInstantSnap();
+    void SnapNavSplitViewVisualState(bool targetOpen, bool allowHighDefer = true);
     void RegisterCollapsibleCards();
     void InitLivePreviewControls();
     void ApplyWinUiCardsGridLayout(int cols);
@@ -746,6 +750,7 @@ private:
 
     // Font Substitution page state
     saeot::FontSubstitutionSettings m_fontSubDraft{};
+    std::vector<saeot::FontUnicodeRegionMask> m_ruleExtraAddedRegions;
     int      m_fontSubActiveTab = 0;  // 0 = Font Group Rules (1st), 1 = Windows UI System Fonts (2nd), 2 = Common Style Fonts (3rd)
     int      m_fontSubHoveredTab = -1; // -1 = none, 0..2 = hovered Chrome tab index
     WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
@@ -777,6 +782,12 @@ private:
     winrt::Windows::UI::ViewManagement::UISettings m_uiSettings{};
     winrt::event_token m_uiColorValuesChangedToken{};
     bool     m_hasUiColorToken = false;
+    int64_t  m_navIsPaneOpenPropToken = 0;
+    bool     m_hasNavIsPaneOpenPropToken = false;
+    ULONGLONG m_navPaneTransitionLockUntilTick = 0;
+    double   m_navPaneLockRootW = 0.0;
+    bool     m_navSplitViewSnapWired = false;
+    bool     m_inSnapNavSplitView = false;
     uint64_t m_macInputSyncedRev      = 0;
     bool     m_macInputDirty          = false;
     bool     m_macTilesBuilt          = false;

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include "MainWindow.xaml.h"
 #include "App.xaml.h"
 #if __has_include("MainWindow.g.cpp")
@@ -520,22 +521,35 @@ MainWindow::MainWindow() {
         [this](const std::wstring& v) { HandleCommonStyleCommit(2, v); },
         m_commonSyncButtons[2]);
 
-    // Keep sidebar version footer, FontSub reboot badge & viewport depth frame synchronized
+    // Keep sidebar version footer, admin shield, toggle switch, FontSub reboot badge & inner responsive layout
+    // synchronized INSTANTLY on PaneOpening / PaneClosing / IsPaneOpenProperty (zero 1-beat animation lag!)
     if (auto nav = NavView()) {
+        nav.PaneOpening([this](NavigationView const&, IInspectable const&) {
+            OnNavPaneOpenStateTransition(true);
+        });
+        nav.PaneClosing([this](NavigationView const&, NavigationViewPaneClosingEventArgs const&) {
+            OnNavPaneOpenStateTransition(false);
+        });
+        m_navIsPaneOpenPropToken = nav.RegisterPropertyChangedCallback(
+            NavigationView::IsPaneOpenProperty(),
+            [weak = get_weak()](DependencyObject const& sender, DependencyProperty const&) {
+                if (auto self = weak.get()) {
+                    if (auto n = sender.try_as<NavigationView>()) {
+                        self->OnNavPaneOpenStateTransition(n.IsPaneOpen());
+                    }
+                }
+            });
+        m_hasNavIsPaneOpenPropToken = true;
         nav.PaneOpened([this](NavigationView const&, IInspectable const&) {
-            UpdateNavPaneFooterAndBadges();
-            DisableNavFooterScrollbars();
-            UpdateViewportChromeForNavDisplayMode();
+            OnNavPaneOpenStateTransition(true, /*isSettled=*/true);
         });
         nav.PaneClosed([this](NavigationView const&, IInspectable const&) {
-            UpdateNavPaneFooterAndBadges();
-            DisableNavFooterScrollbars();
-            UpdateViewportChromeForNavDisplayMode();
+            OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
         });
         nav.DisplayModeChanged([this](NavigationView const&, NavigationViewDisplayModeChangedEventArgs const&) {
-            UpdateNavPaneFooterAndBadges();
-            DisableNavFooterScrollbars();
-            UpdateViewportChromeForNavDisplayMode();
+            if (auto n = NavView()) {
+                OnNavPaneOpenStateTransition(n.IsPaneOpen(), /*isSettled=*/true);
+            }
         });
     }
 
@@ -604,6 +618,14 @@ MainWindow::~MainWindow() {
     if (m_hasUiColorToken) {
         try { m_uiSettings.ColorValuesChanged(m_uiColorValuesChangedToken); } catch (...) {}
         m_hasUiColorToken = false;
+    }
+    if (m_hasNavIsPaneOpenPropToken) {
+        try {
+            if (auto nav = NavView()) {
+                nav.UnregisterPropertyChangedCallback(NavigationView::IsPaneOpenProperty(), m_navIsPaneOpenPropToken);
+            }
+        } catch (...) {}
+        m_hasNavIsPaneOpenPropToken = false;
     }
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
@@ -877,12 +899,132 @@ void MainWindow::DisableNavFooterScrollbars() {
     } catch (...) {}
 }
 
+void MainWindow::WireNavSplitViewInstantSnap() {
+    if (m_navSplitViewSnapWired) return;
+    try {
+        if (auto nav = NavView()) {
+            std::vector<DependencyObject> stack;
+            stack.push_back(nav);
+            while (!stack.empty()) {
+                DependencyObject cur = stack.back();
+                stack.pop_back();
+                if (!cur) continue;
+                if (auto sv = cur.try_as<SplitView>()) {
+                    if (VisualTreeHelper::GetChildrenCount(sv) > 0) {
+                        if (auto rootFe = VisualTreeHelper::GetChild(sv, 0).try_as<FrameworkElement>()) {
+                            if (auto groups = VisualStateManager::GetVisualStateGroups(rootFe)) {
+                                for (auto const& g : groups) {
+                                    if (g.Name() == L"DisplayModeStates") {
+                                        m_navSplitViewSnapWired = true;
+                                        g.CurrentStateChanging(
+                                            [weak = get_weak(), svWeak = make_weak(sv)](
+                                                IInspectable const&, VisualStateChangedEventArgs const& args) {
+                                                auto self = weak.get();
+                                                auto s = svWeak.get();
+                                                if (!self || !s || self->m_inSnapNavSplitView) return;
+                                                auto ns = args.NewState();
+                                                if (!ns) return;
+                                                const hstring targetName = ns.Name();
+                                                if (self->m_dispatcher) {
+                                                    self->m_dispatcher.TryEnqueue(
+                                                        DispatcherQueuePriority::High,
+                                                        [weak, svWeak, targetName]() {
+                                                            auto self2 = weak.get();
+                                                            auto s2 = svWeak.get();
+                                                            if (!self2 || !s2 || self2->m_inSnapNavSplitView) return;
+                                                            self2->m_inSnapNavSplitView = true;
+                                                            try {
+                                                                VisualStateManager::GoToState(s2, targetName, /*useTransitions=*/false);
+                                                            } catch (...) {}
+                                                            self2->m_inSnapNavSplitView = false;
+                                                        });
+                                                }
+                                            });
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                if (auto fe = cur.try_as<FrameworkElement>()) {
+                    if (fe.Name() == L"PageViewportFrame") continue;
+                }
+                const int32_t count = VisualTreeHelper::GetChildrenCount(cur);
+                for (int32_t i = 0; i < count; ++i) {
+                    if (auto child = VisualTreeHelper::GetChild(cur, i)) {
+                        stack.push_back(child);
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+}
+
+void MainWindow::SnapNavSplitViewVisualState(bool targetOpen, bool allowHighDefer) {
+    try {
+        if (auto nav = NavView()) {
+            // Find NavigationView's internal RootSplitView and re-apply its target VisualState
+            // with useTransitions=false ONLY once DisplayModeStates::CurrentState matches targetOpen
+            // (PaneOpening fires right before SplitView updates CurrentState, so defer 1 High-priority
+            // dispatch within the same frame to snap immediately once CurrentState enters Open*/Closed*!).
+            std::vector<DependencyObject> stack;
+            stack.push_back(nav);
+            while (!stack.empty()) {
+                DependencyObject cur = stack.back();
+                stack.pop_back();
+                if (!cur) continue;
+                if (auto sv = cur.try_as<SplitView>()) {
+                    if (VisualTreeHelper::GetChildrenCount(sv) > 0) {
+                        if (auto rootFe = VisualTreeHelper::GetChild(sv, 0).try_as<FrameworkElement>()) {
+                            if (auto groups = VisualStateManager::GetVisualStateGroups(rootFe)) {
+                                for (auto const& g : groups) {
+                                    if (g.Name() == L"DisplayModeStates") {
+                                        if (auto st = g.CurrentState()) {
+                                            const std::wstring stName(st.Name().c_str());
+                                            const bool isStateOpen = (stName.rfind(L"Open", 0) == 0);
+                                            const bool isStateClosed = (stName.rfind(L"Closed", 0) == 0);
+                                            if ((targetOpen && isStateOpen) || (!targetOpen && isStateClosed)) {
+                                                VisualStateManager::GoToState(sv, st.Name(), /*useTransitions=*/false);
+                                            } else if (allowHighDefer && m_dispatcher) {
+                                                m_dispatcher.TryEnqueue(DispatcherQueuePriority::High, [weak = get_weak(), targetOpen]() {
+                                                    if (auto self = weak.get()) {
+                                                        self->SnapNavSplitViewVisualState(targetOpen, /*allowHighDefer=*/false);
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                if (auto fe = cur.try_as<FrameworkElement>()) {
+                    if (fe.Name() == L"PageViewportFrame") continue;
+                }
+                const int32_t count = VisualTreeHelper::GetChildrenCount(cur);
+                for (int32_t i = 0; i < count; ++i) {
+                    if (auto child = VisualTreeHelper::GetChild(cur, i)) {
+                        stack.push_back(child);
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+}
+
 void MainWindow::OnNavViewLoaded(IInspectable const&, RoutedEventArgs const&) {
     DisableNavFooterScrollbars();
+    WireNavSplitViewInstantSnap();
     UpdateNavPaneFooterAndBadges();
     if (m_dispatcher) {
         m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this]() {
             DisableNavFooterScrollbars();
+            WireNavSplitViewInstantSnap();
         });
     }
 }
@@ -1067,9 +1209,52 @@ void MainWindow::OnPreviewResetTextClick(IInspectable const&, RoutedEventArgs co
     RefreshLivePreviewBitmap(true);
 }
 
-void MainWindow::UpdateNavPaneFooterAndBadges() {
-    bool isOpen = true;
+void MainWindow::OnNavPaneOpenStateTransition(bool targetOpen, bool isSettled) {
+    const double rootW = (RootGrid() && RootGrid().ActualWidth() > 1.0)
+        ? RootGrid().ActualWidth() : m_lastRootWinW;
+    if (isSettled) {
+        m_navPaneTransitionLockUntilTick = 0;
+    } else {
+        m_navPaneTransitionLockUntilTick = GetTickCount64() + 360ULL;
+        m_navPaneLockRootW = rootW;
+    }
+
+    UpdateNavPaneFooterAndBadges(targetOpen);
+    DisableNavFooterScrollbars();
+    UpdateViewportChromeForNavDisplayMode();
+
     if (auto nav = NavView()) {
+        if (rootW > 1.0) {
+            double targetContentW = rootW;
+            const auto dm = nav.DisplayMode();
+            if (dm == NavigationViewDisplayMode::Expanded) {
+                targetContentW = std::max(1.0, rootW - (targetOpen ? nav.OpenPaneLength() : nav.CompactPaneLength()));
+            } else if (dm == NavigationViewDisplayMode::Compact) {
+                targetContentW = std::max(1.0, rootW - nav.CompactPaneLength());
+            }
+            ApplyResponsiveLayout(targetContentW);
+        }
+    }
+
+    if (m_currentPage == UiNavPage::Diagnostics) {
+        UpdateDiagEmbeddedPaneHeights();
+    }
+
+    if (!isSettled) {
+        SnapNavSplitViewVisualState(targetOpen);
+    }
+
+    try {
+        if (auto bdr = NavVersionFooterBorder()) bdr.UpdateLayout();
+        if (auto host = PageHostGrid()) host.UpdateLayout();
+    } catch (...) {}
+}
+
+void MainWindow::UpdateNavPaneFooterAndBadges(std::optional<bool> overrideOpen) {
+    bool isOpen = true;
+    if (overrideOpen.has_value()) {
+        isOpen = *overrideOpen;
+    } else if (auto nav = NavView()) {
         isOpen = nav.IsPaneOpen();
     }
 
@@ -1270,6 +1455,14 @@ void MainWindow::OnRootGridSizeChanged(IInspectable const&, SizeChangedEventArgs
 }
 
 void MainWindow::OnContentHostSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
+    if (m_navPaneTransitionLockUntilTick != 0 && GetTickCount64() < m_navPaneTransitionLockUntilTick) {
+        const double curRootW = (RootGrid() && RootGrid().ActualWidth() > 1.0) ? RootGrid().ActualWidth() : m_lastRootWinW;
+        if (std::fabs(curRootW - m_navPaneLockRootW) < 2.0) {
+            // Skip intermediate SplitView pane-animation width so inner layout never bounces!
+            return;
+        }
+        m_navPaneTransitionLockUntilTick = 0;
+    }
     ApplyResponsiveLayout(args.NewSize().Width);
 }
 
@@ -1340,6 +1533,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
                    : (contentWidth >= 680.0)  ? 2
                    : (contentWidth >= 560.0)  ? 1 : 0;
     if (tier == m_lastCompactTier) return;
+    const int prevTier = m_lastCompactTier;
     m_lastCompactTier = tier;
 
     const double padX = (tier >= 4) ? 32.0
@@ -1944,8 +2138,12 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     }
 
     if (m_currentPage == UiNavPage::FontSubstitution) {
-        ScheduleRebuildFontSubRuleList();
-        ScheduleRefreshFontSubPriorityAndPreviews();
+        // Only rebuild custom rule cards when stacked mode (tier < 2 vs tier >= 2) actually changes;
+        // avoids clearing & re-realizing ListFontSubRules unnecessarily on 2<->3<->4 pane toggles!
+        if (prevTier < 0 || (prevTier < 2) != (tier < 2)) {
+            RebuildFontSubRuleList();
+        }
+        RefreshFontSubPriorityAndPreviews();
     }
 }
 
@@ -6524,6 +6722,9 @@ static std::wstring FormatCycleIssueText(const FontSubCycleIssue& iss) {
         case FontSubCycleKind::RegionFallbackSelf:
             return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
                 iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackSource:
+            return i18n::TrFmt("gui.fontsub.cycle.region_source_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::RegionFallbackCycle:
             if (iss.involvedRuleIndices.empty()) {
                 return i18n::TrFmt("gui.fontsub.cycle.region_cycle_cross_warn",
@@ -8237,6 +8438,7 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
     }
 
     m_fontSubDraft      = Backend().fontSubSettings;
+    m_ruleExtraAddedRegions.assign(m_fontSubDraft.rules.size(), 0u);
     m_fontSubSyncedRev  = beRev;
     m_fontSubDirty      = false;
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
@@ -9431,6 +9633,9 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
         if (args.Key() == VirtualKey::Delete) {
             args.Handled(true);
             if (ruleIdx < m_fontSubDraft.rules.size()) {
+                if (ruleIdx < m_ruleExtraAddedRegions.size()) {
+                    m_ruleExtraAddedRegions[ruleIdx] |= FontRegionBit(region);
+                }
                 m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
                 m_fontSubDirty = true;
                 CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
@@ -9463,6 +9668,9 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
 
     removeBtn.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
         if (ruleIdx < m_fontSubDraft.rules.size()) {
+            if (ruleIdx < m_ruleExtraAddedRegions.size()) {
+                m_ruleExtraAddedRegions[ruleIdx] |= FontRegionBit(region);
+            }
             m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
             m_fontSubDirty = true;
             CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
@@ -10231,20 +10439,81 @@ void MainWindow::RebuildFontSubRuleList() {
         chkFallbackSys.Unchecked([onFallbackToggle](IInspectable const&, RoutedEventArgs const&) { onFallbackToggle(false); });
         tgtCol.Children().Append(chkFallbackSys);
 
-        // Per-rule Option 2 & 2-1: Source character regions missing in the target font, paired with
-        // region-filtered companion fallback font pickers directly below the target font!
+        // Per-rule Option 2 & 2-1: Major character region support directly below the target font!
+        // - When `fallbackToSystemDefault` is UNCHECKED: global major character region support —
+        //   all major regions supported by the source font group are listed by default, and any
+        //   remaining global major regions can be added via `+ 문자 영역 지원 추가`.
+        // - When `fallbackToSystemDefault` is CHECKED: source regions missing in target are listed
+        //   by default, and `+ 문자 영역 지원 추가` also allows adding any major region (e.g. to
+        //   assign a differing region font on a self-same rule like NanumMyeongjo -> NanumMyeongjo!).
+        if (m_ruleExtraAddedRegions.size() != m_fontSubDraft.rules.size()) {
+            m_ruleExtraAddedRegions.resize(m_fontSubDraft.rules.size(), 0u);
+        }
         const bool targetInstalled = !rule.target.empty() && IsFontInstalledOnSystem(rule.target);
         if (!rule.sources.empty() && targetInstalled) {
-            const FontUnicodeRegionMask missingMask = ComputeRuleMissingRegions(rule);
+            const bool globalMode = !rule.fallbackToSystemDefault;
+            const FontUnicodeRegionMask sourceUnionMask = ComputeRuleSourceUnionRegions(rule);
+            const FontUnicodeRegionMask missingMask     = ComputeRuleMissingRegions(rule);
+            const FontUnicodeRegionMask targetMask      = GetInstalledFontUnicodeRegions(ResolveCanonicalInstalledFontName(rule.target));
+            const FontUnicodeRegionMask baseMask        = globalMode ? sourceUnionMask : missingMask;
+            const FontUnicodeRegionMask extraMask       = m_ruleExtraAddedRegions[rIdx];
+
+            FontUnicodeRegionMask displayedMask = 0u;
             std::vector<FontUnicodeRegion> displayedRegions;
+            std::vector<FontUnicodeRegion> addableRegions;
             for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
                 const auto reg = static_cast<FontUnicodeRegion>(ri);
-                if ((missingMask & FontRegionBit(reg)) != 0u || !rule.GetRegionFallbackFont(reg).empty()) {
+                const FontUnicodeRegionMask bit = FontRegionBit(reg);
+                if ((baseMask & bit) != 0u || (extraMask & bit) != 0u || !rule.GetRegionFallbackFont(reg).empty()) {
+                    displayedMask |= bit;
                     displayedRegions.push_back(reg);
+                } else {
+                    addableRegions.push_back(reg);
                 }
             }
 
-            if (displayedRegions.empty()) {
+            auto makeAddGlobalRegionButton = [&]() -> Button {
+                Button addRegBtn;
+                addRegBtn.Content(box_value(W2H(i18n::Tr("gui.fontsub.rule.add_region_btn"))));
+                addRegBtn.FontSize(12);
+                addRegBtn.Padding({ 10, 5, 10, 5 });
+                addRegBtn.CornerRadius({ 6, 6, 6, 6 });
+                addRegBtn.HorizontalAlignment(HorizontalAlignment::Left);
+                ToolTipService::SetToolTip(addRegBtn, box_value(W2H(i18n::Tr("gui.fontsub.rule.add_region_tip"))));
+
+                MenuFlyout flyout;
+                for (const FontUnicodeRegion addReg : addableRegions) {
+                    const std::wstring addName   = i18n::Tr(GetFontUnicodeRegionI18nKey(addReg));
+                    const std::wstring addSample = GetFontUnicodeRegionSample(addReg);
+                    MenuFlyoutItem item;
+                    item.Text(W2H(addSample.empty() ? addName : (addName + L"  (" + addSample + L")")));
+                    item.Click([this, rIdx, addReg](IInspectable const&, RoutedEventArgs const&) {
+                        if (rIdx >= m_fontSubDraft.rules.size()) return;
+                        if (m_ruleExtraAddedRegions.size() != m_fontSubDraft.rules.size()) {
+                            m_ruleExtraAddedRegions.resize(m_fontSubDraft.rules.size(), 0u);
+                        }
+                        m_ruleExtraAddedRegions[rIdx] |= FontRegionBit(addReg);
+                        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                        ActiveFontChipEditor ed{};
+                        ed.active           = true;
+                        ed.ownerTier        = FontSubOwnerTier::CustomRule;
+                        ed.ruleIdx          = rIdx;
+                        ed.isRegionFallback = true;
+                        ed.region           = addReg;
+                        ed.isAdd            = true;
+                        m_activeFontEditor  = ed;
+                        ScheduleRebuildFontSubRuleList();
+                    });
+                    flyout.Items().Append(item);
+                }
+                addRegBtn.Flyout(flyout);
+                return addRegBtn;
+            };
+
+            if (!globalMode && displayedRegions.empty()) {
+                StackPanel okAndAddStack;
+                okAndAddStack.Spacing(6);
+
                 Border okStrip;
                 okStrip.CornerRadius({ 6, 6, 6, 6 });
                 okStrip.Padding({ 10, 6, 10, 6 });
@@ -10257,14 +10526,19 @@ void MainWindow::RebuildFontSubRuleList() {
                 okTb.Foreground(greenTb.title);
                 okTb.TextWrapping(TextWrapping::Wrap);
                 okStrip.Child(okTb);
-                tgtCol.Children().Append(okStrip);
+                okAndAddStack.Children().Append(okStrip);
+
+                if (!addableRegions.empty()) {
+                    okAndAddStack.Children().Append(makeAddGlobalRegionButton());
+                }
+                tgtCol.Children().Append(okAndAddStack);
             } else {
                 Border missBox;
                 missBox.CornerRadius({ 6, 6, 6, 6 });
                 missBox.Padding({ 10, 8, 10, 8 });
                 missBox.BorderThickness({ 1, 1, 1, 1 });
                 missBox.Background(prevBg);
-                missBox.BorderBrush(amberTb.border);
+                missBox.BorderBrush(globalMode ? rowBorder : amberTb.border);
 
                 StackPanel missStack;
                 missStack.Spacing(8);
@@ -10273,15 +10547,21 @@ void MainWindow::RebuildFontSubRuleList() {
                 missHdrStack.Spacing(2);
 
                 TextBlock missHdr;
-                missHdr.Text(W2H(i18n::TrFmt("gui.fontsub.rule.missing_regions_hdr", displayedRegions.size())));
+                if (globalMode) {
+                    missHdr.Text(W2H(i18n::TrFmt("gui.fontsub.rule.global_regions_hdr", displayedRegions.size())));
+                    missHdr.Foreground(normalBrush);
+                } else {
+                    missHdr.Text(W2H(i18n::TrFmt("gui.fontsub.rule.missing_regions_hdr", displayedRegions.size())));
+                    missHdr.Foreground(amberTb.title);
+                }
                 missHdr.FontSize(12);
                 missHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-                missHdr.Foreground(amberTb.title);
                 missHdr.TextWrapping(TextWrapping::Wrap);
                 missHdrStack.Children().Append(missHdr);
 
                 TextBlock missDesc;
-                missDesc.Text(W2H(i18n::Tr("gui.fontsub.rule.missing_regions_desc")));
+                missDesc.Text(W2H(i18n::Tr(globalMode ? "gui.fontsub.rule.global_regions_desc"
+                                                      : "gui.fontsub.rule.missing_regions_desc")));
                 missDesc.FontSize(11);
                 missDesc.Foreground(mutedBrush);
                 missDesc.TextWrapping(TextWrapping::Wrap);
@@ -10289,6 +10569,9 @@ void MainWindow::RebuildFontSubRuleList() {
                 missStack.Children().Append(missHdrStack);
 
                 for (const FontUnicodeRegion reg : displayedRegions) {
+                    const FontUnicodeRegionMask regBit = FontRegionBit(reg);
+                    const bool isExtraAddedRow = ((baseMask & regBit) == 0u);
+                    const bool targetCoversReg = ((targetMask & regBit) != 0u);
                     const std::wstring regName   = i18n::Tr(GetFontUnicodeRegionI18nKey(reg));
                     const std::wstring regSample = GetFontUnicodeRegionSample(reg);
                     const std::wstring curFb     = rule.GetRegionFallbackFont(reg);
@@ -10308,7 +10591,7 @@ void MainWindow::RebuildFontSubRuleList() {
                     StackPanel regRowStack;
                     regRowStack.Spacing(5);
 
-                    // Header line: Region display name + representative sample glyph badge
+                    // Header line: Region display name + representative sample glyph badge (+ remove button on extra-added global rows)
                     winrt::SaeotWinUI::WrapPanel regTitleWrap;
                     regTitleWrap.HorizontalSpacing(6);
                     regTitleWrap.VerticalSpacing(3);
@@ -10337,7 +10620,53 @@ void MainWindow::RebuildFontSubRuleList() {
                         sampBadge.Child(sampTb);
                         regTitleWrap.Children().Append(sampBadge);
                     }
-                    regRowStack.Children().Append(regTitleWrap);
+
+                    if (isExtraAddedRow) {
+                        Grid regHdrGrid;
+                        ColumnDefinition rc0; rc0.Width(GridLength{ 1.0, GridUnitType::Star });
+                        ColumnDefinition rc1; rc1.Width(GridLength{ 1.0, GridUnitType::Auto });
+                        regHdrGrid.ColumnDefinitions().Append(rc0);
+                        regHdrGrid.ColumnDefinitions().Append(rc1);
+                        regHdrGrid.ColumnSpacing(6);
+                        Grid::SetColumn(regTitleWrap, 0);
+                        regHdrGrid.Children().Append(regTitleWrap);
+
+                        Button remRegBtn;
+                        remRegBtn.Content(box_value(L"×"));
+                        remRegBtn.Width(22);
+                        remRegBtn.Height(22);
+                        remRegBtn.MinWidth(22);
+                        remRegBtn.MinHeight(22);
+                        remRegBtn.Padding({ 0, 0, 0, 0 });
+                        remRegBtn.FontSize(11);
+                        remRegBtn.CornerRadius({ 4, 4, 4, 4 });
+                        remRegBtn.Foreground(mutedBrush);
+                        remRegBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+                        remRegBtn.BorderThickness({ 0, 0, 0, 0 });
+                        remRegBtn.VerticalAlignment(VerticalAlignment::Top);
+                        ToolTipService::SetToolTip(remRegBtn, box_value(W2H(i18n::Tr("gui.fontsub.rule.remove_region_tip"))));
+                        remRegBtn.Click([this, rIdx, reg](IInspectable const&, RoutedEventArgs const&) {
+                            if (rIdx >= m_fontSubDraft.rules.size()) return;
+                            if (rIdx < m_ruleExtraAddedRegions.size()) {
+                                m_ruleExtraAddedRegions[rIdx] &= ~FontRegionBit(reg);
+                            }
+                            if (!m_fontSubDraft.rules[rIdx].GetRegionFallbackFont(reg).empty()) {
+                                m_fontSubDraft.rules[rIdx].ClearRegionFallbackFont(reg);
+                                m_fontSubDirty = true;
+                                RefreshFontSubPriorityAndPreviews();
+                                UpdateFontSubSaveStatusLine();
+                            }
+                            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                            m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+                            ParkFontSubFocusNeutrally();
+                            ScheduleRebuildFontSubRuleList();
+                        });
+                        Grid::SetColumn(remRegBtn, 1);
+                        regHdrGrid.Children().Append(remRegBtn);
+                        regRowStack.Children().Append(regHdrGrid);
+                    } else {
+                        regRowStack.Children().Append(regTitleWrap);
+                    }
 
                     // Paired companion font picker line (same chip + '+' / inline AutoSuggestBox UX,
                     // strictly filtered to installed fonts covering `reg`!)
@@ -10401,7 +10730,10 @@ void MainWindow::RebuildFontSubRuleList() {
                         emptyHint.FontSize(11.5);
                         emptyHint.VerticalAlignment(VerticalAlignment::Center);
                         emptyHint.TextWrapping(TextWrapping::Wrap);
-                        if (avail.empty()) {
+                        if (targetCoversReg) {
+                            emptyHint.Foreground(mutedBrush);
+                            emptyHint.Text(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_keep_target_hint")));
+                        } else if (avail.empty()) {
                             emptyHint.Foreground(redTb.title);
                             emptyHint.Text(W2H(i18n::Tr("gui.fontsub.rule.region_no_installed_fonts")));
                         } else if (rule.fallbackToSystemDefault) {
@@ -10417,6 +10749,10 @@ void MainWindow::RebuildFontSubRuleList() {
                     regRowStack.Children().Append(regPickerWrap);
                     regCard.Child(regRowStack);
                     missStack.Children().Append(regCard);
+                }
+
+                if (!addableRegions.empty()) {
+                    missStack.Children().Append(makeAddGlobalRegionButton());
                 }
 
                 missBox.Child(missStack);
@@ -10442,6 +10778,9 @@ void MainWindow::RebuildFontSubRuleList() {
         delRowBtn.Click([this, rIdx](IInspectable const&, RoutedEventArgs const&) {
             if (rIdx < m_fontSubDraft.rules.size()) {
                 m_fontSubDraft.rules.erase(m_fontSubDraft.rules.begin() + static_cast<ptrdiff_t>(rIdx));
+                if (rIdx < m_ruleExtraAddedRegions.size()) {
+                    m_ruleExtraAddedRegions.erase(m_ruleExtraAddedRegions.begin() + static_cast<ptrdiff_t>(rIdx));
+                }
                 CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
                 m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
                 ParkFontSubFocusNeutrally();
@@ -10545,6 +10884,7 @@ void MainWindow::OnAddFontSubRuleClick(IInspectable const&, RoutedEventArgs cons
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
     CloseAllFontSubSuggestionLists();
     m_fontSubDraft.rules.emplace_back();
+    m_ruleExtraAddedRegions.push_back(0u);
     m_fontSubDirty = true;
     RebuildFontSubRuleList();
 }

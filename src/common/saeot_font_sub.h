@@ -303,8 +303,9 @@ enum class FontSubCycleKind : uint8_t {
     SelfCycle,           // Rule #i maps source A -> target A (same family / bilingual alias) -> blocked at runtime
     RuleCycle,           // Rule #i's target participates in a cross-rule loop (e.g. A -> B -> A) -> blocked at runtime
     LeadsIntoCycle,      // Rule/slot's target enters a downstream cycle (e.g. X -> A -> B -> A) -> blocked at runtime
-    RegionFallbackSelf,  // Missing-region fallback equals this rule/slot's own target font -> blocked at runtime
-    RegionFallbackCycle, // Missing-region fallback enters a cycle or loops back via another rule/tier -> blocked at runtime
+    RegionFallbackSelf,   // Missing-region fallback equals this rule/slot's own target font -> blocked at runtime
+    RegionFallbackSource, // Region fallback equals one of this rule's own source fonts -> blocked at runtime
+    RegionFallbackCycle,  // Missing-region fallback enters a cycle or loops back via another rule/tier -> blocked at runtime
     ChainedTargetNotice, // Acyclic cross-rule chain (Rule #i target is a source in Rule #j: A -> B -> C) -> notice only
     CrossTierCycle,      // Cross-tier or cross-style cycle (e.g. WinUI <-> Rule, CommonStyle <-> Rule, Sans <-> Serif) -> blocked at runtime
 };
@@ -563,6 +564,8 @@ std::vector<FontUnicodeCodepointRange> GetFontUnicodeRegionRanges(FontUnicodeReg
 FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontName);
 // Queries effective Unicode coverage for a source font (live cmap if installed, canonical known mask if uninstalled).
 FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName);
+// Computes union of effective Unicode character regions supported by rule.sources.
+FontUnicodeRegionMask ComputeRuleSourceUnionRegions(const FontSubstitutionRule& rule);
 // Computes regions covered by rule.sources that rule.target cannot cover (0 if target is empty/uninstalled or covers all).
 FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule);
 // Computes major character regions (Latin, Extended Latin, C/J/K, Symbols) that an installed font cannot cover (0 if empty/uninstalled).

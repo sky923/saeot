@@ -1947,6 +1947,36 @@ bool MacOSFreeTypeEngine::ResolveNamedFallbackGlyph(
     return false;
 }
 
+bool MacOSFreeTypeEngine::ResolvePolicyExplicitRegionOverrideGlyph(
+    const RuntimeFontSubPolicy& policy,
+    uint32_t codepoint,
+    const wchar_t* localeName,
+    uint64_t primaryFaceKey,
+    uint64_t& outFaceKey,
+    uint32_t& outGlyphIndex)
+{
+    outFaceKey = 0;
+    outGlyphIndex = 0;
+    if (!policy.hasPolicy || !policy.HasAnyRegionFallback() || codepoint < 0x20u) {
+        return false;
+    }
+    if (IsSaeotSymbolCodepoint(codepoint) || IsEmojiCodepoint(codepoint)) {
+        return false;
+    }
+    FontUnicodeRegion regs[3]{};
+    const size_t nReg = GetCandidateRegionsForCodepoint(codepoint, localeName, regs);
+    for (size_t i = 0; i < nReg; ++i) {
+        const size_t ri = static_cast<size_t>(regs[i]);
+        if (ri < kFontUnicodeRegionCount && !policy.regionFallbackFont[ri].empty() &&
+            !AreSameFontFamilyByAlias(policy.regionFallbackFont[ri], policy.targetFont)) {
+            if (ResolveNamedFallbackGlyph(policy.regionFallbackFont[ri], codepoint, primaryFaceKey, outFaceKey, outGlyphIndex)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool MacOSFreeTypeEngine::ResolvePolicyFallbackGlyph(
     const RuntimeFontSubPolicy& policy,
     uint32_t codepoint,
@@ -2875,6 +2905,14 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
                     activeFace = emojiFallbackKey;
                     gidx = emGidx;
                 }
+            }
+        }
+        if (!preferSaeotSymbol && activeFace == faceKey && subPolicy && subPolicy->hasPolicy && subPolicy->HasAnyRegionFallback()) {
+            uint64_t ovFace = 0;
+            uint32_t ovGidx = 0;
+            if (ResolvePolicyExplicitRegionOverrideGlyph(*subPolicy, cp, nullptr, faceKey, ovFace, ovGidx)) {
+                activeFace = ovFace;
+                gidx = ovGidx;
             }
         }
         if (gidx == 0) {

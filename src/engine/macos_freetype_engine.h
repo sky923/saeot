@@ -250,6 +250,17 @@ public:
         uint64_t& outFaceKey,
         uint32_t& outGlyphIndex);
 
+    // Resolves an explicitly configured per-region override font EVEN WHEN the primary target font
+    // already contains a glyph for `codepoint` (e.g. NanumMyeongjo -> NanumMyeongjo with LatinBasic -> SF Pro,
+    // or global major-region overrides). Protects Saeot Symbols and Color Emojis.
+    bool ResolvePolicyExplicitRegionOverrideGlyph(
+        const RuntimeFontSubPolicy& policy,
+        uint32_t codepoint,
+        const wchar_t* localeName,
+        uint64_t primaryFaceKey,
+        uint64_t& outFaceKey,
+        uint32_t& outGlyphIndex);
+
     // Resolves a missing codepoint honoring a Font Substitution Rule's per-region companion fallbacks
     // and `fallbackToSystemDefault` setting (sets outSuppressedByPolicy=true when fallback is disallowed).
     bool ResolvePolicyFallbackGlyph(

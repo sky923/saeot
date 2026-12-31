@@ -1920,14 +1920,73 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
         return nullptr;
     };
 
-    // Pass 1: Detect same-rule self-cycles (A -> A) and populate source ownership table.
+    // Pass 1A: Populate source ownership table FIRST across all rules so self-loop rules can
+    // inspect whether their region fallbacks are valid & cycle-free before deciding SelfCycle!
     for (size_t i = 0; i < n; ++i) {
         const auto& r = settings.rules[i];
-        if (r.sources.empty()) continue;
+        for (const auto& sRaw : r.sources) {
+            std::wstring sKey = CanonicalGraphFontKey(TrimFontName(sRaw));
+            if (sKey.empty()) continue;
+            if (sourceKeyToRuleIdx.find(sKey) == sourceKeyToRuleIdx.end()) {
+                sourceKeyToRuleIdx.emplace(sKey, i);
+            }
+        }
+    }
+
+    // Helper: returns true iff a Custom Rule's configured region fallback is non-empty, not excluded,
+    // differs from the rule's own target and ALL of its own sources, and does not immediately loop back
+    // to the rule's own target through another rule.
+    auto isValidDifferingRegionFallbackForRule = [&](size_t ruleIdx, const FontRegionFallback& rf) -> bool {
+        const auto& r = settings.rules[ruleIdx];
+        const std::wstring fbDisp = TrimFontName(rf.font);
+        const std::wstring fbKey  = CanonicalGraphFontKey(fbDisp);
+        if (fbKey.empty() || IsFontExcludedFromSubstitution(fbDisp)) return false;
+
+        const std::wstring ruleTargetBaseKey = CanonicalBaseGraphFontKey(ruleTargetDisp[ruleIdx]);
+        const std::wstring fbBaseKey         = CanonicalBaseGraphFontKey(fbDisp);
+        if (!ruleTargetKey[ruleIdx].empty() &&
+            (fbKey == ruleTargetKey[ruleIdx] || (!ruleTargetBaseKey.empty() && fbBaseKey == ruleTargetBaseKey))) {
+            return false;
+        }
+        for (const auto& sRaw : r.sources) {
+            const std::wstring sKey = CanonicalGraphFontKey(TrimFontName(sRaw));
+            if (!sKey.empty() && sKey == fbKey) return false;
+        }
+        // Check that following another rule j != ruleIdx does not cycle back to ruleIdx's target
+        const size_t* pFbRule = findRuleForKey(fbKey);
+        if (pFbRule && *pFbRule != ruleIdx) {
+            size_t curRule = *pFbRule;
+            std::unordered_set<size_t> seen;
+            for (size_t step = 0; step <= n + 1u; ++step) {
+                if (!seen.insert(curRule).second) return false;
+                if (ruleTargetKey[curRule].empty()) break;
+                if (!ruleTargetKey[ruleIdx].empty() &&
+                    (ruleTargetKey[curRule] == ruleTargetKey[ruleIdx] ||
+                     (!ruleTargetBaseKey.empty() && CanonicalBaseGraphFontKey(ruleTargetDisp[curRule]) == ruleTargetBaseKey))) {
+                    return false;
+                }
+                const size_t* pNxt = findRuleForKey(ruleTargetKey[curRule]);
+                if (!pNxt || *pNxt == curRule) break;
+                curRule = *pNxt;
+            }
+        }
+        return true;
+    };
+
+    // Pass 1B: Detect same-rule self-cycles (A -> A).
+    // When a rule maps a source font to itself (e.g. NanumMyeongjo -> NanumMyeongjo) AND configures
+    // AT LEAST ONE valid differing major-region replacement font, the rule is RESOLVED cleanly:
+    // configured regions use their assigned fonts while all remaining regions keep the original font
+    // with ZERO infinite recursion! Only when NO valid differing region font is configured is the
+    // self-matching source blocked with a SelfCycle warning.
+    for (size_t i = 0; i < n; ++i) {
+        const auto& r = settings.rules[i];
+        if (r.sources.empty() || ruleTargetKey[i].empty()) continue;
 
         size_t validSrcCount = 0;
         size_t selfSrcCount  = 0;
         std::wstring firstSelfDisp;
+        std::vector<std::wstring> selfSrcDisps;
 
         for (const auto& sRaw : r.sources) {
             std::wstring sDisp = TrimFontName(sRaw);
@@ -1935,27 +1994,36 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
             if (sKey.empty()) continue;
             ++validSrcCount;
 
-            if (!ruleTargetKey[i].empty() && sKey == ruleTargetKey[i]) {
+            if (sKey == ruleTargetKey[i]) {
                 ++selfSrcCount;
                 if (firstSelfDisp.empty()) firstSelfDisp = sDisp;
-                addUniqueBlockedSource(i, sDisp);
-            }
-            if (sourceKeyToRuleIdx.find(sKey) == sourceKeyToRuleIdx.end()) {
-                sourceKeyToRuleIdx.emplace(sKey, i);
+                selfSrcDisps.push_back(sDisp);
             }
         }
 
         if (selfSrcCount > 0) {
-            FontSubCycleIssue iss{};
-            iss.kind            = FontSubCycleKind::SelfCycle;
-            iss.blocksAtRuntime = true;
-            iss.ruleIndex       = i;
-            iss.offendingFont   = ruleTargetDisp[i];
-            iss.cycleChainText  = firstSelfDisp + L" \u2192 " + ruleTargetDisp[i];
-            iss.involvedRuleIndices.push_back(i);
-            report.issues.push_back(std::move(iss));
-            if (validSrcCount > 0 && selfSrcCount == validSrcCount) {
-                report.ruleTargetBlocked[i] = true;
+            bool hasValidRegionOverride = false;
+            for (const auto& rf : r.regionFallbacks) {
+                if (isValidDifferingRegionFallbackForRule(i, rf)) {
+                    hasValidRegionOverride = true;
+                    break;
+                }
+            }
+            if (!hasValidRegionOverride) {
+                for (const auto& sDisp : selfSrcDisps) {
+                    addUniqueBlockedSource(i, sDisp);
+                }
+                FontSubCycleIssue iss{};
+                iss.kind            = FontSubCycleKind::SelfCycle;
+                iss.blocksAtRuntime = true;
+                iss.ruleIndex       = i;
+                iss.offendingFont   = ruleTargetDisp[i];
+                iss.cycleChainText  = firstSelfDisp + L" \u2192 " + ruleTargetDisp[i];
+                iss.involvedRuleIndices.push_back(i);
+                report.issues.push_back(std::move(iss));
+                if (validSrcCount > 0 && selfSrcCount == validSrcCount) {
+                    report.ruleTargetBlocked[i] = true;
+                }
             }
         }
     }
@@ -2032,6 +2100,11 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
             // Did we re-enter an already visited downstream rule (lollipop / entry into cycle)?
             auto visIt = std::find(visitedRules.begin(), visitedRules.end(), nextIdx);
             if (visIt != visitedRules.end()) {
+                // If the tail rule `nextIdx == visitedRules.back()` is a self-same rule cleanly resolved
+                // via differing region overrides (NOT blocked), the chain terminates safely at its target!
+                if (nextIdx == visitedRules.back() && !report.ruleTargetBlocked[nextIdx]) {
+                    break;
+                }
                 const std::wstring entrySrc = findMatchingSourceInRule(i, L"");
                 std::wstring chain = entrySrc;
                 for (const auto& e : edgeTargets) {
@@ -2442,10 +2515,8 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
         }
     }
 
-    // Pass 5: Detect missing-region companion fallback self-loops and cross-rule / cross-tier cycles
-    //         for Tier 1 Custom Rules!
-    // Note: picking one of Rule i's OWN source fonts as a missing-region fallback for Rule i is intentional
-    // and safe (resolved under FontFallbackTlsGuard / ReentrancyGuard without re-substituting).
+    // Pass 5: Detect missing-region / global-region companion fallback self-loops, own-source conflicts,
+    //         and cross-rule / cross-tier cycles for Tier 1 Custom Rules!
     for (size_t i = 0; i < n; ++i) {
         const auto& r = settings.rules[i];
         if (r.regionFallbacks.empty()) continue;
@@ -2468,6 +2539,31 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
                 iss.region           = rf.region;
                 iss.offendingFont    = fbDisp;
                 iss.cycleChainText   = ruleTargetDisp[i] + L" \u2192 " + fbDisp;
+                iss.involvedRuleIndices.push_back(i);
+                report.issues.push_back(std::move(iss));
+                continue;
+            }
+
+            // 5A-2: Region fallback equals one of this rule's OWN source fonts -> circular back-reference warning!
+            std::wstring matchedOwnSourceDisp;
+            for (const auto& sRaw : r.sources) {
+                const std::wstring sDisp = TrimFontName(sRaw);
+                if (!sDisp.empty() && CanonicalGraphFontKey(sDisp) == fbKey) {
+                    matchedOwnSourceDisp = sDisp;
+                    break;
+                }
+            }
+            if (!matchedOwnSourceDisp.empty()) {
+                FontSubCycleIssue iss{};
+                iss.kind             = FontSubCycleKind::RegionFallbackSource;
+                iss.ownerTier        = FontSubOwnerTier::CustomRule;
+                iss.blocksAtRuntime  = true;
+                iss.ruleIndex        = i;
+                iss.isRegionFallback = true;
+                iss.region           = rf.region;
+                iss.offendingFont    = fbDisp;
+                iss.cycleChainText   = matchedOwnSourceDisp + L" \u2192 " +
+                    (ruleTargetDisp[i].empty() ? fbDisp : (ruleTargetDisp[i] + L" [" + fbDisp + L"]"));
                 iss.involvedRuleIndices.push_back(i);
                 report.issues.push_back(std::move(iss));
                 continue;
@@ -2954,8 +3050,10 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             if (src.empty() || IsFontExcludedFromSubstitution(src)) continue;
 
             const bool selfLoopSource = (!canonicalTarget.empty() && AreSameFontFamilyByAlias(src, canonicalTarget));
-            const std::wstring effectiveSrcTarget = selfLoopSource ? std::wstring{} : canonicalTarget;
-            const bool srcCycleBlocked = ruleBlockedByCycle || selfLoopSource;
+            const bool selfResolvedByRegions = selfLoopSource && !ruleBlockedByCycle &&
+                !compiled->cycleReport.IsRuleSourceBlocked(rIdx, src) && pol.HasAnyRegionFallback();
+            const std::wstring effectiveSrcTarget = (selfLoopSource && !selfResolvedByRegions) ? std::wstring{} : canonicalTarget;
+            const bool srcCycleBlocked = ruleBlockedByCycle || (selfLoopSource && !selfResolvedByRegions);
 
             pol.sourceUnionMask |= GetEffectiveSourceFontUnicodeRegions(src);
             std::wstring canonSrc = ResolveCanonicalInstalledFontName(src);
@@ -2994,10 +3092,9 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             const CompiledCustomMatch* nextM = LookupCustomRuleForFont(compiled->customSourceToTarget, curTarget, {}, &viaBaseStrip);
             if (!nextM) break;
             if (hop == 0u && nextM->ruleIndex == kv.second.ruleIndex &&
-                (viaBaseStrip || nextM->target.empty())) {
-                // Single-rule weight promotion (e.g. Noto Sans KR -> Noto Sans KR Medium) or
-                // partial self-cycle (e.g. { Helvetica, Arial } -> Arial where Arial itself is blocked
-                // to system default while Helvetica -> Arial terminates cleanly): stop at curTarget!
+                (viaBaseStrip || nextM->target.empty() || AreSameFontFamilyByAlias(curTarget, nextM->target))) {
+                // Single-rule weight promotion (e.g. Noto Sans KR -> Noto Sans KR Medium),
+                // partial self-cycle, or self-same rule resolved via region overrides: stop at curTarget!
                 break;
             }
             if (nextM->blockedByCycle) {
@@ -3395,9 +3492,24 @@ bool ResolveFromCompiled(
             it = c.customSourceToTarget.find(strippedLow);
         }
         if (it != c.customSourceToTarget.end()) {
-            // Empty target means rule had an empty or uninstalled target -> keep system default!
-            if (it->second.target.empty() || AreSameFontFamilyByAlias(it->second.target, req) ||
-                (hasStripped && AreSameFontFamilyByAlias(it->second.target, strippedLow))) {
+            // Empty target means rule had an empty, uninstalled, or cycle-blocked target -> keep system default!
+            if (it->second.target.empty()) {
+                return false;
+            }
+            const bool sameFamily = AreSameFontFamilyByAlias(it->second.target, req) ||
+                (hasStripped && AreSameFontFamilyByAlias(it->second.target, strippedLow));
+            if (sameFamily) {
+                // Self-same rule resolved via differing major-region overrides (e.g. NanumMyeongjo ->
+                // NanumMyeongjo with LatinBasic -> SF Pro): keep the original font for non-overridden
+                // regions while delivering the active RuntimeFontSubPolicy to policy-aware callers!
+                if (outPolicy && !it->second.blockedByCycle &&
+                    it->second.ruleIndex < c.customRulePolicies.size() &&
+                    c.customRulePolicies[it->second.ruleIndex].HasAnyRegionFallback()) {
+                    outTargetFont = it->second.target;
+                    *outPolicy = c.customRulePolicies[it->second.ruleIndex];
+                    attachOriginalRequested(outPolicy, outTargetFont);
+                    return true;
+                }
                 return false;
             }
             outTargetFont = it->second.target;
@@ -4265,11 +4377,16 @@ FontSubTraceResult TraceFontSubstitutionFromSettings(
                 }
                 return res;
             }
-            if (!it->second.target.empty() && !AreSameFontFamilyByAlias(it->second.target, res.requestedFont)) {
-                res.substituted = true;
-                res.effectiveFont = it->second.target;
-                if (it->second.ruleIndex < compiled->customRulePolicies.size()) {
-                    res.policy = compiled->customRulePolicies[it->second.ruleIndex];
+            if (!it->second.target.empty()) {
+                const bool sameFam = AreSameFontFamilyByAlias(it->second.target, res.requestedFont);
+                const bool hasRegOv = (it->second.ruleIndex < compiled->customRulePolicies.size()) &&
+                                      compiled->customRulePolicies[it->second.ruleIndex].HasAnyRegionFallback();
+                if (!sameFam || hasRegOv) {
+                    res.substituted = true;
+                    res.effectiveFont = it->second.target;
+                    if (it->second.ruleIndex < compiled->customRulePolicies.size()) {
+                        res.policy = compiled->customRulePolicies[it->second.ruleIndex];
+                    }
                 }
             }
             return res;
@@ -4928,6 +5045,16 @@ FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& f
     return InferKnownUninstalledFontUnicodeRegions(trimmed);
 }
 
+FontUnicodeRegionMask ComputeRuleSourceUnionRegions(const FontSubstitutionRule& rule) {
+    FontUnicodeRegionMask sourceUnion = 0u;
+    for (const auto& src : rule.sources) {
+        std::wstring tr = TrimFontName(src);
+        if (tr.empty() || IsFontExcludedFromSubstitution(tr)) continue;
+        sourceUnion |= GetEffectiveSourceFontUnicodeRegions(tr);
+    }
+    return sourceUnion;
+}
+
 FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule) {
     if (rule.sources.empty() || rule.target.empty()) return 0u;
     std::wstring canonicalTarget = ResolveCanonicalInstalledFontName(rule.target);
@@ -4936,13 +5063,7 @@ FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule
     const FontUnicodeRegionMask targetMask = GetInstalledFontUnicodeRegions(canonicalTarget);
     if (targetMask == 0u) return 0u;
 
-    FontUnicodeRegionMask sourceUnion = 0u;
-    for (const auto& src : rule.sources) {
-        std::wstring tr = TrimFontName(src);
-        if (tr.empty() || IsFontExcludedFromSubstitution(tr)) continue;
-        sourceUnion |= GetEffectiveSourceFontUnicodeRegions(tr);
-    }
-    return sourceUnion & ~targetMask;
+    return ComputeRuleSourceUnionRegions(rule) & ~targetMask;
 }
 
 FontUnicodeRegionMask ComputeMajorMissingRegionsForFont(const std::wstring& fontName) {

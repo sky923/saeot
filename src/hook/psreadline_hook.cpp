@@ -61,9 +61,12 @@ struct PsrlConsoleState {
     COORD   lastRemapReal            = { 0, 0 };
     COORD   lastRemapBuggy           = { 0, 0 };
     bool    wroteDuringPass          = false;
+    bool    curPassInGhost           = false;
+    bool    curPassSawGhost          = false;
     bool    curPassHasNfd            = false;
     size_t  curPassLen               = 0;
     wchar_t curPassBuf[kPsrlRenderCap]{};
+    bool    prevPassSawGhost         = false;
     bool    prevPassHasNfd           = false;
     size_t  prevPassLen              = 0;
     wchar_t prevPassBuf[kPsrlRenderCap]{};
@@ -173,7 +176,9 @@ static bool IsPsrlNfdRemapActive() noexcept {
 static void AppendRenderChunkLocked(const wchar_t* wbuf, size_t wlen) noexcept {
     if (!wbuf || wlen == 0u || g_psrlState.curPassLen >= kPsrlRenderCap) return;
     std::wstring tmp;
-    AppendAnsiStrippedConsoleText(wbuf, wlen, tmp, kPsrlRenderCap - g_psrlState.curPassLen);
+    AppendAnsiStrippedConsoleText(
+        wbuf, wlen, tmp, kPsrlRenderCap - g_psrlState.curPassLen,
+        g_psrlState.curPassInGhost, g_psrlState.curPassSawGhost);
     if (tmp.empty()) return;
     const size_t avail = kPsrlRenderCap - g_psrlState.curPassLen;
     const size_t copyN = std::min(tmp.size(), avail);
@@ -214,9 +219,12 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
             g_psrlState.lastRemapActive = false;
             g_psrlState.prevPassLen = 0;
             g_psrlState.prevPassHasNfd = false;
+            g_psrlState.prevPassSawGhost = false;
         }
         g_psrlState.inRenderPass    = true;
         g_psrlState.wroteDuringPass = false;
+        g_psrlState.curPassInGhost  = false;
+        g_psrlState.curPassSawGhost = false;
         g_psrlState.curPassLen      = 0;
         g_psrlState.curPassHasNfd   = false;
         if (gotCsbi) {
@@ -229,6 +237,7 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
                 g_psrlState.lastRemapActive = false;
                 g_psrlState.prevPassLen     = 0;
                 g_psrlState.prevPassHasNfd  = false;
+                g_psrlState.prevPassSawGhost = false;
             }
             if (!g_psrlState.hasPromptAnchor) {
                 g_psrlState.promptAnchor    = csbi.dwCursorPosition;
@@ -244,8 +253,9 @@ static BOOL WINAPI Hook_SetConsoleCursorInfo(HANDLE hConsoleOutput, const CONSOL
         if (g_psrlState.hOut == hConsoleOutput) {
             g_psrlState.inRenderPass = false;
             if (g_psrlState.wroteDuringPass) {
-                g_psrlState.prevPassLen    = g_psrlState.curPassLen;
-                g_psrlState.prevPassHasNfd = g_psrlState.curPassHasNfd;
+                g_psrlState.prevPassLen      = g_psrlState.curPassLen;
+                g_psrlState.prevPassHasNfd   = g_psrlState.curPassHasNfd;
+                g_psrlState.prevPassSawGhost = g_psrlState.curPassSawGhost;
                 if (g_psrlState.curPassLen > 0u) {
                     std::wmemcpy(g_psrlState.prevPassBuf, g_psrlState.curPassBuf, g_psrlState.curPassLen);
                 }
@@ -391,6 +401,7 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
         bool  hasAnchor = false;
         bool  inPass    = false;
         bool  hasRenderedNfd = false;
+        bool  sawGhostInPass = false;
         std::wstring renderedCopy;
 
         AcquireSRWLockShared(&g_psrlStateLock);
@@ -402,9 +413,11 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
             if (nfdActive) {
                 if (g_psrlState.wroteDuringPass && g_psrlState.curPassHasNfd && g_psrlState.curPassLen >= 2u) {
                     hasRenderedNfd = true;
+                    sawGhostInPass = g_psrlState.curPassSawGhost;
                     renderedCopy.assign(g_psrlState.curPassBuf, g_psrlState.curPassLen);
                 } else if (!g_psrlState.wroteDuringPass && g_psrlState.prevPassHasNfd && g_psrlState.prevPassLen >= 2u) {
                     hasRenderedNfd = true;
+                    sawGhostInPass = g_psrlState.prevPassSawGhost;
                     renderedCopy.assign(g_psrlState.prevPassBuf, g_psrlState.prevPassLen);
                 }
             }
@@ -439,6 +452,8 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
                 g_psrlState.lastRemapActive = false;
                 if (inPass && dwCursorPosition.X == anchor.X && dwCursorPosition.Y == anchor.Y) {
                     // Fresh PSReadLine rewrite starting at promptAnchor: reset current-pass capture buffer
+                    g_psrlState.curPassInGhost  = false;
+                    g_psrlState.curPassSawGhost = false;
                     g_psrlState.curPassLen      = 0;
                     g_psrlState.curPassHasNfd   = false;
                     g_psrlState.wroteDuringPass = false;
@@ -474,14 +489,31 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
         }
 
         // Priority 1: NFD width overcount parity (covers pwsh.exe PSReadLine 2.4.5+ AND powershell.exe 2.0.0)
+        // Guard against double-shrinking when PSReadLine 2.4.5 has NO ghost prediction and simply echoes
+        // back the already-real live cursor position from OpenConsole (`csbi.dwCursorPosition`).
         if (hasRenderedNfd && !renderedCopy.empty()) {
-            int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
-            if (RemapPsReadLineNfdCursorCoord(
-                    anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
-                    renderedCopy.data(), renderedCopy.size(), buggy200, rx, ry)) {
-                mappedPos.X = static_cast<SHORT>(rx);
-                mappedPos.Y = static_cast<SHORT>(ry);
-                didRemap = true;
+            bool alreadyAtExactRealEnd = false;
+            if (!sawGhostInPass &&
+                dwCursorPosition.X == csbi.dwCursorPosition.X &&
+                dwCursorPosition.Y == csbi.dwCursorPosition.Y) {
+                int psEndX = 0, psEndY = 0, realEndX = 0, realEndY = 0;
+                if (ComputePsReadLineNfdEndCoords(
+                        anchor.X, anchor.Y, bufW,
+                        renderedCopy.data(), renderedCopy.size(), buggy200,
+                        psEndX, psEndY, realEndX, realEndY) &&
+                    dwCursorPosition.X == realEndX && dwCursorPosition.Y == realEndY) {
+                    alreadyAtExactRealEnd = true;
+                }
+            }
+            if (!alreadyAtExactRealEnd) {
+                int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
+                if (RemapPsReadLineNfdCursorCoord(
+                        anchor.X, anchor.Y, dwCursorPosition.X, dwCursorPosition.Y, bufW,
+                        renderedCopy.data(), renderedCopy.size(), buggy200, rx, ry)) {
+                    mappedPos.X = static_cast<SHORT>(rx);
+                    mappedPos.Y = static_cast<SHORT>(ry);
+                    didRemap = true;
+                }
             }
         }
 
@@ -589,7 +621,10 @@ static BOOL WINAPI Hook_WtWriteFile(
             : FALSE;
     }
 
-    if (!lpOverlapped && lpBuffer && nNumberOfBytesToWrite >= 2u && nNumberOfBytesToWrite <= 262144u) {
+    // Support BOTH synchronous (lpOverlapped == nullptr) and overlapped (lpOverlapped != nullptr)
+    // ConPTY input pipe writes! Windows Terminal's TerminalConnection.dll (`ConptyConnection::WriteInput`)
+    // opens the ConPTY pipe with FILE_FLAG_OVERLAPPED and passes a non-null OVERLAPPED on every write!
+    if (lpBuffer && nNumberOfBytesToWrite >= 2u && nNumberOfBytesToWrite <= 262144u) {
         const auto* rawBytes = static_cast<const uint8_t*>(lpBuffer);
         // Ultra-fast O(n) pre-filter (~3ns for normal ASCII/NFC/escape writes) BEFORE touching handle type or state
         if (MightContainUtf8OrWin32InputNfd(rawBytes, nNumberOfBytesToWrite)) {
@@ -599,13 +634,35 @@ static BOOL WINAPI Hook_WtWriteFile(
                 std::vector<uint8_t> normalized;
                 if (NormalizeTerminalConptyInputNfd(rawBytes, nNumberOfBytesToWrite, normalized) &&
                     !normalized.empty()) {
+                    const DWORD normLen = static_cast<DWORD>(normalized.size());
                     DWORD normWritten = 0;
-                    const BOOL ok = g_origWtWriteFile(
-                        hFile, normalized.data(), static_cast<DWORD>(normalized.size()), &normWritten, nullptr);
-                    if (lpNumberOfBytesWritten) {
-                        if (ok && normWritten == normalized.size()) {
-                            // Report caller's full requested byte count so ConptyConnection::WriteInput
-                            // never re-sends trailing bytes from the original NFD buffer!
+                    BOOL ok = g_origWtWriteFile(
+                        hFile, normalized.data(), normLen, &normWritten, lpOverlapped);
+                    if (lpOverlapped) {
+                        if (!ok && GetLastError() == ERROR_IO_PENDING) {
+                            // Wait cleanly for overlapped pipe completion BEFORE `normalized` leaves scope
+                            // (prevents any async use-after-free while preserving CancelIoEx error propagation).
+                            DWORD ovWritten = 0;
+                            if (GetOverlappedResult(hFile, lpOverlapped, &ovWritten, TRUE)) {
+                                ok = TRUE;
+                                normWritten = ovWritten;
+                            }
+                        }
+                        if (ok) {
+                            const DWORD actualWritten = (lpOverlapped->Internal == 0)
+                                ? static_cast<DWORD>(lpOverlapped->InternalHigh)
+                                : normWritten;
+                            if (actualWritten == normLen) {
+                                // Report caller's full original byte count so ConptyConnection::WriteInput
+                                // & any subsequent GetOverlappedResult never re-send trailing NFD bytes!
+                                lpOverlapped->InternalHigh = nNumberOfBytesToWrite;
+                                if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = nNumberOfBytesToWrite;
+                            } else if (lpNumberOfBytesWritten) {
+                                *lpNumberOfBytesWritten = std::min<DWORD>(actualWritten, nNumberOfBytesToWrite);
+                            }
+                        }
+                    } else if (lpNumberOfBytesWritten) {
+                        if (ok && normWritten == normLen) {
                             *lpNumberOfBytesWritten = nNumberOfBytesToWrite;
                         } else {
                             *lpNumberOfBytesWritten = std::min<DWORD>(normWritten, nNumberOfBytesToWrite);

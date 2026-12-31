@@ -4522,6 +4522,319 @@ static int EvaluatePolicyForDWriteMapChars(
     return 0;
 }
 
+// Applies explicit per-region companion font overrides (e.g. NanumMyeongjo -> NanumMyeongjo with
+// LatinBasic -> Georgia, or any Custom Rule with an explicit major-region font) even when the
+// primary target font already contains glyphs for that region. Protects Saeot Symbols & Color Emojis!
+// Returns:
+//   1 -> caller should replace mapped font/face with `*outFont`/`*outFace5` for `outLen`
+//   3 -> caller should truncate `*mappedLength` to `outLen` before a later explicit region override
+//   0 -> no explicit region override applies to `[0, origMappedLen)`
+static int TryApplyExplicitRegionOverrideForDWriteMapChars(
+    bool isCore,
+    const RuntimeFontSubPolicy& policy,
+    IDWriteFontCollection* baseFontCollection,
+    const std::wstring& slice,
+    const wchar_t* localeName,
+    DWRITE_FONT_WEIGHT weight,
+    DWRITE_FONT_STYLE style,
+    DWRITE_FONT_STRETCH stretch,
+    DWRITE_FONT_AXIS_VALUE const* fontAxisValues,
+    UINT32 fontAxisValueCount,
+    bool useAxesForFace5,
+    UINT32 origMappedLen,
+    IDWriteFont** outFont,
+    IDWriteFontFace5** outFace5,
+    UINT32& outLen)
+{
+    if (outFont)  *outFont  = nullptr;
+    if (outFace5) *outFace5 = nullptr;
+    outLen = 0;
+    if (slice.empty() || !policy.HasAnyRegionFallback()) return 0;
+
+    IDWriteFontCollection* col = AcquireSystemCollectionForFallback(isCore, baseFontCollection, useAxesForFace5);
+    if (!col) return 0;
+
+    auto isProtectedAt = [&](size_t pos, uint32_t cp, size_t unitLen) -> bool {
+        const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+        if (cat != SaeotSymbolCategory::None) return true;
+        const size_t nxt = pos + unitLen;
+        const bool nextIsEmojiVS = (nxt < slice.size() && slice[nxt] == 0xFE0Fu);
+        const bool nextIsTextVS  = (nxt < slice.size() && slice[nxt] == 0xFE0Eu);
+        return !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS);
+    };
+
+    auto findExplicitRegionForCp = [&](uint32_t cp, size_t& outRegIdx) -> bool {
+        FontUnicodeRegion regs[3]{};
+        const size_t nReg = GetCandidateRegionsForCodepoint(cp, localeName, regs);
+        for (size_t k = 0; k < nReg; ++k) {
+            const size_t ri = static_cast<size_t>(regs[k]);
+            if (ri < kFontUnicodeRegionCount && !policy.regionFallbackFont[ri].empty()) {
+                outRegIdx = ri;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    size_t u0 = 0;
+    const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+    size_t ri0 = kFontUnicodeRegionCount;
+    const bool cp0Explicit = !isProtectedAt(0, cp0, u0) && findExplicitRegionForCp(cp0, ri0);
+
+    if (cp0Explicit) {
+        if (useAxesForFace5 && outFace5) {
+            if (IDWriteFontFace5* ovFace5 = FindMatchingFontFace5InCollection(
+                    col, policy.regionFallbackFont[ri0].c_str(), fontAxisValues, fontAxisValueCount)) {
+                if (ovFace5->HasCharacter(cp0)) {
+                    size_t pos = u0;
+                    while (pos < slice.size()) {
+                        size_t ul = 0;
+                        const uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                        if (isProtectedAt(pos, cp, ul)) break;
+                        size_t ri = kFontUnicodeRegionCount;
+                        if (!findExplicitRegionForCp(cp, ri)) break;
+                        if (ri != ri0 && !AreSameFontFamilyByAlias(policy.regionFallbackFont[ri], policy.regionFallbackFont[ri0])) {
+                            break;
+                        }
+                        if (!ovFace5->HasCharacter(cp)) break;
+                        pos += ul;
+                    }
+                    *outFace5 = ovFace5;
+                    outLen = static_cast<UINT32>(pos);
+                    col->Release();
+                    return 1;
+                }
+                ovFace5->Release();
+            }
+        } else {
+            if (IDWriteFont* ovFont = FindMatchingFontInCollection(
+                    col, policy.regionFallbackFont[ri0].c_str(), weight, style, stretch)) {
+                BOOL has0 = FALSE;
+                if (SUCCEEDED(ovFont->HasCharacter(cp0, &has0)) && has0) {
+                    size_t pos = u0;
+                    while (pos < slice.size()) {
+                        size_t ul = 0;
+                        const uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                        if (isProtectedAt(pos, cp, ul)) break;
+                        size_t ri = kFontUnicodeRegionCount;
+                        if (!findExplicitRegionForCp(cp, ri)) break;
+                        if (ri != ri0 && !AreSameFontFamilyByAlias(policy.regionFallbackFont[ri], policy.regionFallbackFont[ri0])) {
+                            break;
+                        }
+                        BOOL h2 = FALSE;
+                        if (FAILED(ovFont->HasCharacter(cp, &h2)) || !h2) break;
+                        pos += ul;
+                    }
+                    if (outFont) {
+                        *outFont = ovFont;
+                        outLen = static_cast<UINT32>(pos);
+                        col->Release();
+                        return 1;
+                    } else if (outFace5) {
+                        IDWriteFontFace* ff = nullptr;
+                        bool ok = false;
+                        if (SUCCEEDED(ovFont->CreateFontFace(&ff)) && ff) {
+                            IDWriteFontFace5* ff5 = nullptr;
+                            if (SUCCEEDED(ff->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&ff5))) && ff5) {
+                                *outFace5 = ff5;
+                                ok = true;
+                            }
+                            ff->Release();
+                        }
+                        ovFont->Release();
+                        if (ok) {
+                            outLen = static_cast<UINT32>(pos);
+                            col->Release();
+                            return 1;
+                        }
+                        col->Release();
+                        return 0;
+                    }
+                }
+                ovFont->Release();
+            }
+        }
+    }
+
+    // cp0 was not overridden -> check if a later character inside [u0, min(slice.size(), origMappedLen))
+    // hits an explicit region override whose font actually contains that glyph; if so, truncate before it!
+    const size_t limit = std::min<size_t>(slice.size(), origMappedLen);
+    size_t pos = u0;
+    while (pos < limit) {
+        size_t ul = 0;
+        const uint32_t cp = DecodeUtf16At(slice, pos, ul);
+        size_t ri = kFontUnicodeRegionCount;
+        if (!isProtectedAt(pos, cp, ul) && findExplicitRegionForCp(cp, ri)) {
+            bool hasGlyph = false;
+            if (useAxesForFace5 && outFace5) {
+                if (IDWriteFontFace5* probeF5 = FindMatchingFontFace5InCollection(
+                        col, policy.regionFallbackFont[ri].c_str(), fontAxisValues, fontAxisValueCount)) {
+                    hasGlyph = probeF5->HasCharacter(cp) != FALSE;
+                    probeF5->Release();
+                }
+            } else {
+                if (IDWriteFont* probeF = FindMatchingFontInCollection(
+                        col, policy.regionFallbackFont[ri].c_str(), weight, style, stretch)) {
+                    BOOL h = FALSE;
+                    hasGlyph = SUCCEEDED(probeF->HasCharacter(cp, &h)) && h != FALSE;
+                    probeF->Release();
+                }
+            }
+            if (hasGlyph) {
+                outLen = static_cast<UINT32>(pos);
+                col->Release();
+                return 3;
+            }
+        }
+        pos += ul;
+    }
+
+    col->Release();
+    return 0;
+}
+
+// Applies explicit per-region companion font overrides directly to an IDWriteTextLayout so
+// DirectWrite internal non-virtual layout shaping (which otherwise keeps glyphs covered by the
+// base font) renders explicitly overridden major regions in their assigned fonts.
+static void ApplyExplicitRegionOverridesToTextLayout(
+    IDWriteFactory* factory,
+    IDWriteTextLayout* tl,
+    WCHAR const* string,
+    UINT32 stringLength) noexcept
+{
+    if (!tl || !string || stringLength == 0u || stringLength > 65536u ||
+        !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        IsCurrentProcessWpfRuntime()) {
+        return;
+    }
+    try {
+        std::wstring famName;
+        RuntimeFontSubPolicy pol{};
+        if (!ReadTextFormatFamilyName(tl, famName) ||
+            !TryLookupDWriteFontSubPolicyForBase(famName.c_str(), pol) ||
+            !pol.hasPolicy || !pol.HasAnyRegionFallback()) {
+            return;
+        }
+
+        FontFallbackTlsGuard guard;
+        IDWriteTextFormat* tf = static_cast<IDWriteTextFormat*>(tl);
+        IDWriteFontCollection* col = nullptr;
+        bool releaseCol = false;
+        if (SUCCEEDED(tf->GetFontCollection(&col)) && col) {
+            if (!IsSystemOrNullFontCollection(factory, col)) {
+                col->Release();
+                return;
+            }
+            releaseCol = true;
+        } else {
+            const bool isCore = IsFallbackObjectDWriteCore(factory ? static_cast<const void*>(factory) : static_cast<const void*>(tl));
+            col = AcquireSystemCollectionForFallback(isCore, nullptr, false);
+            releaseCol = (col != nullptr);
+        }
+        if (!col) return;
+
+        const DWRITE_FONT_WEIGHT  baseWeight  = tf->GetFontWeight();
+        const DWRITE_FONT_STYLE   baseStyle   = tf->GetFontStyle();
+        const DWRITE_FONT_STRETCH baseStretch = tf->GetFontStretch();
+        wchar_t locBuf[64]{};
+        if (FAILED(tf->GetLocaleName(locBuf, static_cast<UINT32>(std::size(locBuf))))) {
+            locBuf[0] = L'\0';
+        }
+        const wchar_t* locPtr = locBuf[0] != L'\0' ? locBuf : nullptr;
+
+        struct CachedRegionSlot {
+            bool               attempted = false;
+            bool               valid     = false;
+            std::wstring       resolvedFam;
+            DWRITE_FONT_WEIGHT instW     = DWRITE_FONT_WEIGHT_NORMAL;
+            bool               usedBase  = false;
+            IDWriteFont*       font      = nullptr;
+        };
+        CachedRegionSlot slots[kFontUnicodeRegionCount]{};
+
+        auto ensureSlot = [&](size_t ri) -> CachedRegionSlot& {
+            CachedRegionSlot& s = slots[ri];
+            if (!s.attempted) {
+                s.attempted = true;
+                const std::wstring& rf = pol.regionFallbackFont[ri];
+                if (!rf.empty() &&
+                    ResolveFamilyInCollectionForTarget(col, rf, s.resolvedFam, s.instW, s.usedBase)) {
+                    s.font = FindMatchingFontInCollection(col, rf.c_str(), baseWeight, baseStyle, baseStretch);
+                    s.valid = (s.font != nullptr);
+                }
+            }
+            return s;
+        };
+
+        auto flushRun = [&](int runRi, UINT32 runStart, UINT32 runEnd) {
+            if (runRi < 0 || runEnd <= runStart) return;
+            const CachedRegionSlot& s = slots[static_cast<size_t>(runRi)];
+            if (!s.valid || s.resolvedFam.empty()) return;
+            const DWRITE_TEXT_RANGE rng{ runStart, runEnd - runStart };
+            tl->SetFontFamilyName(s.resolvedFam.c_str(), rng);
+            if (s.usedBase) {
+                const DWRITE_FONT_WEIGHT mergedW = MergeWeightWithTargetInstance(baseWeight, s.instW);
+                if (mergedW != baseWeight) {
+                    tl->SetFontWeight(mergedW, rng);
+                }
+            }
+        };
+
+        int curRi = -1;
+        UINT32 runStart = 0u;
+        UINT32 pos = 0u;
+        while (pos < stringLength) {
+            uint32_t cp = static_cast<uint32_t>(string[pos]);
+            UINT32 ul = 1u;
+            if (cp >= 0xD800u && cp <= 0xDBFFu && (pos + 1u) < stringLength) {
+                const uint32_t lo = static_cast<uint32_t>(string[pos + 1u]);
+                if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                    ul = 2u;
+                }
+            }
+            const UINT32 nxt = pos + ul;
+            const bool nextIsEmojiVS = (nxt < stringLength && string[nxt] == 0xFE0Fu);
+            const bool nextIsTextVS  = (nxt < stringLength && string[nxt] == 0xFE0Eu);
+            const bool isProtected =
+                (ClassifySaeotSymbol(cp) != SaeotSymbolCategory::None) ||
+                (!nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS));
+
+            int matchedRi = -1;
+            if (!isProtected) {
+                FontUnicodeRegion regs[3]{};
+                const size_t nReg = GetCandidateRegionsForCodepoint(cp, locPtr, regs);
+                for (size_t k = 0; k < nReg; ++k) {
+                    const size_t ri = static_cast<size_t>(regs[k]);
+                    if (ri < kFontUnicodeRegionCount && !pol.regionFallbackFont[ri].empty()) {
+                        CachedRegionSlot& s = ensureSlot(ri);
+                        if (s.valid && s.font) {
+                            BOOL has = FALSE;
+                            if (SUCCEEDED(s.font->HasCharacter(cp, &has)) && has) {
+                                matchedRi = static_cast<int>(ri);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (matchedRi != curRi) {
+                flushRun(curRi, runStart, pos);
+                curRi = matchedRi;
+                runStart = pos;
+            }
+            pos += ul;
+        }
+        flushRun(curRi, runStart, stringLength);
+
+        for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+            if (slots[ri].font) slots[ri].font->Release();
+        }
+        if (releaseCol) col->Release();
+    } catch (...) {}
+}
+
 // Computes isotropic fallback scale for "Saeot Symbols" when a non-augmented (e.g. OTF/CFF)
 // monospace base font falls back via IDWriteFontFallback::MapCharacters/MapCharacters1.
 // Caller MUST already hold FontFallbackTlsGuard!
@@ -4906,8 +5219,8 @@ struct TagFallbackMapChars0 {
             }
         }
 
-        if (!appliedSaeot && !isOwnRuleFb && !hasPolicy) {
-            if (substitutedBase && baseSubPolicy.hasPolicy) {
+        if (!appliedSaeot && !hasPolicy) {
+            if (!isOwnRuleFb && substitutedBase && baseSubPolicy.hasPolicy) {
                 policy = baseSubPolicy;
                 hasPolicy = true;
             } else if (baseFamilyName && baseFamilyName[0] != L'\0') {
@@ -4915,7 +5228,34 @@ struct TagFallbackMapChars0 {
             }
         }
 
-        if (hasPolicy && !compositeSubstituted) {
+        bool appliedExplicitRegionOverride = false;
+        if (!appliedSaeot && hasPolicy && policy.HasAnyRegionFallback()) {
+            const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
+            if (slice.size() < wantLen) {
+                ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+            }
+            const wchar_t* locName = nullptr;
+            UINT32 locLen = 0;
+            analysisSource->GetLocaleName(textPosition, &locLen, &locName);
+
+            IDWriteFont* ovFont = nullptr;
+            UINT32 ovLen = 0;
+            const int ovAction = TryApplyExplicitRegionOverrideForDWriteMapChars(
+                isCore, policy, baseFontCollection, slice, locName,
+                baseWeight, baseStyle, baseStretch, nullptr, 0u, false,
+                *mappedLength, &ovFont, nullptr, ovLen);
+            if (ovAction == 1 && ovFont && ovLen > 0) {
+                if (*mappedFont) (*mappedFont)->Release();
+                *mappedFont   = ovFont;
+                *mappedLength = std::min(ovLen, textLength);
+                if (scale) *scale = 1.0f;
+                appliedExplicitRegionOverride = true;
+            } else if (ovAction == 3 && ovLen > 0 && ovLen < *mappedLength) {
+                *mappedLength = ovLen;
+            }
+        }
+
+        if (hasPolicy && !isOwnRuleFb && !compositeSubstituted && !appliedExplicitRegionOverride) {
             // Only treat as mapped-to-primary when orig mapped to the SUBSTITUTED target font (or its typographic base)
             bool mappedToPrimary = false;
             std::wstring mappedFam;
@@ -5227,8 +5567,8 @@ struct TagFallbackMapChars1 {
             }
         }
 
-        if (!appliedSaeot && !isOwnRuleFb && !hasPolicy) {
-            if (substitutedBase && baseSubPolicy.hasPolicy) {
+        if (!appliedSaeot && !hasPolicy) {
+            if (!isOwnRuleFb && substitutedBase && baseSubPolicy.hasPolicy) {
                 policy = baseSubPolicy;
                 hasPolicy = true;
             } else if (baseFamilyName && baseFamilyName[0] != L'\0') {
@@ -5236,7 +5576,35 @@ struct TagFallbackMapChars1 {
             }
         }
 
-        if (hasPolicy && !compositeSubstituted) {
+        bool appliedExplicitRegionOverride = false;
+        if (!appliedSaeot && hasPolicy && policy.HasAnyRegionFallback()) {
+            const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
+            if (slice.size() < wantLen) {
+                ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+            }
+            const wchar_t* locName = nullptr;
+            UINT32 locLen = 0;
+            analysisSource->GetLocaleName(textPosition, &locLen, &locName);
+
+            IDWriteFontFace5* ovFace5 = nullptr;
+            UINT32 ovLen = 0;
+            const int ovAction = TryApplyExplicitRegionOverrideForDWriteMapChars(
+                isCore, policy, baseFontCollection, slice, locName,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                fontAxisValues, fontAxisValueCount, true,
+                *mappedLength, nullptr, &ovFace5, ovLen);
+            if (ovAction == 1 && ovFace5 && ovLen > 0) {
+                if (*mappedFontFace) (*mappedFontFace)->Release();
+                *mappedFontFace = ovFace5;
+                *mappedLength   = std::min(ovLen, textLength);
+                if (scale) *scale = 1.0f;
+                appliedExplicitRegionOverride = true;
+            } else if (ovAction == 3 && ovLen > 0 && ovLen < *mappedLength) {
+                *mappedLength = ovLen;
+            }
+        }
+
+        if (hasPolicy && !isOwnRuleFb && !compositeSubstituted && !appliedExplicitRegionOverride) {
             bool mappedToPrimary = false;
             std::wstring mappedFam;
             if (*mappedFontFace && ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam)) {
@@ -6586,6 +6954,7 @@ struct TagCreateTextLayout0 {
         HRESULT hr = orig(self, string, stringLength, textFormat, maxWidth, maxHeight, textLayout);
         if (SUCCEEDED(hr) && textLayout && *textLayout) {
             AttachSaeotFallbackToTextLayoutIfDefault(self, *textLayout);
+            ApplyExplicitRegionOverridesToTextLayout(self, *textLayout, string, stringLength);
         }
         return hr;
     }
@@ -6606,6 +6975,7 @@ struct TagCreateGdiTextLayout0 {
                           pixelsPerDip, transform, useGdiNatural, textLayout);
         if (SUCCEEDED(hr) && textLayout && *textLayout) {
             AttachSaeotFallbackToTextLayoutIfDefault(self, *textLayout);
+            ApplyExplicitRegionOverridesToTextLayout(self, *textLayout, string, stringLength);
         }
         return hr;
     }

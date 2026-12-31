@@ -8983,10 +8983,11 @@ static void TestFontSubstitution() {
                         };
 
                         // Case A: Explicit companion fallbacks (CjkKanjiJp -> Yu Gothic, CjkHanziSc -> Microsoft YaHei, fallbackToSystemDefault = false)
+                        //         using a distinct source font ("Arial") so companion fallbacks are NOT own-sources!
                         FontSubstitutionSettings fsA{};
                         fsA.enabled = true;
                         FontSubstitutionRule ruleA{};
-                        ruleA.sources = { jpFontName, scFontName };
+                        ruleA.sources = { L"Arial" };
                         ruleA.target  = targetKr;
                         ruleA.fallbackToSystemDefault = false;
                         ruleA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
@@ -8998,7 +8999,7 @@ static void TestFontSubstitution() {
                         std::wstring famA_jp, famA_sc;
                         mapFam(jpStr, targetKr.c_str(), famA_jp);
                         mapFam(scStr, targetKr.c_str(), famA_sc);
-                        auto runsA = layoutDrawRuns(jpFontName.c_str(), L"\xD55C\xAE00 " + jpStr + L" " + scStr);
+                        auto runsA = layoutDrawRuns(L"Arial", L"\xD55C\xAE00 " + jpStr + L" " + scStr);
                         bool layA_jp = false, layA_sc = false;
                         for (const auto& r : runsA) {
                             bool anyNz = false;
@@ -9079,7 +9080,7 @@ static void TestFontSubstitution() {
                     // 8E: Live GDI Uniscribe ScriptShape + ExtTextOutW verification of Cases A, B, and C!
                     bool gdiPolicyAllOk = false;
                     {
-                        auto probeGdiScriptShape = [&](const FontSubstitutionSettings& fs, WORD& outGid0) -> bool {
+                        auto probeGdiScriptShape = [&](const FontSubstitutionSettings& fs, const wchar_t* reqFace, WORD& outGid0) -> bool {
                             outGid0 = 0xFFFFu;
                             SaveFontSubstitutionSettings(fs, &tmpIni);
                             pLoad(tmpIni.c_str());
@@ -9087,7 +9088,7 @@ static void TestFontSubstitution() {
                             if (!dc) return false;
                             HFONT hf = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                 DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                                DEFAULT_PITCH | FF_DONTCARE, jpFontName.c_str());
+                                DEFAULT_PITCH | FF_DONTCARE, reqFace);
                             bool ok = false;
                             if (hf) {
                                 HGDIOBJ oldF = SelectObject(dc, hf);
@@ -9116,7 +9117,7 @@ static void TestFontSubstitution() {
                         FontSubstitutionSettings gA{};
                         gA.enabled = true;
                         FontSubstitutionRule grA{};
-                        grA.sources = { jpFontName };
+                        grA.sources = { L"Arial" };
                         grA.target  = targetKr;
                         grA.fallbackToSystemDefault = false;
                         grA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
@@ -9139,9 +9140,9 @@ static void TestFontSubstitution() {
                         gC.rules.push_back(grC);
 
                         WORD gidA = 0, gidB = 0, gidC = 0xFFFFu;
-                        const bool okA = probeGdiScriptShape(gA, gidA) && (gidA >= 0xFE00u && gidA <= 0xFEFFu);
-                        const bool okB = probeGdiScriptShape(gB, gidB) && (gidB >= 0xFE00u && gidB <= 0xFEFFu);
-                        const bool okC = probeGdiScriptShape(gC, gidC) && (gidC == 0u);
+                        const bool okA = probeGdiScriptShape(gA, L"Arial", gidA) && (gidA >= 0xFE00u && gidA <= 0xFEFFu);
+                        const bool okB = probeGdiScriptShape(gB, jpFontName.c_str(), gidB) && (gidB >= 0xFE00u && gidB <= 0xFEFFu);
+                        const bool okC = probeGdiScriptShape(gC, jpFontName.c_str(), gidC) && (gidC == 0u);
                         if (!(okA && okB && okC)) {
                             printf("  [DBG] GDI ScriptShape Policy: A=%d(0x%X) B=%d(0x%X) C=%d(0x%X)\n",
                                    okA ? 1 : 0, gidA, okB ? 1 : 0, gidB, okC ? 1 : 0, gidC);
@@ -9216,32 +9217,43 @@ static void TestFontSubstitution() {
                           "Cycle detector catches self/2-node/3-node/lollipop/bilingual alias loops & blocks them at runtime");
                 }
 
-                // 9B: Region fallback self/cross-rule cycles blocked while same-rule source fallback remains valid
+                // 9B: Region fallback own-source, self-target & cross-rule cycles blocked while valid differing fallbacks stay active
                 {
                     FontSubstitutionSettings rf{};
                     rf.enabled = true;
                     FontSubstitutionRule r0{};
                     r0.sources = { L"Yu Gothic", L"Microsoft YaHei" };
                     r0.target  = L"Malgun Gothic";
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");      // Intentional own-source restore -> SAFE!
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic");  // Same as target -> BLOCKED!
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Consolas");    // Loops via Rule #1 -> BLOCKED!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");      // Own-source -> BLOCKED (RegionFallbackSource)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic");  // Same as target -> BLOCKED (RegionFallbackSelf)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Consolas");    // Loops via Rule #1 -> BLOCKED (RegionFallbackCycle)!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Georgia");        // Valid differing font -> SAFE!
                     rf.rules.push_back(r0);
                     rf.rules.push_back({ { L"Consolas" }, L"Malgun Gothic" });
 
                     const FontSubCycleReport repRf = AnalyzeFontSubstitutionCycles(rf);
                     const FontSubTraceResult trYu  = TraceFontSubstitutionFromSettings(rf, L"Yu Gothic");
+                    bool hasOwnSrcWarn = false;
+                    for (const auto& iss : repRf.issues) {
+                        if (iss.kind == FontSubCycleKind::RegionFallbackSource &&
+                            iss.isRegionFallback && iss.region == FontUnicodeRegion::CjkKanjiJp) {
+                            hasOwnSrcWarn = true;
+                        }
+                    }
                     const bool okRf =
                         !repRf.IsRuleTargetBlocked(0) &&
-                        !repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
+                        hasOwnSrcWarn &&
+                        repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
                         repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkHanziSc) &&
                         repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinExtended) &&
+                        !repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
                         trYu.substituted &&
-                        !trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
                         trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkHanziSc)].empty() &&
-                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinExtended)].empty();
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinExtended)].empty() &&
+                        !trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)].empty();
                     CHECK(okRf,
-                          "Region fallback cycle guard strips self/cross-rule cyclic fallbacks while keeping own-source fallbacks");
+                          "Region fallback cycle guard flags own-source/self-target/cross-rule fallbacks while keeping valid differing ones");
                 }
 
                 // 9C: Acyclic cross-rule chain flattens safely with notice & Tier 2 WinUI flags TargetBlockedByCycle
@@ -18307,6 +18319,241 @@ static void TestTerminalNfdMinttyAndUiRefinements() {
     }
 }
 
+static void TestGlobalRegionsSelfCycleNfdAndInstantSidebar() {
+    printf("\n[Test 35] Global Regions UI, Self-Cycle Region Override, WT/PSReadLine Ghost NFD & Instant Sidebar Toggle\n");
+
+    // 1. Self-same rule cycle resolution via differing major-region overrides & own-source region warning
+    {
+        // A: Pure self-same rule (Malgun Gothic -> Malgun Gothic) with NO region override -> blocked with SelfCycle
+        FontSubstitutionSettings sBlocked{};
+        sBlocked.enabled = true;
+        sBlocked.rules.push_back({ { L"Malgun Gothic" }, L"Malgun Gothic" });
+        const FontSubCycleReport repBlocked = AnalyzeFontSubstitutionCycles(sBlocked);
+        const FontSubTraceResult trBlocked  = TraceFontSubstitutionFromSettings(sBlocked, L"Malgun Gothic");
+        const bool pureSelfBlockedOk =
+            repBlocked.HasAnyBlockingCycle() &&
+            repBlocked.IsRuleTargetBlocked(0) &&
+            repBlocked.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            !trBlocked.substituted;
+
+        // B: Self-same rule WITH a differing major-region override (LatinBasic -> Consolas) -> RESOLVED cleanly!
+        FontSubstitutionSettings sResolved{};
+        sResolved.enabled = true;
+        FontSubstitutionRule rRes{};
+        rRes.sources = { L"Malgun Gothic" };
+        rRes.target  = L"Malgun Gothic";
+        rRes.fallbackToSystemDefault = false;
+        rRes.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Consolas");
+        sResolved.rules.push_back(rRes);
+
+        const FontSubCycleReport repRes = AnalyzeFontSubstitutionCycles(sResolved);
+        const FontSubTraceResult trRes  = TraceFontSubstitutionFromSettings(sResolved, L"Malgun Gothic");
+        const FontUnicodeRegionMask srcUnion = ComputeRuleSourceUnionRegions(rRes);
+        const FontUnicodeRegionMask missing  = ComputeRuleMissingRegions(rRes);
+        const bool selfResolvedOk =
+            !repRes.HasAnyBlockingCycle() &&
+            !repRes.IsRuleTargetBlocked(0) &&
+            !repRes.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            trRes.substituted &&
+            AreSameFontFamilyByAlias(trRes.effectiveFont, L"Malgun Gothic") &&
+            trRes.policy.hasPolicy &&
+            AreSameFontFamilyByAlias(trRes.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)], L"Consolas") &&
+            (missing == 0u) &&
+            ((srcUnion & FontRegionBit(FontUnicodeRegion::LatinBasic)) != 0u) &&
+            ((srcUnion & FontRegionBit(FontUnicodeRegion::Hangul)) != 0u);
+
+        // C: Self-same rule whose ONLY region override matches an own-source font -> STILL blocked + RegionFallbackSource warning!
+        FontSubstitutionSettings sOwnOnly{};
+        sOwnOnly.enabled = true;
+        FontSubstitutionRule rOwn{};
+        rOwn.sources = { L"Malgun Gothic", L"Arial" };
+        rOwn.target  = L"Malgun Gothic";
+        rOwn.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Arial");
+        sOwnOnly.rules.push_back(rOwn);
+        const FontSubCycleReport repOwn = AnalyzeFontSubstitutionCycles(sOwnOnly);
+        bool sawOwnSrcKind = false;
+        for (const auto& iss : repOwn.issues) {
+            if (iss.kind == FontSubCycleKind::RegionFallbackSource && iss.region == FontUnicodeRegion::LatinBasic) {
+                sawOwnSrcKind = true;
+            }
+        }
+        const bool ownOnlyBlockedOk =
+            sawOwnSrcKind &&
+            repOwn.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
+            repOwn.IsRuleSourceBlocked(0, L"Malgun Gothic");
+
+        // D: Mixed rule: valid differing override resolves SelfCycle while an extra own-source region STILL warns & is stripped
+        FontSubstitutionSettings sMixed{};
+        sMixed.enabled = true;
+        FontSubstitutionRule rMix{};
+        rMix.sources = { L"Malgun Gothic", L"Arial" };
+        rMix.target  = L"Malgun Gothic";
+        rMix.SetRegionFallbackFont(FontUnicodeRegion::LatinBasic, L"Consolas"); // valid differing
+        rMix.SetRegionFallbackFont(FontUnicodeRegion::Greek,      L"Arial");    // own-source -> blocked!
+        sMixed.rules.push_back(rMix);
+        const FontSubCycleReport repMix = AnalyzeFontSubstitutionCycles(sMixed);
+        const FontSubTraceResult trMix  = TraceFontSubstitutionFromSettings(sMixed, L"Malgun Gothic");
+        const bool mixedOk =
+            !repMix.IsRuleTargetBlocked(0) &&
+            !repMix.IsRuleSourceBlocked(0, L"Malgun Gothic") &&
+            !repMix.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinBasic) &&
+            repMix.IsRegionFallbackBlocked(0, FontUnicodeRegion::Greek) &&
+            trMix.substituted &&
+            !trMix.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinBasic)].empty() &&
+            trMix.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::Greek)].empty();
+
+        // E: FreeType engine ResolvePolicyExplicitRegionOverrideGlyph overrides Latin ('A') -> Consolas
+        //    while keeping Hangul ('가') in Malgun Gothic and protecting Apple Logo (U+F8FF) & Emoji (U+1F600)!
+        bool ftExplicitOverrideOk = false;
+        {
+            MacOSFreeTypeEngine eng;
+            if (eng.Initialize()) {
+                const uint64_t malgunKey = 0x51500001ULL;
+                if (eng.LoadFaceFromFile(malgunKey, L"C:\\Windows\\Fonts\\malgun.ttf", 0)) {
+                    uint64_t ovFaceLat = 0, ovFaceKor = 0, ovFaceApple = 0, ovFaceEmoji = 0;
+                    uint32_t ovGidxLat = 0, ovGidxKor = 0, ovGidxApple = 0, ovGidxEmoji = 0;
+                    const bool latHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, static_cast<uint32_t>('A'), nullptr, malgunKey, ovFaceLat, ovGidxLat);
+                    const bool korHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0xAC00u, nullptr, malgunKey, ovFaceKor, ovGidxKor);
+                    const bool appleHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0xF8FFu, nullptr, malgunKey, ovFaceApple, ovGidxApple);
+                    const bool emojiHit = eng.ResolvePolicyExplicitRegionOverrideGlyph(
+                        trRes.policy, 0x1F600u, nullptr, malgunKey, ovFaceEmoji, ovGidxEmoji);
+                    ftExplicitOverrideOk =
+                        latHit && ovFaceLat != 0 && ovFaceLat != malgunKey && ovGidxLat != 0 &&
+                        !korHit && !appleHit && !emojiHit;
+                }
+            }
+        }
+
+        if (!(pureSelfBlockedOk && selfResolvedOk && ownOnlyBlockedOk && mixedOk && ftExplicitOverrideOk)) {
+            printf("  [DBG] Test35-1: pure=%d selfRes=%d ownOnly=%d mixed=%d ftOv=%d\n",
+                   pureSelfBlockedOk ? 1 : 0, selfResolvedOk ? 1 : 0,
+                   ownOnlyBlockedOk ? 1 : 0, mixedOk ? 1 : 0, ftExplicitOverrideOk ? 1 : 0);
+        }
+        CHECK(pureSelfBlockedOk && selfResolvedOk && ownOnlyBlockedOk && mixedOk && ftExplicitOverrideOk,
+              "Self-same rule resolved cleanly via differing region overrides; own-source region fallback warns & blocks; FreeType explicit override verified");
+    }
+
+    // 2. PSReadLine inline history ghost-prediction ANSI stripping + RGB 38;2;r;g;b preservation + NFD end-coord no-double-shrink
+    {
+        // Case A: PSReadLine 2.4.5 renders 5 jamo "ㅎㅏㄴㄱㅡ" in RGB yellow (38;2;249;241;165) followed by
+        //         dim+italic ghost prediction "ㄹ" (<ESC>[97m<ESC>[2m<ESC>[3m\x11AF<ESC>[0m)!
+        std::wstring passBuf;
+        bool inGhost = false, sawGhost = false;
+        const std::wstring chunk =
+            L"PS C:\\> \x1B[38;2;249;241;165m\x1112\x1161\x11AB\x1100\x1173"
+            L"\x1B[97m\x1B[2m\x1B[3m\x11AF\x1B[0m";
+        AppendAnsiStrippedConsoleText(chunk.c_str(), chunk.size(), passBuf, 4096u, inGhost, sawGhost);
+
+        const std::wstring expectedVisible = L"PS C:\\> \x1112\x1161\x11AB\x1100\x1173";
+        const bool ghostStripOk = (passBuf == expectedVisible) && sawGhost && !inGhost;
+
+        // Case B: 24-bit RGB color (38;2;2;3;4m) & 256-color (38;5;2m) MUST NOT falsely trigger dim/italic ghost mode!
+        std::wstring rgbBuf;
+        bool g2 = false, sg2 = false;
+        const std::wstring rgbChunk = L"\x1B[38;2;2;3;4mABC\x1B[38;5;2mXYZ\x1B[0m";
+        AppendAnsiStrippedConsoleText(rgbChunk.c_str(), rgbChunk.size(), rgbBuf, 4096u, g2, sg2);
+        const bool rgbSafeOk = (rgbBuf == L"ABCXYZ") && !sg2 && !g2;
+
+        // Case C: ComputePsReadLineNfdEndCoords computes exact psEndX=15 vs realEndX=12 on "PS C:\> ㅎㅏㄴㄱㅡ"
+        //         (prompt 8 + PSRL 2.4.5 jamo 2+1+1 + 2+1 = 15; real grapheme 8 + 2 + 2 = 12)
+        int psEndX = 0, psEndY = 0, realEndX = 0, realEndY = 0;
+        const bool coordsOk =
+            ComputePsReadLineNfdEndCoords(0, 5, 120, passBuf.data(), passBuf.size(), false,
+                                          psEndX, psEndY, realEndX, realEndY) &&
+            psEndX == 15 && psEndY == 5 && realEndX == 12 && realEndY == 5;
+
+        // Case D: RemapPsReadLineNfdCursorCoord maps PSReadLine's end-of-line (15,5) -> exact real end (12,5)
+        int rx = -1, ry = -1;
+        const bool remapOk =
+            RemapPsReadLineNfdCursorCoord(0, 5, 15, 5, 120, passBuf.data(), passBuf.size(), false, rx, ry) &&
+            rx == 12 && ry == 5;
+
+        CHECK(ghostStripOk && rgbSafeOk && coordsOk && remapOk,
+              "PSReadLine ANSI parser excludes dim/italic inline ghost predictions, preserves 38;2 RGB, and computes exact NFD end coords");
+    }
+
+    // 3. Structural contract checks: WT overlapped WriteFile, instant sidebar PaneOpening/PaneClosing, Global Regions UI & 5-language i18n
+    {
+        auto readSrc = [](const wchar_t* rel) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream f(cand, std::ios::binary);
+                    if (!f.is_open()) return {};
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string psHook = readSrc(L"src\\hook\\psreadline_hook.cpp");
+        const std::string uiCpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string uiH    = readSrc(L"src\\ui\\MainWindow.xaml.h");
+
+        const bool wtOverlappedOk =
+            psHook.find("if (!lpOverlapped &&") == std::string::npos &&
+            psHook.find("GetOverlappedResult(hFile, lpOverlapped") != std::string::npos &&
+            psHook.find("lpOverlapped->InternalHigh = nNumberOfBytesToWrite") != std::string::npos &&
+            psHook.find("curPassSawGhost") != std::string::npos;
+
+        const bool instantSidebarOk =
+            uiH.find("UpdateNavPaneFooterAndBadges(std::optional<bool>") != std::string::npos &&
+            uiH.find("OnNavPaneOpenStateTransition(") != std::string::npos &&
+            uiCpp.find("nav.PaneOpening(") != std::string::npos &&
+            uiCpp.find("nav.PaneClosing(") != std::string::npos &&
+            uiCpp.find("NavigationView::IsPaneOpenProperty()") != std::string::npos &&
+            uiCpp.find("m_navPaneTransitionLockUntilTick") != std::string::npos;
+
+        const bool globalRegionsUiOk =
+            uiCpp.find("ComputeRuleSourceUnionRegions(rule)") != std::string::npos &&
+            uiCpp.find("m_ruleExtraAddedRegions") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.add_region_btn") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.global_regions_hdr") != std::string::npos &&
+            uiCpp.find("gui.fontsub.rule.region_fallback_keep_target_hint") != std::string::npos &&
+            uiCpp.find("FontSubCycleKind::RegionFallbackSource") != std::string::npos;
+
+        // Verify all 5 languages provide every new i18n key cleanly (non-empty and not falling back to raw key name)
+        const char* newKeys[] = {
+            "gui.fontsub.cycle.self_warn",
+            "gui.fontsub.cycle.region_source_warn",
+            "gui.fontsub.rule.global_regions_hdr",
+            "gui.fontsub.rule.global_regions_desc",
+            "gui.fontsub.rule.add_region_btn",
+            "gui.fontsub.rule.add_region_tip",
+            "gui.fontsub.rule.remove_region_tip",
+            "gui.fontsub.rule.region_fallback_keep_target_hint"
+        };
+        const std::wstring savedLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        bool allLangsOk = true;
+        for (const wchar_t* lg : langs) {
+            i18n::SetLanguage(lg);
+            for (const char* k : newKeys) {
+                const std::wstring val = i18n::Tr(k);
+                std::wstring kW(k, k + std::strlen(k));
+                if (val.empty() || val == kW) {
+                    allLangsOk = false;
+                    break;
+                }
+            }
+        }
+        i18n::SetLanguage(savedLang);
+
+        CHECK(wtOverlappedOk,
+              "Hook_WtWriteFile normalizes overlapped (FILE_FLAG_OVERLAPPED) Windows Terminal ConPTY pipe writes cleanly");
+        CHECK(instantSidebarOk,
+              "NavigationView subscribes to PaneOpening/PaneClosing/IsPaneOpenProperty with anti-bounce guard for instant layout & footer toggle");
+        CHECK(globalRegionsUiOk && allLangsOk,
+              "Custom Rule global major regions UI (+ Add Region Support, RegionFallbackSource) wired & localized across all 5 languages");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -18667,6 +18914,7 @@ int main(int argc, char** argv) {
     TestD2D12DeviceVtableCompatAndUiRedesign();
     TestPerAppGrayscaleAntialiasingAndCleanLogLabels();
     TestTerminalNfdMinttyAndUiRefinements();
+    TestGlobalRegionsSelfCycleNfdAndInstantSidebar();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

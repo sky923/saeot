@@ -238,16 +238,67 @@ inline constexpr int ComputePsReadLine245CellWidth(wchar_t ch) noexcept {
 }
 
 // Strips ANSI CSI/OSC escape sequences (e.g. PSReadLine syntax highlight colors `\x1B[93m`)
-// from a console write chunk, appending pure printable characters to `outPlain`.
-inline void AppendAnsiStrippedConsoleText(const wchar_t* text, size_t len, std::wstring& outPlain, size_t maxCap = 4096u) {
+// from a console write chunk, appending pure printable user-buffer characters to `outPlain`
+// while EXCLUDING PSReadLine's dim/italic inline history prediction ghost text (`\x1B[2m`/`\x1B[3m`,
+// e.g. `<ESC>[97m<ESC>[2m<ESC>[3m...`) so ghost Jamo never merge onto the user's real NFD buffer!
+inline void AppendAnsiStrippedConsoleText(
+    const wchar_t* text,
+    size_t len,
+    std::wstring& outPlain,
+    size_t maxCap,
+    bool& inGhostStyle,
+    bool& sawGhostText)
+{
     if (!text || len == 0u || outPlain.size() >= maxCap) return;
     size_t i = 0u;
     while (i < len && outPlain.size() < maxCap) {
         const wchar_t ch = text[i];
         if (ch == 0x1Bu) {
             if (i + 1u < len && text[i + 1u] == L'[') {
+                const size_t paramStart = i + 2u;
                 i += 2u;
                 while (i < len && !(text[i] >= 0x40u && text[i] <= 0x7Eu)) ++i;
+                const wchar_t finalCh = (i < len) ? text[i] : 0;
+                if (finalCh == L'm') {
+                    // Parse SGR parameters accurately (skipping 38;2;r;g;b / 38;5;n extended color sub-params)
+                    if (i == paramStart) {
+                        inGhostStyle = false; // `\x1B[m` == SGR reset (0)
+                    } else {
+                        int params[16]{};
+                        size_t pCount = 0u;
+                        size_t p = paramStart;
+                        while (p <= i && pCount < 16u) {
+                            int val = 0;
+                            while (p < i && text[p] >= L'0' && text[p] <= L'9') {
+                                if (val < 10000) val = val * 10 + (text[p] - L'0');
+                                ++p;
+                            }
+                            params[pCount++] = val;
+                            if (p < i && text[p] == L';') {
+                                ++p;
+                            } else {
+                                break;
+                            }
+                        }
+                        for (size_t k = 0u; k < pCount; ++k) {
+                            const int code = params[k];
+                            if ((code == 38 || code == 48 || code == 58) && (k + 1u) < pCount) {
+                                if (params[k + 1u] == 2) {
+                                    k += 4u; // 38;2;R;G;B
+                                    continue;
+                                } else if (params[k + 1u] == 5) {
+                                    k += 2u; // 38;5;idx
+                                    continue;
+                                }
+                            }
+                            if (code == 0 || code == 22 || code == 23) {
+                                inGhostStyle = false;
+                            } else if (code == 2 || code == 3) {
+                                inGhostStyle = true;
+                            }
+                        }
+                    }
+                }
                 if (i < len) ++i;
                 continue;
             }
@@ -264,12 +315,97 @@ inline void AppendAnsiStrippedConsoleText(const wchar_t* text, size_t len, std::
             continue;
         }
         if (ch == L'\r' || ch == L'\n') {
-            outPlain.push_back(ch);
+            if (!inGhostStyle) outPlain.push_back(ch);
+            else sawGhostText = true;
         } else if (ch >= 0x20u) {
-            outPlain.push_back(ch);
+            if (!inGhostStyle) outPlain.push_back(ch);
+            else sawGhostText = true;
         }
         ++i;
     }
+}
+
+inline void AppendAnsiStrippedConsoleText(const wchar_t* text, size_t len, std::wstring& outPlain, size_t maxCap = 4096u) {
+    bool inGhost = false;
+    bool sawGhost = false;
+    AppendAnsiStrippedConsoleText(text, len, outPlain, maxCap, inGhost, sawGhost);
+}
+
+// Computes the end coordinates of `renderedText` (starting at `anchorX, anchorY`) in BOTH
+// PSReadLine's per-codepoint width space (`outPsX, outPsY`) and `OpenConsole --textMeasurement graphemes`
+// composed cell space (`outRealX, outRealY`). Returns true iff NFD discrepancy exists.
+inline bool ComputePsReadLineNfdEndCoords(
+    int anchorX,
+    int anchorY,
+    int bufW,
+    const wchar_t* renderedText,
+    size_t renderedLen,
+    bool isBuggyPsrl200,
+    int& outPsX,
+    int& outPsY,
+    int& outRealX,
+    int& outRealY) noexcept
+{
+    outPsX = outRealX = anchorX;
+    outPsY = outRealY = anchorY;
+    if (!renderedText || renderedLen < 2u || bufW <= 0) return false;
+    if (!MightContainNfdSequence(renderedText, renderedLen)) return false;
+
+    NfdComposeResult res{};
+    if (!ComposeNfdToNfcWithClusters(renderedText, renderedLen, res) || !res.changed || res.nfcText.empty()) {
+        return false;
+    }
+
+    int psCol = anchorX, psRow = anchorY;
+    int realCol = anchorX, realRow = anchorY;
+    bool sawDiscrepancy = false;
+
+    size_t j = 0u;
+    const size_t nfcLen = res.nfcText.size();
+    while (j < nfcLen) {
+        const uint32_t oStart = res.nfcOrigStart[j];
+        const uint32_t oLen   = res.nfcOrigLen[j];
+        size_t jEnd = j + 1u;
+        while (jEnd < nfcLen && res.nfcOrigStart[jEnd] == oStart) ++jEnd;
+
+        if (oLen == 1u && oStart < renderedLen && renderedText[oStart] == L'\n') {
+            psCol = 0; ++psRow;
+            realCol = 0; ++realRow;
+            j = jEnd;
+            continue;
+        }
+        if (oLen == 1u && oStart < renderedLen && renderedText[oStart] == L'\r') {
+            psCol = 0; realCol = 0;
+            j = jEnd;
+            continue;
+        }
+
+        int psClusterW = 0;
+        for (uint32_t k = 0u; k < oLen && (oStart + k) < renderedLen; ++k) {
+            const wchar_t wc = renderedText[oStart + k];
+            psClusterW += isBuggyPsrl200
+                ? ComputePsReadLine200BuggyCellWidth(wc)
+                : ComputePsReadLine245CellWidth(wc);
+        }
+        const int realClusterW = ComputeConhostNfcClusterWidth(res.nfcText.data() + j, jEnd - j, 1);
+        if (psClusterW != realClusterW) sawDiscrepancy = true;
+
+        if (psCol + psClusterW > bufW && psClusterW <= bufW) { psCol = 0; ++psRow; }
+        psCol += psClusterW;
+        while (psCol >= bufW) { psCol -= bufW; ++psRow; }
+
+        if (realCol + realClusterW > bufW) { realCol = 0; ++realRow; }
+        realCol += realClusterW;
+        if (realCol >= bufW) { realCol = 0; ++realRow; }
+
+        j = jEnd;
+    }
+
+    outPsX   = std::clamp(psCol, 0, bufW - 1);
+    outPsY   = psRow;
+    outRealX = std::clamp(realCol, 0, bufW - 1);
+    outRealY = realRow;
+    return sawDiscrepancy;
 }
 
 // Maps a PSReadLine requested cursor coordinate `(reqX, reqY)` from PSReadLine's per-codepoint
