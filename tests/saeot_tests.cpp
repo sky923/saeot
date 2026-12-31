@@ -18551,6 +18551,69 @@ static void TestGlobalRegionsSelfCycleNfdAndInstantSidebar() {
               "NavigationView subscribes to PaneOpening/PaneClosing/IsPaneOpenProperty with anti-bounce guard for instant layout & footer toggle");
         CHECK(globalRegionsUiOk && allLangsOk,
               "Custom Rule global major regions UI (+ Add Region Support, RegionFallbackSource) wired & localized across all 5 languages");
+
+        // 4. Classic conhost.exe + PowerShell (pwsh 7 & PS 5.1) NFD paste/Backspace parity:
+        //    (a) ConPTY window class gate prevents double-shrinking in classic conhost ("ConsoleWindowClass")
+        //    (b) Packed non-LVB ReadConsoleOutputW rows in PS 5.1 (trailing L'\0' without COMMON_LVB_LEADING_BYTE)
+        //        preserve genuine 2-col Hangul/Lead-Jamo widths while still fixing U+F8FF Apple Logo drift!
+        const bool winClassGateOk =
+            IsConPtyPseudoConsoleWindowClass(L"PseudoConsoleWindow") &&
+            IsConPtyPseudoConsoleWindowClass(L"pseudoconsolewindow") &&
+            !IsConPtyPseudoConsoleWindowClass(L"ConsoleWindowClass") &&
+            !IsConPtyPseudoConsoleWindowClass(L"") &&
+            !IsConPtyPseudoConsoleWindowClass(nullptr) &&
+            psHook.find("IsConPtyPseudoConsoleHost()") != std::string::npos &&
+            psHook.find("IsConPtyPseudoConsoleWindowClass(cls)") != std::string::npos &&
+            psHook.find("cells[lastValid - 1u].ch == L'\\0'") != std::string::npos;
+
+        // Packed PS 5.1 single-row: 2x NFD "한글" (4 Lead Jamo -> 4 trailing L'\0', NO LVB flags) -> strict no-op (38 -> 38)
+        std::vector<ConsoleBufferCellInfo> packedNfd(98);
+        const wchar_t nfd2[] = L"\x1112\x1161\x11AB\x1100\x1173\x11AF\x1112\x1161\x11AB\x1100\x1173\x11AF";
+        for (size_t k = 0; k < 12u; ++k) packedNfd[k] = { nfd2[k], false, false };
+        for (size_t k = 94u; k < 98u; ++k) packedNfd[k] = { L'\0', false, false };
+        int rx = -1, ry = -1;
+        const bool packedNfdNoop =
+            IsConsoleRowPackedWide(packedNfd.data(), packedNfd.size()) &&
+            !RemapPsReadLine200CursorCoord(22, 0, 38, 0, 120, packedNfd.data(), packedNfd.size(), true, rx, ry) &&
+            rx == 38 && ry == 0;
+
+        // Packed PS 5.1 single-row: NFC "한글" (2 wide chars -> 2 trailing L'\0') -> strict no-op (26 -> 26)
+        std::vector<ConsoleBufferCellInfo> packedNfc(98);
+        packedNfc[0] = { L'\xD55C', false, false };
+        packedNfc[1] = { L'\xAE00', false, false };
+        packedNfc[96] = { L'\0', false, false };
+        packedNfc[97] = { L'\0', false, false };
+        const bool packedNfcNoop =
+            !RemapPsReadLine200CursorCoord(22, 0, 26, 0, 120, packedNfc.data(), packedNfc.size(), true, rx, ry) &&
+            rx == 26 && ry == 0;
+
+        // Packed PS 5.1 single-row: mixed NFD "한글" + Apple Logo U+F8FF (2 wide Lead Jamo -> 2 trailing L'\0')
+        // Real cols: 22 + 8 + 1 = 31; PSReadLine 2.0.0 requests 32 -> MUST remap to exact 31!
+        std::vector<ConsoleBufferCellInfo> packedMixed(98);
+        for (size_t k = 0; k < 6u; ++k) packedMixed[k] = { nfd2[k], false, false };
+        packedMixed[6]  = { L'\xF8FF', false, false };
+        packedMixed[96] = { L'\0', false, false };
+        packedMixed[97] = { L'\0', false, false };
+        const bool packedMixedOk =
+            RemapPsReadLine200CursorCoord(22, 0, 32, 0, 120, packedMixed.data(), packedMixed.size(), true, rx, ry) &&
+            rx == 31 && ry == 0;
+
+        // Packed PS 5.1 multi-row soft-wrap with wide Korean prompt ("PS 한> " = 7 cols, 6 chars, 1 wide):
+        // bufW = 20, anchorX = 7; user types "글" (2 cols -> real 9, buggy 9) + 6x U+F8FF (real 6 -> 15, buggy 12 -> wraps to row 1 col 2!)
+        // Row 0 has 2 wide chars ("한", "글") -> 2 trailing L'\0' at indices 18, 19.
+        std::vector<ConsoleBufferCellInfo> packedWrap(40);
+        const wchar_t pRow0[] = L"PS \xD55C> \xAE00\xF8FF\xF8FF\xF8FF\xF8FF\xF8FF\xF8FF";
+        for (size_t k = 0; k < 13u; ++k) packedWrap[k] = { pRow0[k], false, false };
+        packedWrap[18] = { L'\0', false, false };
+        packedWrap[19] = { L'\0', false, false };
+        // Buggy advance from col 7: 글(9), (11), (13), (15), (17), (19), (wraps -> row 1 col 2)
+        // Real advance from col 7: 글(9), 6x  -> row 0 col 15!
+        const bool packedWrapOk =
+            RemapPsReadLine200CursorCoord(7, 0, 2, 1, 20, packedWrap.data(), packedWrap.size(), false, rx, ry) &&
+            rx == 15 && ry == 0;
+
+        CHECK(winClassGateOk && packedNfdNoop && packedNfcNoop && packedMixedOk && packedWrapOk,
+              "Classic conhost.exe + PowerShell (pwsh 7 & PS 5.1 packed ReadConsoleOutputW) preserves NFD/NFC caret and Backspace parity");
     }
 }
 

@@ -85,10 +85,44 @@ struct ConsoleBufferCellInfo {
     bool    isTrailing = false;
 };
 
+inline constexpr int ComputePsReadLine245CellWidth(wchar_t ch) noexcept {
+    const uint32_t c = static_cast<uint32_t>(ch);
+    if (c < 0x0100u) return 1;
+    // Exact East Asian Wide ranges used by PSReadLine 2.1+ / 2.4.5 LengthInBufferCells(char)
+    if ((c >= 0x1100u && c <= 0x115Fu) ||
+        c == 0x2329u || c == 0x232Au ||
+        (c >= 0x2E80u && c <= 0xA4CFu && c != 0x303Fu) ||
+        (c >= 0xAC00u && c <= 0xD7A3u) ||
+        (c >= 0xF900u && c <= 0xFAFFu) ||
+        (c >= 0xFE10u && c <= 0xFE19u) ||
+        (c >= 0xFE30u && c <= 0xFE6Fu) ||
+        (c >= 0xFF00u && c <= 0xFF60u) ||
+        (c >= 0xFFE0u && c <= 0xFFE6u)) {
+        return 2;
+    }
+    return 1;
+}
+
+// Detects Windows conhost.exe's legacy non-LVB packed ReadConsoleOutputW layout:
+// when a row contains 2-column East Asian Wide glyphs without COMMON_LVB_LEADING_BYTE /
+// COMMON_LVB_TRAILING_BYTE flags (e.g. Windows PowerShell 5.1 in conhost.exe), conhost packs
+// each 2-column glyph into 1 CHAR_INFO struct and zero-pads the unused tail slots with L'\0'.
+inline bool IsConsoleRowPackedWide(const ConsoleBufferCellInfo* rowCells, size_t rowLen) noexcept {
+    if (!rowCells || rowLen == 0u) return false;
+    for (size_t i = 0u; i < rowLen; ++i) {
+        if (rowCells[i].isLeading || rowCells[i].isTrailing) {
+            return false; // Explicitly unpacked LVB lead/trail mode
+        }
+    }
+    return rowCells[rowLen - 1u].ch == L'\0';
+}
+
 // Maps a PSReadLine 2.0.0 requested cursor coordinate `(reqX, reqY)` from buggy width space back
 // to the exact real console cell coordinate `(outRealX, outRealY)` using the live screen buffer
 // contents read starting at `(scanStartX, scanStartY)` (packed row-major, stride = `bufW` for
 // multi-row scans or contiguous single-row slice starting at `scanStartX` when `singleRow == true`).
+// Handles BOTH unpacked LVB rows (COMMON_LVB_LEADING/TRAILING_BYTE pairs) AND conhost.exe's
+// non-LVB packed rows (where 2-column East Asian Wide glyphs occupy 1 CHAR_INFO + trailing L'\0').
 // Returns true iff the mapped coordinate differs from `(reqX, reqY)`.
 inline bool RemapPsReadLine200CursorCoord(
     int scanStartX,
@@ -108,6 +142,7 @@ inline bool RemapPsReadLine200CursorCoord(
     if (reqY < scanStartY || (reqY == scanStartY && reqX <= scanStartX)) return false;
 
     if (singleRow && reqY == scanStartY) {
+        const bool packedWide = IsConsoleRowPackedWide(cells, cellCount);
         const int buggyTarget = reqX - scanStartX;
         int buggyAcc = 0;
         int realAcc  = 0;
@@ -116,11 +151,22 @@ inline bool RemapPsReadLine200CursorCoord(
 
         while (i < cellCount && buggyAcc < buggyTarget) {
             const auto& c = cells[i];
+            if (packedWide && c.ch == L'\0') {
+                break;
+            }
             if (c.isTrailing) {
                 ++i;
                 continue;
             }
-            const int realSpan = c.isLeading ? 2 : 1;
+            int realSpan = 1;
+            size_t bufStep = 1u;
+            if (c.isLeading) {
+                realSpan = 2;
+                bufStep  = 2u;
+            } else if (packedWide && ComputePsReadLine245CellWidth(c.ch) == 2) {
+                realSpan = 2;
+                bufStep  = 1u;
+            }
             int buggySpan = ComputePsReadLine200BuggyCellWidth(c.ch);
             if (realSpan == 2 && buggySpan < 2) buggySpan = 2;
             if (buggySpan != realSpan) sawDiscrepancy = true;
@@ -130,7 +176,7 @@ inline bool RemapPsReadLine200CursorCoord(
             }
             buggyAcc += buggySpan;
             realAcc  += realSpan;
-            i        += static_cast<size_t>(realSpan);
+            i        += bufStep;
         }
 
         if (!sawDiscrepancy) return false;
@@ -149,18 +195,61 @@ inline bool RemapPsReadLine200CursorCoord(
     int realRow  = scanStartY;
     bool sawDiscrepancy = false;
 
+    auto getRowPacked = [&](int rowY) noexcept -> bool {
+        if (rowY < scanStartY) return false;
+        const size_t rOff = static_cast<size_t>(rowY - scanStartY) * static_cast<size_t>(bufW);
+        if (rOff + static_cast<size_t>(bufW) > cellCount) return false;
+        return IsConsoleRowPackedWide(cells + rOff, static_cast<size_t>(bufW));
+    };
+
+    bool curRowPacked  = getRowPacked(realRow);
+    int  curRowCellIdx = 0;
+    if (curRowPacked) {
+        const size_t rOff = static_cast<size_t>(realRow - scanStartY) * static_cast<size_t>(bufW);
+        int sc = 0;
+        while (sc < scanStartX && curRowCellIdx < bufW) {
+            const wchar_t pch = cells[rOff + static_cast<size_t>(curRowCellIdx)].ch;
+            if (pch == L'\0') break;
+            sc += (ComputePsReadLine245CellWidth(pch) == 2) ? 2 : 1;
+            ++curRowCellIdx;
+        }
+    } else {
+        curRowCellIdx = scanStartX;
+    }
+
     while (buggyRow < reqY || (buggyRow == reqY && buggyCol < reqX)) {
-        const size_t idx = static_cast<size_t>(realRow - scanStartY) * static_cast<size_t>(bufW) +
-                           static_cast<size_t>(realCol);
-        if (idx >= cellCount) break;
+        const size_t rOff = static_cast<size_t>(realRow - scanStartY) * static_cast<size_t>(bufW);
+        const size_t idx  = rOff + static_cast<size_t>(curRowCellIdx);
+        if (curRowCellIdx >= bufW || idx >= cellCount) break;
 
         const auto& c = cells[idx];
-        if (c.isTrailing) {
-            ++realCol;
-            if (realCol >= bufW) { realCol = 0; ++realRow; }
+        if (curRowPacked && c.ch == L'\0') {
+            realCol = 0;
+            ++realRow;
+            curRowPacked  = getRowPacked(realRow);
+            curRowCellIdx = 0;
             continue;
         }
-        const int realSpan = c.isLeading ? 2 : 1;
+        if (c.isTrailing) {
+            ++realCol;
+            ++curRowCellIdx;
+            if (realCol >= bufW) {
+                realCol = 0;
+                ++realRow;
+                curRowPacked  = getRowPacked(realRow);
+                curRowCellIdx = 0;
+            }
+            continue;
+        }
+        int realSpan = 1;
+        int cellStep = 1;
+        if (c.isLeading) {
+            realSpan = 2;
+            cellStep = 2;
+        } else if (curRowPacked && ComputePsReadLine245CellWidth(c.ch) == 2) {
+            realSpan = 2;
+            cellStep = 1;
+        }
         int buggySpan = ComputePsReadLine200BuggyCellWidth(c.ch);
         if (realSpan == 2 && buggySpan < 2) buggySpan = 2;
         if (buggySpan != realSpan) sawDiscrepancy = true;
@@ -183,13 +272,19 @@ inline bool RemapPsReadLine200CursorCoord(
         }
 
         if (realCol + realSpan > bufW) {
-            realCol = 0;
+            realCol = realSpan;
             ++realRow;
+            curRowPacked  = getRowPacked(realRow);
+            curRowCellIdx = cellStep;
+        } else {
+            realCol       += realSpan;
+            curRowCellIdx += cellStep;
         }
-        realCol += realSpan;
         if (realCol >= bufW) {
             realCol = 0;
             ++realRow;
+            curRowPacked  = getRowPacked(realRow);
+            curRowCellIdx = 0;
         }
     }
 
@@ -219,22 +314,14 @@ inline bool RemapPsReadLine200CursorCoord(
 // strictly at 0 cells across both `pwsh.exe` and `powershell.exe`.
 // ============================================================================
 
-inline constexpr int ComputePsReadLine245CellWidth(wchar_t ch) noexcept {
-    const uint32_t c = static_cast<uint32_t>(ch);
-    if (c < 0x0100u) return 1;
-    // Exact East Asian Wide ranges used by PSReadLine 2.1+ / 2.4.5 LengthInBufferCells(char)
-    if ((c >= 0x1100u && c <= 0x115Fu) ||
-        c == 0x2329u || c == 0x232Au ||
-        (c >= 0x2E80u && c <= 0xA4CFu && c != 0x303Fu) ||
-        (c >= 0xAC00u && c <= 0xD7A3u) ||
-        (c >= 0xF900u && c <= 0xFAFFu) ||
-        (c >= 0xFE10u && c <= 0xFE19u) ||
-        (c >= 0xFE30u && c <= 0xFE6Fu) ||
-        (c >= 0xFF00u && c <= 0xFF60u) ||
-        (c >= 0xFFE0u && c <= 0xFFE6u)) {
-        return 2;
-    }
-    return 1;
+// Returns true iff `consoleWindowClass` identifies a ConPTY / OpenConsole pseudo-console
+// (`"PseudoConsoleWindow"`, used by Windows Terminal `wt.exe` and ConPTY hosts where
+// `OpenConsole --textMeasurement graphemes` collapses NFD clusters in the screen buffer).
+// Classic `conhost.exe` uses `"ConsoleWindowClass"`, where the screen buffer keeps NFD jamo
+// expanded per-cell and `ConhostLayoutTracker` handles visual compaction & caret mapping directly.
+inline bool IsConPtyPseudoConsoleWindowClass(const wchar_t* consoleWindowClass) noexcept {
+    if (!consoleWindowClass || consoleWindowClass[0] == L'\0') return false;
+    return _wcsicmp(consoleWindowClass, L"PseudoConsoleWindow") == 0;
 }
 
 // Strips ANSI CSI/OSC escape sequences (e.g. PSReadLine syntax highlight colors `\x1B[93m`)

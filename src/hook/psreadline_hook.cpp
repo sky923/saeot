@@ -39,6 +39,8 @@ static std::atomic<bool> g_psrlHooksInstalled{ false };
 // -1 = unknown/not yet mapped, 0 = safe/upgraded PSReadLine (2.1+/2.4.5+), 1 = buggy PSReadLine 2.0.0 confirmed
 static std::atomic<int>       g_buggyPsrl200State{ -1 };
 static std::atomic<ULONGLONG> g_lastPsrlProbeTick{ 0 };
+// -1 = unknown, 0 = classic conhost.exe ("ConsoleWindowClass"), 1 = ConPTY / WT ("PseudoConsoleWindow")
+static std::atomic<int>       g_conptyHostState{ -1 };
 
 // Windows Terminal ConPTY WriteFile NFD input hook state
 static void*            g_tgtWtWriteFile   = nullptr;
@@ -168,9 +170,27 @@ static bool IsBuggyPsReadLine200Loaded() noexcept {
     return false;
 }
 
+static bool IsConPtyPseudoConsoleHost() noexcept {
+    const int cached = g_conptyHostState.load(std::memory_order_acquire);
+    if (cached >= 0) return cached == 1;
+
+    HWND cw = GetConsoleWindow();
+    if (!cw) return false;
+
+    wchar_t cls[48]{};
+    const int n = GetClassNameW(cw, cls, static_cast<int>(_countof(cls)));
+    if (n <= 0) return false;
+
+    const bool isPseudo = IsConPtyPseudoConsoleWindowClass(cls);
+    g_conptyHostState.store(isPseudo ? 1 : 0, std::memory_order_release);
+    return isPseudo;
+}
+
 static bool IsPsrlNfdRemapActive() noexcept {
     auto& st = GetHookState();
-    return st.IsPsReadLineCompatActive() && st.GetNfdRenderMode() != kNfdRenderOff;
+    return st.IsPsReadLineCompatActive() &&
+           st.GetNfdRenderMode() != kNfdRenderOff &&
+           IsConPtyPseudoConsoleHost();
 }
 
 static void AppendRenderChunkLocked(const wchar_t* wbuf, size_t wlen) noexcept {
@@ -563,11 +583,15 @@ static BOOL WINAPI Hook_SetConsoleCursorPosition(HANDLE hConsoleOutput, COORD dw
                                 (c.Attributes & COMMON_LVB_TRAILING_BYTE) != 0
                             };
                         }
-                        const size_t prevRowEnd = static_cast<size_t>(rowSpan - 1) * static_cast<size_t>(bufW);
+                        const size_t prevRowStart = static_cast<size_t>(rowSpan - 2) * static_cast<size_t>(bufW);
+                        const size_t prevRowEnd   = prevRowStart + static_cast<size_t>(bufW);
+                        size_t lastValid = prevRowEnd;
+                        while (lastValid > prevRowStart && cells[lastValid - 1u].ch == L'\0') {
+                            --lastValid;
+                        }
                         const bool prevRowWrapped =
-                            (prevRowEnd >= 2u) &&
-                            ((cells[prevRowEnd - 1u].ch != L' ' && cells[prevRowEnd - 1u].ch != L'\0') ||
-                             (cells[prevRowEnd - 2u].ch != L' ' && cells[prevRowEnd - 2u].ch != L'\0'));
+                            (lastValid >= prevRowStart + 2u) &&
+                            (cells[lastValid - 1u].ch != L' ' || cells[lastValid - 2u].ch != L' ');
 
                         int rx = dwCursorPosition.X, ry = dwCursorPosition.Y;
                         if (!prevRowWrapped) {
