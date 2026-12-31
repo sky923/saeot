@@ -91,7 +91,7 @@ Native ARM64 inline hooks are built and packaged in CI, but **physical ARM64 ver
 
 #### 10-1. How does Transparent NFD → NFC rendering and Clipboard NFD detection work?
 Decomposed Unicode (NFD) strings from cross-platform files or messages (Hangul Jamo, Japanese Kana Dakuten/Handakuten, Vietnamese/European combining marks) are rendered visually as composed NFC across **DirectWrite, Uniscribe, GDI, and GDI+** without modifying underlying filenames, paths, or document buffers.
-- **Micro-Dotted Underline (default ON)**: Draws a subtle text-colored dotted underline beneath NFD-origin glyphs only, distinguishing them from native NFC. Switch to *NFC only* or *Off* under **Settings → Rendering** (or `saeot_cli nfd-render`).
+- **Terminal NFD Caret & Editing Parity (default ON)**: Normalizes NFD ConPTY input in Windows Terminal (PowerShell & Git Bash) and keeps PSReadLine / `conhost` caret positions aligned without modifying stdout or source files. Toggle under **Settings → Font Rendering** (or `saeot_cli nfd-render nfc|off`).
 - **Clipboard NFD Detection (default ON — Notify)**: Alerts you when copied text contains NFD so you can convert it to NFC with one click (or switch to *Auto-convert*). File copies (`CF_HDROP`) are strictly ignored so filenames remain intact.
 
 ---
@@ -217,7 +217,7 @@ Chrome·Edge 렌더러는 커널 **CIG(`MicrosoftSignedOnly`)**로 미서명 DLL
 
 #### 10-1. NFD → NFC 투명 렌더링과 클립보드 NFD 감지는 어떻게 동작하나요?
 타 OS에서 온 파일명·문서·메시지의 NFD 자모·결합문자(한글 자모, 일본어 탁점/반탁점, 베트남어·유럽어 결합 기호)를 원본 파일명이나 앱 버퍼 수정 없이 **DirectWrite·Uniscribe·GDI·GDI+** 전 계층에서 NFC 완성형처럼 렌더링합니다.
-- **미세 점선 밑줄 (기본 켜짐)**: 원본이 NFD인 글자 아래에만 글자색을 따르는 얇은 점선 밑줄을 그려 순정 NFC와 자연스럽게 구분합니다. 설정 **렌더링** 탭 또는 `saeot_cli nfd-render`에서 *NFC만 표시*·*끄기*로 전환할 수 있습니다.
+- **터미널(WT · conhost) NFD 캐럿·편집 보정 (기본 켜짐)**: Windows Terminal(PowerShell·Git Bash)의 ConPTY 입력과 `conhost` 캐럿 위치를 보정해 NFD 입력·편집 시 캐럿 이탈과 자모 깨짐을 방지합니다. 설정 **폰트 렌더링** 탭 또는 `saeot_cli nfd-render nfc|off`에서 켜기·끄기를 전환할 수 있습니다.
 - **클립보드 NFD 감지 (기본 켜짐 · 알림)**: NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 알림을 표시합니다(*자동 변환* 선택 가능). 파일 복사(`CF_HDROP`)는 건드리지 않아 파일 경로가 안전합니다.
 
 ---

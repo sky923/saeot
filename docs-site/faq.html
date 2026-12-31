@@ -53,7 +53,7 @@
     <section class="page-hero">
       <div class="container-narrow">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.15.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.17.1</span>
           <span class="badge badge-green" data-i18n="faq.p1">보안 · 안티치트 · 브라우저 · 복구</span>
         </div>
         <h1 data-i18n="faq.hero.t">자주 묻는 질문 (FAQ)</h1>
@@ -136,8 +136,8 @@
           </details>
 
           <details class="faq-item" id="nfd-nfc">
-            <summary data-i18n="faq.q9b.q">NFD → NFC 투명 렌더링과 미세 점선 밑줄, 클립보드 감지는 어떻게 동작하나요?</summary>
-            <div class="faq-body" data-i18n="faq.q9b.a">한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 문서 수정 없이 DirectWrite·Uniscribe·GDI·GDI+에서 NFC로 렌더링합니다. 원본이 NFD인 글자 아래에만 글자색을 따르는 1px 미세 점선이 표시되며(기본 켜짐, 설정 <strong>렌더링</strong> 탭에서 변경 가능), NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 클립보드 알림(기본 켜짐·파일 복사 <code>CF_HDROP</code> 제외)을 제공합니다.</div>
+            <summary data-i18n="faq.q9b.q">NFD → NFC 투명 렌더링과 클립보드 감지는 어떻게 동작하나요?</summary>
+            <div class="faq-body" data-i18n="faq.q9b.a">한글 자모·일본어 탁점·베트남어·유럽어 NFD 문자열을 원본 파일명이나 문서 수정 없이 DirectWrite·Uniscribe·GDI·GDI+ 및 터미널(Windows Terminal PowerShell·Git Bash, <code>conhost</code>)에서 자연스럽게 NFC로 렌더링합니다(기본 켜짐, 설정 <strong>폰트 렌더링</strong> 탭에서 변경 가능). 또한 NFD 텍스트 복사 시 클릭 한 번으로 NFC 변환하는 클립보드 알림(기본 켜짐·파일 복사 <code>CF_HDROP</code> 제외)과 실시간 NFC↔NFD 쌍방 편집 테스트를 제공합니다.</div>
           </details>
         </div>
       </div>

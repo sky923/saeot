@@ -6,7 +6,7 @@
 flowchart LR
     SRC["소스 코드\n(C++20 · FreeType · MinHook)"] --> BUILD["scripts/build.ps1\nCMake + Ninja + MSVC /MT\nx64 · x86 · ARM64"]
     BUILD --> ACL["핫스왑 복사 + 자동 ACL\nS-1-15-2-1 (AppContainer)\nS-1-15-2-2 (LPAC)"]
-    ACL --> TEST["saeot_tests.exe\n269항목 검증 스위트\n(x64 · x86)"]
+    ACL --> TEST["saeot_tests.exe\n288항목 검증 스위트\n(일반 권한 · x64 · x86)"]
     TEST -->|"시스템 설치"| INST["saeot-*-setup.exe (UAC)\n약관 동의 · 경로 지정 · /S\nsaeot_cli install 연동"]
     TEST -->|"master → release (vX.Y.Z)\ndevelop → beta (vX.Y.Z-beta.N)"| CI["GitHub Actions\nx64/x86/ARM64 *-setup.exe + ZIP + SHA256SUMS\nGitHub Release + Pages 자동 배포"]
 ```
@@ -34,7 +34,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_tray.exe` | x64 | WinUI 3 설정 창·미리보기·NFD 클립보드 감시·성능 모니터·진단·업데이트·트레이(`옷` 상태+붉은 `!` 오류 배지)·`Ctrl+Alt+Shift+F12` |
 | `saeot_setup.exe` | x64 / x86 / ARM64 | UAC 자체 압축 해제(LZMS) 설치·제거 패키지 (설치·업데이트 후 재시작 권장 대화상자) |
 | `saeot_cli.exe` | x64 | `status`, `nfd-render`, `nfd-clipboard`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
-| `saeot_tests.exe` | x64 / x86 | **269항목** 자동화 검증 스위트 |
+| `saeot_tests.exe` | x64 / x86 | **288항목** 자동화 검증 스위트 (일반 권한 실행) |
 
 ---
 
@@ -59,10 +59,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 설치** | `saeot-v2.15.0-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
-| **조용한 설치** | `saeot-v2.15.0-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
+| **대화형 설치** | `saeot-v2.17.1-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
+| **조용한 설치** | `saeot-v2.17.1-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
 | **통합 상태 조회** | `saeot_cli status [--brief \| --font "<폰트명>"]` | 엔진·파이프라인·NFD→NFC·폰트 교체·순환·셸 아이콘·macOS 키 입력·진단 리포트 및 개별 폰트 추적 |
-| **NFD → NFC 표시 · 클립보드** | `saeot_cli nfd-render <dotted\|nfc\|off>` · `nfd-clipboard <notify\|auto\|off>` | 원본 비변경 NFC 렌더링·미세 점선 밑줄(기본 `dotted`) 및 클립보드 NFD 알림/자동 변환(기본 `notify`, 파일 복사 제외) |
+| **NFD → NFC 표시 · 클립보드** | `saeot_cli nfd-render <nfc\|off>` · `nfd-clipboard <notify\|auto\|off>` | 원본 비변경 NFC 렌더링(기본 `nfc`) 및 클립보드 NFD 알림/자동 변환(기본 `notify`, 파일 복사 제외) |
 | **폰트 교체** | 설정 **폰트 교체** 3탭 / `saeot_cli fontsub` | 1순위 폰트군 > 2순위 윈도우 UI(크기 포함) > 3순위 공통 스타일, 누락 영역 보완, 순환 차단 |
 | **시스템 디자인 설정 (셸 아이콘)** | 설정 **시스템 디자인 설정** / `saeot_cli system` | 크기별 바로가기 화살표·UAC 방패 아이콘 숨김/교체 및 탐색기 캐시 초기화 |
 | **macOS 키 입력 *(실험적)*** | 설정 **macOS 키 입력 지원** 3탭 / `saeot_cli macinput` | 특수문자 94종(데드키 1타·Google Docs PNG 기본 꺼짐) · 서브워드 이동/삭제 · 호환성 예외 통합 관리. 비활성·게임 시 `WH_KEYBOARD_LL` 해제 |

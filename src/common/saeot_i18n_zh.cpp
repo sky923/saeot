@@ -958,8 +958,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
 
     // Transparent NFD -> NFC Non-English Rendering & Clipboard Detection
     m["nfd.render.off"]              = L"关闭（按原始 NFD 显示）";
-    m["nfd.render.nfc_only"]         = L"开启 · 显示为 NFC（无标记）";
-    m["nfd.render.nfc_dotted"]       = L"开启 · 显示为 NFC + 微细虚线标记（默认）";
+    m["nfd.render.nfc_only"]         = L"开启 · 显示为 NFC（默认）";
     m["nfd.clip.off"]                = L"关闭";
     m["nfd.clip.notify"]             = L"检测到时通知 · 点击转为 NFC（默认）";
     m["nfd.clip.auto"]               = L"自动将剪贴板 NFD 转为 NFC";
@@ -969,33 +968,8 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.footnote.nfd_render"]     = L"※ 即时生效。仅在渲染层合成显示，不改动实际文件名与文本内容。";
     m["gui.lbl.nfd_clip"]            = L"剪贴板 NFD 检测与转换";
     m["gui.footnote.nfd_clip"]       = L"※ 仅对文本复制生效，安全忽略资源管理器文件复制（CF_HDROP）。";
-    m["gui.nfd.ind.header"]          = L"微细虚线标记设置";
-    m["gui.nfd.ind.style"]           = L"标记样式";
-    m["gui.nfd.ind.style_line"]      = L"线条";
-    m["gui.nfd.ind.style_box"]       = L"方框";
-    m["gui.nfd.ind.orient"]          = L"线条方向";
-    m["gui.nfd.ind.orient_horz"]     = L"水平";
-    m["gui.nfd.ind.orient_vert"]     = L"垂直";
-    m["gui.nfd.ind.pos_horz"]        = L"水平线条高度";
-    m["gui.nfd.ind.pos_vert"]        = L"垂直线条位置";
-    m["gui.nfd.ind.pos_top"]         = L"顶部";
-    m["gui.nfd.ind.pos_bottom"]      = L"底部";
-    m["gui.nfd.ind.pos_left"]        = L"最左侧";
-    m["gui.nfd.ind.pos_right"]       = L"最右侧";
-    m["gui.nfd.ind.dot_size"]        = L"虚线像素大小";
-    m["gui.nfd.ind.alpha"]           = L"透明度 (Alpha)";
-    m["gui.nfd.ind.inherit_alpha"]   = L"继承文本透明度";
-    m["gui.nfd.ind.inherit_desc"]    = L"开启后将与文本透明度相乘以自然贴合；关闭后则固定使用指定透明度显示。";
-    m["gui.nfd.preview.caption"]     = L"实时 NFD 标记预览（浅色 / 深色 · 普通 vs 半透明文本）";
-    m["gui.nfd.preview.badge_nfd"]   = L"原始 NFD";
-    m["gui.nfd.preview.badge_nfc"]   = L"普通 NFC";
-    m["gui.nfd.preview.row_opaque"]  = L"普通 100%";
-    m["gui.nfd.preview.row_alpha"]   = L"半透明 45%";
-    m["gui.nfd.preview.note_off"]    = L"关闭：按分解后的原始 NFD 形态显示。";
-    m["gui.nfd.preview.note_nfc_only"] = L"无标记：NFD 文本与普通 NFC 视觉一致。";
-    m["gui.nfd.preview.note_dotted"] = L"微细虚线标记：仅在 NFD 来源字符上按设置的样式、位置、尺寸和透明度显示虚线标记。";
     m["gui.nfd.test.header"]         = L"实时 NFC ↔ NFD 双向编辑测试";
-    m["gui.nfd.test.desc"]           = L"编辑 NFC 或 NFD 任意一侧时，另一侧会实时同步并在上方预览中即时呈现。";
+    m["gui.nfd.test.desc"]           = L"编辑 NFC 或 NFD 任意一侧时，另一侧会实时同步。";
     m["gui.nfd.test.nfc_label"]      = L"NFC（组合形式）";
     m["gui.nfd.test.nfd_label"]      = L"NFD（分解形式）";
     m["gui.nfd.test.nfc_ph"]         = L"输入或粘贴 NFC 文本...";

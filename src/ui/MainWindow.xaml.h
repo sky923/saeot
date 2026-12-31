@@ -84,8 +84,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnClipboardNfdModeChanged(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnNfdPreviewFrameSizeChanged(winrt::Windows::Foundation::IInspectable const&,
-                                      winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnNfdTestNfcTextChanged(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnNfdTestNfdTextChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -376,10 +374,9 @@ private:
     void ApplyResponsiveLayout(double contentWidth);
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
-    void UpdateNfdPreviewUi();
-    void RefreshNfdPreviewBitmap(bool forceRedraw);
+    void UpdateNfdTestMetaUi();
     void InitNfdBidirectionalTestIfNeeded();
-    void UpdateNfdTestMetadataAndPreview(const std::wstring& nfcText, const std::wstring& nfdText);
+    void UpdateNfdTestMetadata(const std::wstring& nfcText, const std::wstring& nfdText);
     void RefreshAppAaStatusList(bool rescan);
     void ShowAppAaFeedback(const std::wstring& msg, const wchar_t* tone);
     void SetOpticalTuningEditUnlocked(bool unlocked);
@@ -665,12 +662,7 @@ private:
     std::vector<std::wstring> m_previewFontChoices;
     bool  m_previewControlsInited = false;
 
-    // Live NFD preview & bidirectional NFC <-> NFD test state
-    int   m_lastNfdPrevW = 0;
-    int   m_lastNfdPrevH = 0;
-    float m_lastNfdPrevScale = 0.0f;
-    std::vector<uint8_t> m_nfdPreviewBgra;
-    std::wstring m_nfdTestSampleNfd;
+    // Live bidirectional NFC <-> NFD test state
     bool  m_nfdTestInitialized = false;
     bool  m_syncingNfdTest     = false;
 

@@ -119,15 +119,23 @@ static uint64_t QueryCurrentProcessUptimeMs() noexcept {
 
 static void QueueDeferredLazyHookWorker() noexcept;
 
+static bool IsCurrentProcessCygwinMsysTerminal() noexcept {
+    return IsCygwinMsysTerminalProcessName(GetCurrentProcessNameLower()) ||
+           GetModuleHandleW(L"msys-2.0.dll") != nullptr ||
+           GetModuleHandleW(L"cygwin1.dll") != nullptr;
+}
+
 static bool AnyLazyFontModuleNeedsHook() noexcept {
+    const bool cygwinMsysTerm = IsCurrentProcessCygwinMsysTerminal();
     const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi() &&
                           !IsCurrentProcessOfficeClickToRun() &&
-                          !IsCurrentProcessWindowsShellXamlHost();
+                          !IsCurrentProcessWindowsShellXamlHost() &&
+                          !cygwinMsysTerm;
     return
         (!IsDirectWriteHookInstalled()     && GetModuleHandleW(L"dwrite.dll")     != nullptr) ||
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
         (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
-        (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
+        (!cygwinMsysTerm && !IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll") != nullptr) ||
         (!IsExternalFreeTypeHookInstalled() && IsExternalFreeTypeModuleLoaded()) ||
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr) ||
         (!IsThemeSysFontHookInstalled()    && GetModuleHandleW(L"uxtheme.dll")    != nullptr) ||
@@ -176,15 +184,17 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         InstallDirectWriteHooks();
         queuedAny = true;
     }
+    const bool cygwinMsysTerm = IsCurrentProcessCygwinMsysTerminal();
     if (!IsCurrentProcessSafeFontOnlyUi() &&
         !IsCurrentProcessOfficeClickToRun() &&
         !IsCurrentProcessWindowsShellXamlHost() &&
+        !cygwinMsysTerm &&
         !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
         RetainHookedModuleRef(L"d2d1.dll");
         InstallDirect2DHooks();
         queuedAny = true;
     }
-    if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
+    if (!cygwinMsysTerm && !IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
         RetainHookedModuleRef(L"gdiplus.dll");
         InstallGdiPlusHooks();
         queuedAny = true;
@@ -408,6 +418,15 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
             }
             return TRUE;
         }
+        if (IsCurrentProcessCygwinMsysTerminal()) {
+            // Cygwin/MSYS2 terminals (mintty.exe): never post WM_SETTINGCHANGE/WM_FONTCHANGE
+            // (which triggers win_reconfig() font rebuilds / SIGWINCH stalls); a pure async
+            // client invalidate repaints terminal cells with FreeType immediately and safely.
+            if (IsWindowVisible(hwnd)) {
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE);
+            }
+            return TRUE;
+        }
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
         PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
@@ -440,7 +459,7 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
     } else {
         EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
     }
-    if (!isOfficeC2r) {
+    if (!isOfficeC2r && !IsCurrentProcessCygwinMsysTerminal()) {
         HWND msgWnd = nullptr;
         while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
             DWORD pid = 0;
@@ -541,12 +560,14 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // hangs across dual/triple/quad+ mixed-DPI monitors while keeping macOS DirectWrite/GDI/GDI+ rendering 100% active!
     const bool winShellXamlHost = !standaloneMode && IsCurrentProcessWindowsShellXamlHost();
     const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
+    const bool cygwinMsysTerm   = !standaloneMode && IsCurrentProcessCygwinMsysTerminal();
+    const bool isWindowsTerm    = !standaloneMode && IsWindowsTerminalProcessName(procName);
 
-    // Ultra-lightweight Console-Only Mode for interactive Windows PowerShell 5.1 (`powershell.exe`):
+    // Ultra-lightweight Console-Only Mode for interactive PowerShell sessions (`powershell.exe` & `pwsh.exe`):
     // Skips FreeType engine and all GDI/DirectWrite/D2D/GDI+/Titlebar/TSF/Process/LoadLibraryExW
-    // hooks; installs ONLY the 5 tiny kernelbase console hooks that self-activate strictly when
-    // Windows 11's buggy PSReadLine 2.0.0 IL signature is mapped (0ms impact, auto no-op on 2.1+).
-    const bool psConsoleOnly = !standaloneMode && IsWinPowerShellProcessName(procName);
+    // hooks; installs ONLY the 5 tiny kernelbase console hooks fixing PSReadLine 2.0.0 symbol drift
+    // and PSReadLine 2.0.0 / 2.4.5+ NFD caret drift in Windows Terminal (0ms impact, auto no-op when inactive).
+    const bool psConsoleOnly = !standaloneMode && IsPowerShellConsoleCompatProcessName(procName);
     if (psConsoleOnly) {
         const wchar_t* psCmd = GetCommandLineW();
         if (!psCmd || !IsInteractiveWinPowerShellCommandLine(psCmd)) {
@@ -574,7 +595,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         const bool psrlOk = InstallPsReadLineConsoleHooks();
         MH_STATUS mhApply = psrlOk ? MH_ApplyQueued() : MH_ERROR_NOT_CREATED;
         if (mhApply != MH_OK) {
-            UninstallPsReadLineConsoleHooks();
+            UninstallWindowsTerminalNfdInputHook();
+    UninstallPsReadLineConsoleHooks();
             MH_Uninitialize();
             if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
                 InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
@@ -651,25 +673,25 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     RetainHookedModuleRef(L"uxtheme.dll");
     RetainHookedModuleRef(L"dwrite.dll");
     RetainHookedModuleRef(L"DWriteCore.dll");
-    if (!safeFontOnly && !officeClickToRun && !winShellXamlHost) RetainHookedModuleRef(L"d2d1.dll");
-    RetainHookedModuleRef(L"gdiplus.dll");
+    if (!safeFontOnly && !officeClickToRun && !winShellXamlHost && !cygwinMsysTerm) RetainHookedModuleRef(L"d2d1.dll");
+    if (!cygwinMsysTerm) RetainHookedModuleRef(L"gdiplus.dll");
     if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
         RetainHookedModuleRef(extFtMod);
     }
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
-    bool d2dOk = (safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallDirect2DHooks();
-    bool gpOk  = InstallGdiPlusHooks();
+    bool d2dOk = (safeFontOnly || officeClickToRun || winShellXamlHost || cygwinMsysTerm) ? false : InstallDirect2DHooks();
+    bool gpOk  = cygwinMsysTerm ? false : InstallGdiPlusHooks();
     bool ftOk  = InstallExternalFreeTypeHooks();
     bool tbOk  = (safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
-    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallProcessHooks(userExclusions);
+    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun || winShellXamlHost || cygwinMsysTerm) ? false : InstallProcessHooks(userExclusions);
+    bool wtOk  = isWindowsTerm ? InstallWindowsTerminalNfdInputHook() : false;
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus.
-    // Skip in Office Click-to-Run / App-V and Windows 11 XAML Settings/Shell hosts (where SettingsHandlers_Display.dll
-    // and WinRT modules load heavily across 70+ threads); ntdll!LdrRegisterDllNotification catches every delay-loaded
-    // DLL outside LdrpLoaderLock with zero contention or deadlock risk!
-    if (!officeClickToRun && !winShellXamlHost) {
+    // Skip in Office Click-to-Run / App-V, Cygwin/MSYS2 terminals (mintty.exe), and Windows 11 XAML Settings/Shell hosts;
+    // ntdll!LdrRegisterDllNotification catches every delay-loaded DLL outside LdrpLoaderLock with zero contention!
+    if (!officeClickToRun && !winShellXamlHost && !cygwinMsysTerm) {
         HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
         if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
         if (hKernelBase) {
@@ -711,6 +733,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
                         L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
+                        L", wtNfd=" + (wtOk ? L"1" : L"0") +
+                        L", msysTerm=" + (cygwinMsysTerm ? L"1" : L"0") +
                         L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0") +
                         L", winShellXaml=" + (winShellXamlHost ? L"1" : L"0") +
                         L", officeC2r=" + (officeClickToRun ? L"1" : L"0");
@@ -776,6 +800,7 @@ static void ShutdownAllHooksInternal() {
         g_targetLoadLibraryExW = nullptr;
     }
 
+    UninstallWindowsTerminalNfdInputHook();
     UninstallPsReadLineConsoleHooks();
     UninstallProcessHooks();
     UninstallTsfSubwordHook();
@@ -1016,7 +1041,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             if (cmdLine && saeot::IsNonRenderingChromiumSubprocessCommandLine(cmdLine)) {
                 return TRUE;
             }
-            if (saeot::IsWinPowerShellProcessName(proc) &&
+            if (saeot::IsPowerShellConsoleCompatProcessName(proc) &&
                 (!cmdLine || !saeot::IsInteractiveWinPowerShellCommandLine(cmdLine))) {
                 return TRUE;
             }

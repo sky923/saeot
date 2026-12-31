@@ -432,7 +432,7 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
                 return true;
             }
         }
-        if (IsWinPowerShellProcessName(baseLower)) {
+        if (IsPowerShellConsoleCompatProcessName(baseLower)) {
             return IsInteractiveWinPowerShellPid(pid);
         }
     }
@@ -597,6 +597,31 @@ void TryInjectSinglePid(
     if (!alreadyQueuedRemoteLoad && IsProcessSuspendedOrUninitialized(pid)) {
         markDeferred(/*maxDeferCount=*/8, /*fastClickToRun=*/false, /*neverSettle=*/true);
         return;
+    }
+
+    // Cygwin/MSYS2 terminals (e.g. standalone Git Bash mintty.exe) invoke /etc/profile.d/git-prompt.sh
+    // -> git.exe during the first ~100-900ms, where msys-2.0.dll switches /dev/ptyX to -icanon -echo
+    // while waiting on a ~40ms CSI 6n DSR reply from mintty's UI loop. Wait until startup settles
+    // (uptime >= 1500ms AND visible top-level window) so we never stall the initial DSR handshake!
+    if (!alreadyQueuedRemoteLoad && IsCygwinMsysTerminalProcessName(nameLower)) {
+        bool settled = false;
+        if (liveCreateTime100ns != 0ULL && HasVisibleTopLevelWindowForPid(pid)) {
+            FILETIME ftNow{};
+            GetSystemTimeAsFileTime(&ftNow);
+            ULARGE_INTEGER uNow{};
+            uNow.LowPart  = ftNow.dwLowDateTime;
+            uNow.HighPart = ftNow.dwHighDateTime;
+            const uint64_t uptimeMs = (uNow.QuadPart >= liveCreateTime100ns)
+                ? ((uNow.QuadPart - liveCreateTime100ns) / 10000ULL)
+                : 0ULL;
+            if (uptimeMs >= 1500ULL) {
+                settled = true;
+            }
+        }
+        if (!settled) {
+            markDeferred(/*maxDeferCount=*/30, /*fastClickToRun=*/false, /*neverSettle=*/true);
+            return;
+        }
     }
 
     // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) processes (e.g. Excel,
@@ -1479,11 +1504,10 @@ void InjectGuiProcessByPidEarly(
         if (!isInteractiveJava) {
             return;
         }
-    } else if (IsWinPowerShellProcessName(nameLower)) {
-        // Early-inject interactive Windows PowerShell 5.1 sessions in ultra-lightweight
-        // Console-Only Mode (zero FreeType / GDI / DWrite hooks) so PSReadLine 2.0.0's
-        // U+2189..U+FFE6 buffer-cell width bug never causes caret drift in Windows Terminal,
-        // while keeping one-shot scripts (-Command/-File/-EncodedCommand/-NonInteractive) untouched!
+    } else if (IsPowerShellConsoleCompatProcessName(nameLower)) {
+        // Early-inject interactive PowerShell sessions (powershell.exe & pwsh.exe) in ultra-lightweight
+        // Console-Only Mode (zero FreeType / GDI / DWrite hooks) to fix PSReadLine 2.0.0 symbol drift
+        // and PSReadLine 2.x NFD caret drift in Windows Terminal, while leaving scripts untouched!
         bool isInteractivePs = IsInteractiveWinPowerShellPid(pid);
         if (!isInteractivePs) {
             Sleep(5);
@@ -1494,6 +1518,10 @@ void InjectGuiProcessByPidEarly(
         if (!isInteractivePs) {
             return;
         }
+    } else if (IsCygwinMsysTerminalProcessName(nameLower)) {
+        // Defer Cygwin/MSYS2 terminals (mintty.exe) past /etc/profile + initial git.exe ConPTY DSR handshake;
+        // ScanAndInjectNewGuiProcesses / WinEvent will inject cleanly once uptime >= 1500ms & window is visible!
+        return;
     } else {
         PeExecInfo pe{};
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {

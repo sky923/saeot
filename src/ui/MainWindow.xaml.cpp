@@ -954,8 +954,6 @@ void MainWindow::OnCardCollapseClick(IInspectable const& sender, RoutedEventArgs
             }
             if (c.expanded && c.body == BodyPreviewCard()) {
                 RefreshLivePreviewBitmap(true);
-            } else if (c.expanded && c.body == BodyNfdSettings()) {
-                RefreshNfdPreviewBitmap(true);
             } else if (c.expanded && (c.body == BodyPerfMemChart() || c.body == BodyPerfIoChart() || c.body == BodyPerfCpuGpuChart())) {
                 RedrawPerfCharts();
             }
@@ -1089,8 +1087,9 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
             bdr.Padding({ 10, 8, 10, 8 });
             bdr.CornerRadius({ 10, 10, 10, 10 });
         } else {
-            bdr.Margin({ 3, 2, 3, 8 });
-            bdr.Padding({ 2, 5, 2, 5 });
+            // Exact 4px left/right margins inside 48px compact pane -> 40px wide, aligned pixel-for-pixel with NavItemGeneral!
+            bdr.Margin({ 4, 2, 4, 8 });
+            bdr.Padding({ 2, 6, 2, 6 });
             bdr.CornerRadius({ 8, 8, 8, 8 });
         }
         ToolTipService::SetToolTip(bdr, box_value(W2H(fullVerPill)));
@@ -1103,7 +1102,7 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
     }
     if (auto grid = GridNavFooterStatusRow()) {
         grid.ColumnSpacing(isOpen ? 8.0 : 0.0);
-        grid.RowSpacing(isOpen ? 0.0 : 5.0);
+        grid.RowSpacing(isOpen ? 0.0 : 6.0);
     }
     if (auto priv = PanelNavPriv()) {
         priv.HorizontalAlignment(isOpen ? HorizontalAlignment::Left : HorizontalAlignment::Center);
@@ -1123,8 +1122,8 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
         }
     }
     if (NavToggleVisualRoot() && TitleToggleTrack()) {
-        const double tw = isOpen ? 40.0 : 34.0;
-        const double th = isOpen ? 22.0 : 19.0;
+        const double tw = isOpen ? 40.0 : 30.0;
+        const double th = isOpen ? 22.0 : 17.0;
         NavToggleVisualRoot().Width(tw);
         NavToggleVisualRoot().Height(th);
         TitleToggleTrack().Width(tw);
@@ -1132,11 +1131,31 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
         TitleToggleTrack().RadiusX(th * 0.5);
         TitleToggleTrack().RadiusY(th * 0.5);
         if (TitleToggleThumb()) {
-            const double thumbSz = isOpen ? 14.0 : 12.0;
+            const double thumbSz = isOpen ? 14.0 : 11.0;
+            const double thumbPad = isOpen ? 4.0 : 3.0;
             TitleToggleThumb().Width(thumbSz);
             TitleToggleThumb().Height(thumbSz);
-            TitleToggleThumb().Margin({ isOpen ? 4.0 : 3.5, 0.0, isOpen ? 4.0 : 3.5, 0.0 });
+            TitleToggleThumb().Margin({ thumbPad, 0.0, thumbPad, 0.0 });
         }
+        if (TitleToggleOnGlyph()) {
+            TitleToggleOnGlyph().Width(isOpen ? 10.0 : 8.0);
+            TitleToggleOnGlyph().Height(isOpen ? 9.0 : 7.0);
+            TitleToggleOnGlyph().Margin({ isOpen ? 6.0 : 4.0, 0.0, 0.0, 0.0 });
+        }
+        if (TitleToggleOffRing()) {
+            const double ringSz = isOpen ? 7.0 : 5.5;
+            TitleToggleOffRing().Width(ringSz);
+            TitleToggleOffRing().Height(ringSz);
+            TitleToggleOffRing().Margin({ 0.0, 0.0, isOpen ? 7.0 : 4.5, 0.0 });
+        }
+        if (TitleToggleBusyRing()) {
+            const double busySz = isOpen ? 13.0 : 11.0;
+            TitleToggleBusyRing().Width(busySz);
+            TitleToggleBusyRing().Height(busySz);
+        }
+    }
+    if (auto sep = SepNavFooterStatusVer()) {
+        sep.Margin(isOpen ? Thickness{ 0, 0, 0, 0 } : Thickness{ 2, 0, 2, 0 });
     }
     if (auto txt = NavVersionFooterText()) {
         txt.Text(W2H(isOpen ? fullVerPill : shortVerPill));
@@ -1339,9 +1358,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     // Live editable FreeType preview: side-by-side Light|Dark (186dp) on normal/wide windows, stacked Top/Bottom (280dp) when compact
     if (PreviewFrame()) {
         PreviewFrame().Height((tier == 0) ? 280.0 : 186.0);
-    }
-    if (NfdPreviewFrame()) {
-        NfdPreviewFrame().Height((tier == 0) ? 204.0 : 124.0);
     }
 
     const GridLength starLen{ 1.0, GridUnitType::Star };
@@ -2356,7 +2372,7 @@ void MainWindow::ApplyTheme(bool isDark) {
         }
     }
     UpdateOpticalTuningLockUi();
-    UpdateNfdPreviewUi();
+    UpdateNfdTestMetaUi();
     if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 0) {
         RefreshAppAaStatusList(false);
     }
@@ -2788,7 +2804,6 @@ void MainWindow::RefreshLocalization() {
     if (LblFootnoteNfdRender())    LblFootnoteNfdRender().Text(W2H(i18n::Tr("gui.footnote.nfd_render")));
     if (LblClipboardNfdMode())     LblClipboardNfdMode().Text(W2H(i18n::Tr("gui.lbl.nfd_clip")));
     if (LblFootnoteClipboardNfd()) LblFootnoteClipboardNfd().Text(W2H(i18n::Tr("gui.footnote.nfd_clip")));
-    if (LblNfdPreviewCaption())    LblNfdPreviewCaption().Text(W2H(i18n::Tr("gui.nfd.preview.caption")));
     if (LblNfdTestHeader())        LblNfdTestHeader().Text(W2H(i18n::Tr("gui.nfd.test.header")));
     if (LblNfdTestDesc())          LblNfdTestDesc().Text(W2H(i18n::Tr("gui.nfd.test.desc")));
     if (LblNfdTestNfcLabel())      LblNfdTestNfcLabel().Text(W2H(i18n::Tr("gui.nfd.test.nfc_label")));
@@ -2860,8 +2875,7 @@ void MainWindow::RefreshLocalization() {
     if (ComboNfdRenderMode()) {
         refillCombo(ComboNfdRenderMode(), {
             i18n::Tr("nfd.render.off"),
-            i18n::Tr("nfd.render.nfc_only"),
-            i18n::Tr("nfd.render.nfc_dotted")
+            i18n::Tr("nfd.render.nfc_only")
         });
     }
     if (ComboClipboardNfdMode()) {
@@ -3459,7 +3473,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboLcdFilter().SelectedIndex(static_cast<int>(std::min<uint32_t>(cfg.lcdFilterMode, 2u)));
     ComboChromiumBoost().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.chromiumBoostMode), 2u)));
     if (ComboNfdRenderMode()) {
-        ComboNfdRenderMode().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.nfdRenderMode), 2u)));
+        ComboNfdRenderMode().SelectedIndex(gen.nfdRenderMode == kNfdRenderOff ? 0 : 1);
     }
     if (ComboClipboardNfdMode()) {
         ComboClipboardNfdMode().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.clipboardNfdMode), 2u)));
@@ -3494,7 +3508,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     LblDarkContrastVal().Text(W2H(FormatTwoDecimals(cfg.lightTextContrast)));
 
     UpdateOpticalTuningLockUi();
-    UpdateNfdPreviewUi();
+    UpdateNfdTestMetaUi();
 
     ToggleColorEmoji().IsOn(cfg.enableColorEmoji != 0);
     ToggleTitlebarEmoji().IsOn(cfg.enableTitlebarEmoji != 0);
@@ -3746,53 +3760,6 @@ void MainWindow::RefreshLivePreviewBitmap(bool forceRedraw) {
     }
     bmp.Invalidate();
     PreviewImage().Source(bmp);
-    RefreshNfdPreviewBitmap(forceRedraw);
-}
-
-void MainWindow::RefreshNfdPreviewBitmap(bool forceRedraw) {
-    if (!NfdPreviewFrame() || !ImgNfdLivePreview()) return;
-    double logicalW = NfdPreviewFrame().ActualWidth();
-    double logicalH = NfdPreviewFrame().ActualHeight();
-    if (logicalW < 180.0) logicalW = 720.0;
-    if (logicalH < 64.0)  logicalH = 124.0;
-
-    float scale = 1.0f;
-    if (auto xr = RootGrid().XamlRoot()) {
-        scale = static_cast<float>(xr.RasterizationScale());
-    } else if (m_hwnd) {
-        UINT dpi = GetDpiForWindow(m_hwnd);
-        if (dpi > 0) scale = static_cast<float>(dpi) / 96.0f;
-    }
-    if (scale < 0.75f) scale = 1.0f;
-
-    const int pxW = std::clamp(static_cast<int>(std::lround(logicalW * scale)), 260, 3840);
-    const int pxH = std::clamp(static_cast<int>(std::lround(logicalH * scale)), 96, 600);
-
-    if (!forceRedraw && pxW == m_lastNfdPrevW && pxH == m_lastNfdPrevH && std::fabs(scale - m_lastNfdPrevScale) < 0.01f) {
-        return;
-    }
-
-    m_lastNfdPrevW = pxW;
-    m_lastNfdPrevH = pxH;
-    m_lastNfdPrevScale = scale;
-
-    RenderNfdIndicatorPreviewBGRA(pxW, pxH, scale, m_nfdTestSampleNfd, m_nfdPreviewBgra);
-
-    WriteableBitmap bmp(pxW, pxH);
-    auto pixelBuf = bmp.PixelBuffer();
-    if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
-        uint8_t* dst = nullptr;
-        if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
-            m_nfdPreviewBgra.size() == static_cast<size_t>(pxW) * static_cast<size_t>(pxH) * 4u) {
-            std::memcpy(dst, m_nfdPreviewBgra.data(), m_nfdPreviewBgra.size());
-        }
-    }
-    bmp.Invalidate();
-    ImgNfdLivePreview().Source(bmp);
-}
-
-void MainWindow::OnNfdPreviewFrameSizeChanged(IInspectable const&, SizeChangedEventArgs const&) {
-    RefreshNfdPreviewBitmap(false);
 }
 
 void MainWindow::OnPreviewFrameSizeChanged(IInspectable const&, SizeChangedEventArgs const&) {
@@ -3976,12 +3943,10 @@ void MainWindow::InitNfdBidirectionalTestIfNeeded() {
     TxtNfdTestNfc().Text(W2H(defaultNfc));
     TxtNfdTestNfd().Text(W2H(defaultNfd));
     m_syncingNfdTest = false;
-    UpdateNfdTestMetadataAndPreview(defaultNfc, defaultNfd);
+    UpdateNfdTestMetadata(defaultNfc, defaultNfd);
 }
 
-void MainWindow::UpdateNfdTestMetadataAndPreview(const std::wstring& nfcText, const std::wstring& nfdText) {
-    m_nfdTestSampleNfd = nfdText;
-
+void MainWindow::UpdateNfdTestMetadata(const std::wstring& nfcText, const std::wstring& nfdText) {
     size_t nfdClusters = 0;
     if (!nfdText.empty()) {
         std::wstring tmpNfc;
@@ -4000,47 +3965,21 @@ void MainWindow::UpdateNfdTestMetadataAndPreview(const std::wstring& nfcText, co
     if (LblNfdTestNfdHex()) {
         LblNfdTestNfdHex().Text(W2H(FormatCodepointsHex(nfdText, 26u)));
     }
-
-    RefreshNfdPreviewBitmap(true);
 }
 
-void MainWindow::UpdateNfdPreviewUi() {
-    if (!LblNfdPreviewNote()) return;
-
-    const SaeotNfdRenderMode mode = Backend().generalSettings.nfdRenderMode;
-    if (mode == kNfdRenderOff) {
-        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_off")));
-    } else if (mode == kNfdRenderNfcOnly) {
-        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_nfc_only")));
-    } else {
-        LblNfdPreviewNote().Text(W2H(i18n::Tr("gui.nfd.preview.note_dotted")));
-    }
-
+void MainWindow::UpdateNfdTestMetaUi() {
     if (m_nfdTestInitialized && TxtNfdTestNfc() && TxtNfdTestNfd()) {
         const std::wstring curNfc(TxtNfdTestNfc().Text().c_str());
         const std::wstring curNfd(TxtNfdTestNfd().Text().c_str());
-        size_t nfdClusters = 0;
-        if (!curNfd.empty()) {
-            std::wstring tmp;
-            NormalizeStringNfdToNfc(curNfd, tmp, &nfdClusters);
-        }
-        if (LblNfdTestNfcMeta()) {
-            LblNfdTestNfcMeta().Text(W2H(i18n::TrFmt("gui.nfd.test.meta_nfc", curNfc.size())));
-        }
-        if (LblNfdTestNfdMeta()) {
-            LblNfdTestNfdMeta().Text(W2H(i18n::TrFmt("gui.nfd.test.meta_nfd", curNfd.size(), nfdClusters)));
-        }
+        UpdateNfdTestMetadata(curNfc, curNfd);
     }
-
-    RefreshNfdPreviewBitmap(true);
 }
 
 void MainWindow::OnNfdRenderModeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
     if (m_syncingUi) return;
     int idx = ComboNfdRenderMode().SelectedIndex();
-    if (idx < 0 || idx > 2) return;
-    ActionChangeNfdRenderMode(static_cast<SaeotNfdRenderMode>(idx));
-    UpdateNfdPreviewUi();
+    if (idx < 0 || idx > 1) return;
+    ActionChangeNfdRenderMode(idx == 0 ? kNfdRenderOff : kNfdRenderNfcOnly);
 }
 
 void MainWindow::OnClipboardNfdModeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
@@ -4060,7 +3999,7 @@ void MainWindow::OnNfdTestNfcTextChanged(IInspectable const&, TextChangedEventAr
     m_syncingNfdTest = true;
     TxtNfdTestNfd().Text(W2H(nfdText));
     m_syncingNfdTest = false;
-    UpdateNfdTestMetadataAndPreview(nfcText, nfdText);
+    UpdateNfdTestMetadata(nfcText, nfdText);
 }
 
 void MainWindow::OnNfdTestNfdTextChanged(IInspectable const&, TextChangedEventArgs const&) {
@@ -4073,7 +4012,7 @@ void MainWindow::OnNfdTestNfdTextChanged(IInspectable const&, TextChangedEventAr
     m_syncingNfdTest = true;
     TxtNfdTestNfc().Text(W2H(nfcText));
     m_syncingNfdTest = false;
-    UpdateNfdTestMetadataAndPreview(nfcText, nfdText);
+    UpdateNfdTestMetadata(nfcText, nfdText);
 }
 
 void MainWindow::OnNfdSamplePresetClick(IInspectable const& sender, RoutedEventArgs const&) {
@@ -4109,7 +4048,7 @@ void MainWindow::OnNfdSamplePresetClick(IInspectable const& sender, RoutedEventA
     TxtNfdTestNfc().Text(W2H(nfcText));
     TxtNfdTestNfd().Text(W2H(nfdText));
     m_syncingNfdTest = false;
-    UpdateNfdTestMetadataAndPreview(nfcText, nfdText);
+    UpdateNfdTestMetadata(nfcText, nfdText);
 }
 
 void MainWindow::ShowAppAaFeedback(const std::wstring& msg, const wchar_t* tone) {
@@ -7599,14 +7538,26 @@ void MainWindow::InitializeWinUiFontCards() {
 
         StackPanel titleStack;
         titleStack.Spacing(2);
+        StackPanel titleRow;
+        titleRow.Orientation(Orientation::Horizontal);
+        titleRow.Spacing(5);
+        titleRow.VerticalAlignment(VerticalAlignment::Center);
         TextBlock titleTb;
         titleTb.FontSize(13);
         titleTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
         titleTb.TextWrapping(TextWrapping::Wrap);
+        titleTb.VerticalAlignment(VerticalAlignment::Center);
+        winrt::Microsoft::UI::Xaml::Shapes::Path replacedIcon{ nullptr };
+        Border replacedBadge = MakeFontSubAsteriskBadge(
+            12.0, 9.0, Backend().uiDarkMode,
+            i18n::Tr("gui.fontsub.replaced_badge_tip"), &replacedIcon);
+        replacedBadge.Visibility(Visibility::Collapsed);
+        titleRow.Children().Append(titleTb);
+        titleRow.Children().Append(replacedBadge);
         TextBlock subTb;
         subTb.FontSize(11);
         subTb.TextWrapping(TextWrapping::Wrap);
-        titleStack.Children().Append(titleTb);
+        titleStack.Children().Append(titleRow);
         titleStack.Children().Append(subTb);
         Grid::SetRow(titleStack, 0);
         Grid::SetColumn(titleStack, 0);
@@ -7771,17 +7722,9 @@ void MainWindow::InitializeWinUiFontCards() {
         sp.Children().Append(fallbackHost);
 
         card.Child(sp);
-        card.Margin({ 7, 7, 0, 0 });
-
-        winrt::Microsoft::UI::Xaml::Shapes::Path replacedIcon{ nullptr };
-        Border replacedBadge = MakeFontSubAsteriskBadge(
-            18.0, 10.0, Backend().uiDarkMode,
-            i18n::Tr("gui.fontsub.replaced_badge_tip"), &replacedIcon);
-        replacedBadge.Visibility(Visibility::Collapsed);
 
         Grid cardWrap;
         cardWrap.Children().Append(card);
-        cardWrap.Children().Append(replacedBadge);
         PanelWinUiComponentList().Children().Append(cardWrap);
 
         ui.wrapper        = cardWrap;
@@ -8429,9 +8372,11 @@ void MainWindow::StyleFontSubAsteriskBadge(
         badge.Visibility(Visibility::Collapsed);
         return;
     }
-    // Opaque warm amber-gold circle cleanly masks the card corner border beneath the floating overlay emblem.
-    badge.Background(dark ? MakeBrush(58, 43, 18) : MakeBrush(254, 243, 199));
-    badge.BorderBrush(dark ? MakeBrush(245, 158, 11) : MakeBrush(217, 119, 6));
+    // Clean bare '*' indicator (no surrounding circle or border) matching the bottom footnote asterisk.
+    badge.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    badge.BorderBrush(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    badge.BorderThickness({ 0, 0, 0, 0 });
+    badge.CornerRadius({ 0, 0, 0, 0 });
     if (icon) {
         icon.Stroke(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
     }
@@ -8450,40 +8395,53 @@ Border MainWindow::MakeFontSubAsteriskBadge(
 {
     Border badge;
     badge.Width(badgeSize);
-    badge.Height(badgeSize);
-    const double rad = badgeSize * 0.5;
-    badge.CornerRadius({ rad, rad, rad, rad });
-    badge.BorderThickness({ 1, 1, 1, 1 });
+    badge.Height(std::max(badgeSize, 16.0));
+    badge.CornerRadius({ 0, 0, 0, 0 });
+    badge.BorderThickness({ 0, 0, 0, 0 });
+    badge.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    badge.BorderBrush(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
     badge.HorizontalAlignment(HorizontalAlignment::Left);
-    badge.VerticalAlignment(VerticalAlignment::Top);
-    Canvas::SetZIndex(badge, 10);
+    badge.VerticalAlignment(VerticalAlignment::Center);
 
-    // Crisp 6-ray rounded geometric asterisk (identical geometry to XAML Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1")
-    PathGeometry geom;
-    auto addRay = [&](float x0, float y0, float x1, float y1) {
-        PathFigure fig;
-        fig.StartPoint(winrt::Windows::Foundation::Point{ x0, y0 });
-        fig.IsClosed(false);
-        fig.IsFilled(false);
-        LineSegment seg;
-        seg.Point(winrt::Windows::Foundation::Point{ x1, y1 });
-        fig.Segments().Append(seg);
-        geom.Figures().Append(fig);
-    };
-    addRay(5.0f, 0.8f, 5.0f, 9.2f);
-    addRay(1.36f, 2.9f, 8.64f, 7.1f);
-    addRay(8.64f, 2.9f, 1.36f, 7.1f);
-
-    winrt::Microsoft::UI::Xaml::Shapes::Path icon;
-    icon.Data(geom);
+    // Crisp 6-ray rounded geometric asterisk (identical to XAML Data="M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1").
+    // NOTE: Use XamlReader (or PathFigure::IsFilled(true)) because WinUI 3 Path::Stretch=Uniform
+    // computes degenerate 0x0 bounds when PathFigure::IsFilled is false, collapsing the asterisk into a single dot.
+    winrt::Microsoft::UI::Xaml::Shapes::Path icon{ nullptr };
+    try {
+        icon = winrt::Microsoft::UI::Xaml::Markup::XamlReader::Load(
+            L"<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
+            L" Data='M 5,0.8 L 5,9.2 M 1.36,2.9 L 8.64,7.1 M 8.64,2.9 L 1.36,7.1'"
+            L" Stretch='Uniform' StrokeThickness='1.8'"
+            L" StrokeStartLineCap='Round' StrokeEndLineCap='Round'"
+            L" HorizontalAlignment='Center' VerticalAlignment='Center' />"
+        ).try_as<winrt::Microsoft::UI::Xaml::Shapes::Path>();
+    } catch (...) {}
+    if (!icon) {
+        PathGeometry geom;
+        auto addRay = [&](float x0, float y0, float x1, float y1) {
+            PathFigure fig;
+            fig.StartPoint(winrt::Windows::Foundation::Point{ x0, y0 });
+            fig.IsClosed(false);
+            fig.IsFilled(true);
+            LineSegment seg;
+            seg.Point(winrt::Windows::Foundation::Point{ x1, y1 });
+            fig.Segments().Append(seg);
+            geom.Figures().Append(fig);
+        };
+        addRay(5.0f, 0.8f, 5.0f, 9.2f);
+        addRay(1.36f, 2.9f, 8.64f, 7.1f);
+        addRay(8.64f, 2.9f, 1.36f, 7.1f);
+        icon = winrt::Microsoft::UI::Xaml::Shapes::Path();
+        icon.Data(geom);
+        icon.Stretch(Stretch::Uniform);
+        icon.StrokeThickness(1.8);
+        icon.StrokeStartLineCap(PenLineCap::Round);
+        icon.StrokeEndLineCap(PenLineCap::Round);
+        icon.HorizontalAlignment(HorizontalAlignment::Center);
+        icon.VerticalAlignment(VerticalAlignment::Center);
+    }
     icon.Width(glyphSize);
     icon.Height(glyphSize);
-    icon.Stretch(Stretch::Uniform);
-    icon.StrokeThickness(1.7);
-    icon.StrokeStartLineCap(PenLineCap::Round);
-    icon.StrokeEndLineCap(PenLineCap::Round);
-    icon.HorizontalAlignment(HorizontalAlignment::Center);
-    icon.VerticalAlignment(VerticalAlignment::Center);
 
     badge.Child(icon);
     StyleFontSubAsteriskBadge(badge, icon, true, dark, tooltipText);
@@ -9996,12 +9954,19 @@ void MainWindow::RebuildFontSubRuleList() {
         StackPanel srcCol;
         srcCol.Spacing(8);
 
+        StackPanel srcHdrRow;
+        srcHdrRow.Orientation(Orientation::Horizontal);
+        srcHdrRow.Spacing(5);
+        srcHdrRow.VerticalAlignment(VerticalAlignment::Center);
+
         TextBlock srcHdr;
         srcHdr.Text(W2H(i18n::Tr("gui.fontsub.row.sources")));
         srcHdr.FontSize(12);
         srcHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
         srcHdr.Foreground(mutedBrush);
-        srcCol.Children().Append(srcHdr);
+        srcHdr.VerticalAlignment(VerticalAlignment::Center);
+        srcHdrRow.Children().Append(srcHdr);
+        srcCol.Children().Append(srcHdrRow);
 
         winrt::SaeotWinUI::WrapPanel srcChips;
         srcChips.HorizontalSpacing(6);
@@ -10562,13 +10527,13 @@ void MainWindow::RebuildFontSubRuleList() {
         const bool ruleReplaced = m_fontSubDraft.rulesEnabled && anyValidSrc &&
             !rule.target.empty() && IsFontInstalledOnSystem(rule.target) && !ruleTargetCycleBlocked;
 
-        rowCard.Margin({ 7, 7, 0, 0 });
+        if (ruleReplaced) {
+            srcHdrRow.Children().Append(MakeFontSubAsteriskBadge(
+                12.0, 9.0, dark, i18n::Tr("gui.fontsub.replaced_badge_tip")));
+        }
+
         Grid rowWrap;
         rowWrap.Children().Append(rowCard);
-        if (ruleReplaced) {
-            rowWrap.Children().Append(MakeFontSubAsteriskBadge(
-                18.0, 10.0, dark, i18n::Tr("gui.fontsub.replaced_badge_tip")));
-        }
 
         ListFontSubRules().Items().Append(rowWrap);
     }

@@ -16,9 +16,8 @@ struct SaeotGeneralSettings {
     SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
     SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
     bool                   autoGdiScaling    = true;                  // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (default true)
-    SaeotNfdRenderMode     nfdRenderMode     = kNfdRenderNfcDotted;   // Transparent NFD->NFC rendering: off | nfc | nfc_dotted (default)
+    SaeotNfdRenderMode     nfdRenderMode     = kNfdRenderNfcOnly;     // Transparent NFD->NFC rendering: off | nfc (default)
     SaeotClipboardNfdMode  clipboardNfdMode  = kClipboardNfdNotify;   // Clipboard NFD detection/conversion: off | notify (default) | auto
-    SaeotNfdIndicatorConfig nfdIndicator     = {};                    // Micro-dotted NFD origin indicator styling (style/orient/pos/dotPx/alpha/inherit)
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
 };
@@ -94,12 +93,6 @@ std::wstring ClipboardNfdModeToKey(SaeotClipboardNfdMode mode);
 std::wstring ClipboardNfdModeToName(SaeotClipboardNfdMode mode);
 bool SaveClipboardNfdModeToIni(SaeotClipboardNfdMode mode);
 SaeotClipboardNfdMode LoadClipboardNfdModeFromIni();
-bool ParseNfdIndicatorStyle(const std::wstring& raw, SaeotNfdIndicatorStyle& outStyle);
-std::wstring NfdIndicatorStyleToKey(SaeotNfdIndicatorStyle style);
-bool ParseNfdLineOrientation(const std::wstring& raw, SaeotNfdLineOrientation& outOrient);
-std::wstring NfdLineOrientationToKey(SaeotNfdLineOrientation orient);
-bool SaveNfdIndicatorConfigToIni(const SaeotNfdIndicatorConfig& cfg);
-SaeotNfdIndicatorConfig LoadNfdIndicatorConfigFromIni();
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
 bool SaveErrorNotificationsToIni(bool enabled);
 bool LoadErrorNotificationsFromIni();
@@ -179,6 +172,19 @@ bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcep
 // Interactive sessions receive lightweight console-only PSReadLine 2.0.0 cursor-width parity hooks
 // (zero GDI/DirectWrite/FreeType hooks) to fix Windows 11's U+2189..U+FFE6 2-cell caret drift bug.
 bool IsWinPowerShellProcessName(const std::wstring& procNameLower) noexcept;
+
+// Returns true for interactive PowerShell console hosts ("powershell.exe" or "pwsh.exe") eligible
+// for ultra-lightweight Console-Only Mode (zero FreeType/GDI/DWrite hooks — fixes PSReadLine 2.0.0
+// symbol drift and PSReadLine 2.x NFD caret drift in Windows Terminal).
+bool IsPowerShellConsoleCompatProcessName(const std::wstring& procNameLower) noexcept;
+
+// Returns true for Windows Terminal ("windowsterminal.exe").
+bool IsWindowsTerminalProcessName(const std::wstring& procNameLower) noexcept;
+
+// Returns true for Cygwin/MSYS2 terminal emulators ("mintty.exe", e.g. standalone Git Bash)
+// whose startup /etc/profile + git.exe ConPTY DSR handshake requires post-settle injection and
+// lightweight GDI/DirectWrite-only hooking without CreateProcess/WM_FONTCHANGE interference.
+bool IsCygwinMsysTerminalProcessName(const std::wstring& procNameLower) noexcept;
 
 // Returns true for Microsoft Office Click-to-Run user applications (Excel, Word, PowerPoint,
 // Outlook, OneNote, Access, Publisher, Visio, Project) that load AppVIsvSubsystems*.dll /

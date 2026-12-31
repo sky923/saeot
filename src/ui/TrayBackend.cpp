@@ -322,7 +322,6 @@ void EnableMacOSRenderingInternal() {
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
         g_be.shared.SetNfdRenderMode(g_be.generalSettings.nfdRenderMode);
-        g_be.shared.SetNfdIndicatorConfig(g_be.generalSettings.nfdIndicator);
         g_be.shared.SetEnabled(true);
     }
     if (g_be.editingCfg.forceDisableClearType) {
@@ -691,7 +690,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
                         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
                         g_be.generalSettings.nfdRenderMode     = g_be.shared.GetNfdRenderMode();
-                        g_be.generalSettings.nfdIndicator      = g_be.shared.GetNfdIndicatorConfig();
                         const uint32_t newTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
                         if (newTier != oldTier) g_be.ebdtSummaryLoaded = false;
                     }
@@ -1367,7 +1365,6 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
         g_be.generalSettings.nfdRenderMode     = g_be.shared.GetNfdRenderMode();
-        g_be.generalSettings.nfdIndicator      = g_be.shared.GetNfdIndicatorConfig();
         g_be.lastObservedGen = g_be.shared.Get()->generation;
     }
 
@@ -2011,7 +2008,6 @@ bool ActionToggleActive() {
                 localShared.SetChromiumBoostMode(genEnabled.chromiumBoostMode);
                 localShared.SetAutoGdiScalingEnabled(genEnabled.autoGdiScaling);
                 localShared.SetNfdRenderMode(genEnabled.nfdRenderMode);
-                localShared.SetNfdIndicatorConfig(genEnabled.nfdIndicator);
                 localShared.SetEnabled(true);
             }
             if (cfgCopy.forceDisableClearType) {
@@ -2070,7 +2066,6 @@ bool ActionApplySettings() {
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
         g_be.shared.SetNfdRenderMode(g_be.generalSettings.nfdRenderMode);
-        g_be.shared.SetNfdIndicatorConfig(g_be.generalSettings.nfdIndicator);
         g_be.shared.SetEnabled(true);
     }
     if (g_be.editingCfg.forceDisableClearType) {
@@ -2093,15 +2088,13 @@ bool ActionResetDefaults() {
     g_be.editingCfg = ResetConfigToDefaults(true);
     g_be.generalSettings.chromiumBoostMode = kChromiumBoostOff;
     g_be.generalSettings.autoGdiScaling    = true;
-    g_be.generalSettings.nfdRenderMode     = kNfdRenderNfcDotted;
+    g_be.generalSettings.nfdRenderMode     = kNfdRenderNfcOnly;
     g_be.generalSettings.clipboardNfdMode  = kClipboardNfdNotify;
-    g_be.generalSettings.nfdIndicator      = SaeotNfdIndicatorConfig{};
     if (g_be.shared.IsValid()) {
         g_be.shared.UpdateConfig(g_be.editingCfg);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
         g_be.shared.SetAutoGdiScalingEnabled(true);
-        g_be.shared.SetNfdRenderMode(kNfdRenderNfcDotted);
-        g_be.shared.SetNfdIndicatorConfig(SaeotNfdIndicatorConfig{});
+        g_be.shared.SetNfdRenderMode(kNfdRenderNfcOnly);
     }
     if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
         NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
@@ -2508,19 +2501,6 @@ void ActionChangeNfdRenderMode(SaeotNfdRenderMode mode) {
         g_be.shared.SetNfdRenderMode(mode);
     }
     BroadcastSystemFontRefresh();
-    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
-}
-
-void ActionChangeNfdIndicatorConfig(const SaeotNfdIndicatorConfig& cfg, bool broadcastRefresh) {
-    const SaeotNfdIndicatorConfig clamped = ClampNfdIndicatorConfig(cfg);
-    g_be.generalSettings.nfdIndicator = clamped;
-    SaveNfdIndicatorConfigToIni(clamped);
-    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
-        g_be.shared.SetNfdIndicatorConfig(clamped);
-    }
-    if (broadcastRefresh) {
-        BroadcastSystemFontRefresh();
-    }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
 }
 
@@ -3245,278 +3225,6 @@ void RenderSplitPreviewBGRA(
                 uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(halfW)) * 4u;
                 p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
             }
-        }
-    }
-}
-
-void RenderNfdIndicatorPreviewBGRA(
-    int panelW,
-    int panelH,
-    float dpiScale,
-    const std::wstring& nfdSampleText,
-    std::vector<uint8_t>& outBgra)
-{
-    if (panelW < 64) panelW = 64;
-    if (panelH < 48) panelH = 48;
-    if (dpiScale < 0.75f) dpiScale = 1.0f;
-
-    outBgra.assign(static_cast<size_t>(panelW) * static_cast<size_t>(panelH) * 4u, 255u);
-    const float logicalW = static_cast<float>(panelW) / dpiScale;
-    const bool verticalSplit = (logicalW < 500.0f && panelH >= 140);
-    const int halfW = panelW / 2;
-    const int halfH = panelH / 2;
-
-    for (int y = 0; y < panelH; ++y) {
-        uint8_t* row = outBgra.data() + static_cast<size_t>(y) * static_cast<size_t>(panelW) * 4u;
-        for (int x = 0; x < panelW; ++x) {
-            uint8_t* p = row + static_cast<size_t>(x) * 4u;
-            const bool isLight = verticalSplit ? (y < halfH) : (x < halfW);
-            if (isLight) {
-                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
-            } else {
-                p[0] = 30;  p[1] = 28;  p[2] = 28;  p[3] = 255;
-            }
-        }
-    }
-
-    if (!LoadPreviewFont()) {
-        return;
-    }
-
-    g_be.previewEngine.UpdateConfig(g_be.editingCfg, 0);
-    auto blender = g_be.previewEngine.GetBlender();
-    if (!blender) {
-        return;
-    }
-
-    static const wchar_t* kDefaultNfdSample =
-        L"\x1112\x1161\x11AB\x1100\x1173\x11AF \x00B7 \x304B\x3099 \x00B7 e\x0301 \x00B7 a\x0302\x0323";
-    const std::wstring rawSample = nfdSampleText.empty() ? std::wstring(kDefaultNfdSample) : nfdSampleText;
-
-    const SaeotNfdRenderMode renderMode = g_be.generalSettings.nfdRenderMode;
-    const SaeotNfdIndicatorConfig indCfg = ClampNfdIndicatorConfig(g_be.generalSettings.nfdIndicator);
-
-    std::wstring displayText = rawSample;
-    std::vector<uint8_t> isNfdChar;
-    if (renderMode != kNfdRenderOff) {
-        NfdComposeResult nfdRes{};
-        if (ComposeNfdToNfcWithClusters(rawSample.c_str(), rawSample.size(), nfdRes) &&
-            nfdRes.changed && !nfdRes.nfcText.empty()) {
-            displayText = std::move(nfdRes.nfcText);
-            isNfdChar   = std::move(nfdRes.nfcWasComposedFromNfd);
-        }
-    }
-    if (isNfdChar.size() < displayText.size()) {
-        isNfdChar.resize(displayText.size(), 0u);
-    }
-
-    const std::wstring rowOpaqueLbl = i18n::Tr("gui.nfd.preview.row_opaque");
-    const std::wstring rowAlphaLbl  = i18n::Tr("gui.nfd.preview.row_alpha");
-
-    const int regionW = verticalSplit ? panelW : halfW;
-    const int regionH = verticalSplit ? halfH : panelH;
-    const float textScale = std::clamp(
-        std::min(dpiScale, static_cast<float>(regionW) / 360.0f),
-        0.65f, dpiScale);
-    const float padX       = std::max(10.0f, 12.0f * textScale);
-    const float tagPpem    = std::max(9.0f, 10.5f * textScale);
-    const float samplePpem = std::clamp(18.0f * textScale, 12.0f, static_cast<float>(regionH) * 0.25f);
-    const float tagColW    = std::clamp(74.0f * textScale, 58.0f, static_cast<float>(regionW) * 0.30f);
-
-    float ascentPx = samplePpem * 0.80f;
-    float descentPx = samplePpem * 0.22f;
-    float lineHeightPx = samplePpem * 1.15f;
-    g_be.previewEngine.GetFaceMetricsPixels(g_be.previewFaceKey, samplePpem, ascentPx, descentPx, lineHeightPx);
-    if (ascentPx < 4.0f) ascentPx = samplePpem * 0.80f;
-    if (descentPx < 2.0f) descentPx = samplePpem * 0.22f;
-
-    auto drawSampleRow = [&](uint8_t* regBuf, int rW, int rH, int stride,
-                             float startX, float baselineY,
-                             uint8_t bgR, uint8_t bgG, uint8_t bgB,
-                             uint8_t baseFgR, uint8_t baseFgG, uint8_t baseFgB,
-                             uint8_t textAlpha)
-    {
-        // Blend foreground text color with background according to textAlpha (100% or 45%)
-        const uint32_t ta = textAlpha;
-        const uint32_t invTa = 255u - ta;
-        const uint8_t textR = static_cast<uint8_t>((static_cast<uint32_t>(baseFgR) * ta + static_cast<uint32_t>(bgR) * invTa + 127u) / 255u);
-        const uint8_t textG = static_cast<uint8_t>((static_cast<uint32_t>(baseFgG) * ta + static_cast<uint32_t>(bgG) * invTa + 127u) / 255u);
-        const uint8_t textB = static_cast<uint8_t>((static_cast<uint32_t>(baseFgB) * ta + static_cast<uint32_t>(bgB) * invTa + 127u) / 255u);
-        const float textLuma = MacOSGammaBlender::ComputeLuma(textR, textG, textB);
-
-        const uint8_t indAlpha = (renderMode == kNfdRenderNfcDotted)
-            ? ComputeNfdIndicatorEffectiveAlpha(indCfg, textAlpha)
-            : 0u;
-
-        float penX = startX;
-        const float maxX = static_cast<float>(rW) - padX;
-        uint32_t prevGlyph = 0;
-        uint64_t prevFace  = g_be.previewFaceKey;
-
-        for (size_t i = 0; i < displayText.size(); ++i) {
-            if (penX >= maxX - 4.0f) break;
-
-            const size_t charStartIdx = i;
-            uint32_t cp = static_cast<uint32_t>(displayText[i]);
-            if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1u) < displayText.size()) {
-                const uint32_t lo = static_cast<uint32_t>(displayText[i + 1u]);
-                if (lo >= 0xDC00u && lo <= 0xDFFFu) {
-                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
-                    ++i;
-                }
-            }
-
-            uint64_t activeFace = g_be.previewFaceKey;
-            uint32_t gidx = g_be.previewEngine.GetGlyphIndex(activeFace, cp);
-            if (gidx == 0 && cp >= 0x80u) {
-                uint64_t fbFace = 0;
-                uint32_t fbGidx = 0;
-                if (g_be.previewEngine.ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, g_be.previewFaceKey, fbFace, fbGidx)) {
-                    activeFace = fbFace;
-                    gidx = fbGidx;
-                }
-            }
-            if (gidx == 0) continue;
-
-            if (prevFace == activeFace && prevGlyph != 0) {
-                const int32_t kern26_6 = g_be.previewEngine.GetKerning26_6(activeFace, prevGlyph, gidx, samplePpem, samplePpem);
-                penX += static_cast<float>(kern26_6) / 64.0f;
-            }
-
-            const float cellStartX = penX;
-            auto glyph = g_be.previewEngine.RasterizeGlyph(
-                activeFace, gidx, samplePpem, samplePpem, penX, kSynthNone, false, textR, textG, textB);
-            float advX = samplePpem * 0.5f;
-            if (glyph) {
-                const int32_t baseX = static_cast<int32_t>(std::floor(penX)) + glyph->bearingX;
-                const int32_t baseY = static_cast<int32_t>(std::lround(baselineY)) - glyph->bearingY;
-
-                for (int32_t row = 0; row < glyph->height; ++row) {
-                    const int32_t py = baseY + row;
-                    if (py < 0 || py >= rH) continue;
-                    uint8_t* dstRow = regBuf + static_cast<size_t>(py) * static_cast<size_t>(stride);
-                    const uint8_t* srcRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
-                    for (int32_t col = 0; col < glyph->width; ++col) {
-                        const int32_t px = baseX + col;
-                        if (px < 0 || px >= rW) continue;
-                        uint8_t* dstPx = dstRow + static_cast<size_t>(px) * 4u;
-                        if (glyph->isLcd) {
-                            const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3u;
-                            blender->BlendLcdBGRA(dstPx, textR, textG, textB, rgb[0], rgb[1], rgb[2]);
-                        } else {
-                            blender->BlendGrayscaleBGRAWithLuma(dstPx, textR, textG, textB, textLuma, srcRow[col]);
-                        }
-                    }
-                }
-                advX = static_cast<float>(glyph->advanceX26_6) / 64.0f;
-            }
-            penX += advX;
-
-            if (indAlpha > 0u && charStartIdx < isNfdChar.size() && isNfdChar[charStartIdx] != 0u) {
-                const int32_t cellL = static_cast<int32_t>(std::lround(cellStartX));
-                const int32_t cellR = std::max<int32_t>(cellL + 1, static_cast<int32_t>(std::lround(penX)));
-                const int32_t baseI = static_cast<int32_t>(std::lround(baselineY));
-                const int32_t cellT = baseI - static_cast<int32_t>(std::ceil(ascentPx));
-                const int32_t cellB = baseI + static_cast<int32_t>(std::ceil(descentPx));
-                ForEachNfdIndicatorRect(indCfg, cellL, cellT, cellR, cellB,
-                    [&](int32_t rx0, int32_t ry0, int32_t rx1, int32_t ry1) {
-                        const int32_t cx0 = std::max<int32_t>(0, rx0);
-                        const int32_t cy0 = std::max<int32_t>(0, ry0);
-                        const int32_t cx1 = std::min<int32_t>(rW, rx1);
-                        const int32_t cy1 = std::min<int32_t>(rH, ry1);
-                        for (int32_t py = cy0; py < cy1; ++py) {
-                            uint8_t* dstRow = regBuf + static_cast<size_t>(py) * static_cast<size_t>(stride);
-                            for (int32_t px = cx0; px < cx1; ++px) {
-                                BlendNfdIndicatorPixelOpaqueBGRA(
-                                    dstRow + static_cast<size_t>(px) * 4u,
-                                    baseFgR, baseFgG, baseFgB, indAlpha);
-                            }
-                        }
-                    });
-            }
-
-            prevGlyph = gidx;
-            prevFace  = activeFace;
-        }
-    };
-
-    auto renderRegion = [&](int xStart, int yStart, int rW, int rH,
-                            uint8_t bgR, uint8_t bgG, uint8_t bgB,
-                            uint8_t fgR, uint8_t fgG, uint8_t fgB,
-                            uint8_t tagR, uint8_t tagG, uint8_t tagB)
-    {
-        if (rW <= 0 || rH <= 0) return;
-        std::vector<uint8_t> regBuf(static_cast<size_t>(rW) * static_cast<size_t>(rH) * 4u, 255u);
-        const size_t nPx = static_cast<size_t>(rW) * static_cast<size_t>(rH);
-        for (size_t i = 0; i < nPx; ++i) {
-            regBuf[i * 4u + 0u] = bgB;
-            regBuf[i * 4u + 1u] = bgG;
-            regBuf[i * 4u + 2u] = bgR;
-            regBuf[i * 4u + 3u] = 255u;
-        }
-        const int stride = rW * 4;
-        const float yRow1 = static_cast<float>(rH) * 0.37f;
-        const float yRow2 = static_cast<float>(rH) * 0.78f;
-
-        // Subtle horizontal divider between Row 1 (100% opaque) and Row 2 (45% alpha)
-        const int divY = rH / 2;
-        if (divY > 4 && divY < rH - 4) {
-            const uint8_t divR = static_cast<uint8_t>((static_cast<uint32_t>(bgR) * 88u + static_cast<uint32_t>(fgR) * 12u) / 100u);
-            const uint8_t divG = static_cast<uint8_t>((static_cast<uint32_t>(bgG) * 88u + static_cast<uint32_t>(fgG) * 12u) / 100u);
-            const uint8_t divB = static_cast<uint8_t>((static_cast<uint32_t>(bgB) * 88u + static_cast<uint32_t>(fgB) * 12u) / 100u);
-            uint8_t* divRow = regBuf.data() + static_cast<size_t>(divY) * static_cast<size_t>(stride);
-            const int xPadI = static_cast<int>(padX);
-            for (int x = xPadI; x < rW - xPadI; ++x) {
-                divRow[x * 4 + 0] = divB;
-                divRow[x * 4 + 1] = divG;
-                divRow[x * 4 + 2] = divR;
-            }
-        }
-
-        // Row labels on the left column
-        g_be.previewEngine.RenderStringToBGRA(
-            g_be.previewFaceKey, rowOpaqueLbl.c_str(), rowOpaqueLbl.size(), tagPpem, kSynthBold,
-            padX, yRow1 - 1.0f, tagR, tagG, tagB, regBuf.data(), rW, rH, stride);
-        g_be.previewEngine.RenderStringToBGRA(
-            g_be.previewFaceKey, rowAlphaLbl.c_str(), rowAlphaLbl.size(), tagPpem, kSynthBold,
-            padX, yRow2 - 1.0f, tagR, tagG, tagB, regBuf.data(), rW, rH, stride);
-
-        // Live NFD text rows (100% opaque vs 45% alpha for instant Inherit-Alpha feedback)
-        const float textStartX = padX + tagColW;
-        drawSampleRow(regBuf.data(), rW, rH, stride, textStartX, yRow1, bgR, bgG, bgB, fgR, fgG, fgB, 255u);
-        drawSampleRow(regBuf.data(), rW, rH, stride, textStartX, yRow2, bgR, bgG, bgB, fgR, fgG, fgB, 115u);
-
-        for (int y = 0; y < rH; ++y) {
-            uint8_t* dstRow = outBgra.data() + (static_cast<size_t>(yStart + y) * static_cast<size_t>(panelW) + static_cast<size_t>(xStart)) * 4u;
-            const uint8_t* srcRow = regBuf.data() + static_cast<size_t>(y) * static_cast<size_t>(rW) * 4u;
-            std::memcpy(dstRow, srcRow, static_cast<size_t>(rW) * 4u);
-        }
-    };
-
-    if (verticalSplit) {
-        renderRegion(0, 0,     panelW, halfH,          255, 255, 255,  24,  24,  28, 110, 114, 124);
-        renderRegion(0, halfH, panelW, panelH - halfH,  28,  28,  30, 242, 242, 247, 152, 156, 166);
-    } else {
-        renderRegion(0,     0, halfW,          panelH, 255, 255, 255,  24,  24,  28, 110, 114, 124);
-        renderRegion(halfW, 0, panelW - halfW, panelH,  28,  28,  30, 242, 242, 247, 152, 156, 166);
-    }
-
-    const size_t totalPx = static_cast<size_t>(panelW) * static_cast<size_t>(panelH);
-    for (size_t i = 0; i < totalPx; ++i) {
-        outBgra[i * 4u + 3u] = 255u;
-    }
-    if (verticalSplit) {
-        if (halfH > 0 && halfH < panelH) {
-            uint8_t* row = outBgra.data() + static_cast<size_t>(halfH) * static_cast<size_t>(panelW) * 4u;
-            for (int x = 0; x < panelW; ++x) {
-                uint8_t* p = row + static_cast<size_t>(x) * 4u;
-                p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
-            }
-        }
-    } else if (halfW > 0 && halfW < panelW) {
-        for (int y = 0; y < panelH; ++y) {
-            uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(halfW)) * 4u;
-            p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
         }
     }
 }

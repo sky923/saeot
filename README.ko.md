@@ -59,7 +59,7 @@ flowchart LR
 |---|---|
 | **무의존 네이티브 빌드** | Windows 10 (1809+/22H2) · Windows 11(`x64`·`x86`·`ARM64`) 정적 `/MT` — **외부 DLL 0개 · OS 파일 무수정**. |
 | **전 계층 폰트 렌더링** | GDI(8K `16384×2048`)·Uniscribe·DirectWrite(`dwrite`/`DWriteCore`)·Direct2D·GDI+(`PARGB`)·Java Swing/JBR(`freetype.dll`)·가시 `conhost.exe`·인터랙티브 MSI·레거시 타이틀바. |
-| **투명 NFD → NFC · 클립보드 감지** | 원본 파일명·문자열 수정 없이 한글 자모·일본어 탁점·베트남어/유럽어 NFD를 NFC로 렌더링. NFD 기원 글자에만 **미세 점선 밑줄**(기본 켜짐) 및 **클립보드 NFD 알림·변환**(기본 알림, `CF_HDROP` 제외). |
+| **투명 NFD → NFC · 클립보드 감지** | 원본 파일명·문자열 수정 없이 한글 자모·일본어 탁점·베트남어/유럽어 NFD를 DirectWrite·Uniscribe·GDI·GDI+ 및 터미널(`wt.exe` PowerShell·Git Bash, `conhost`)에서 자연스럽게 NFC로 렌더링하며, 실시간 NFC↔NFD 쌍방 편집 테스트와 **클립보드 NFD 알림·변환**(`CF_HDROP` 제외)을 제공. |
 | **3단계 시스템 폰트 교체** | **폰트군 규칙 > 윈도우 UI(크기 포함) > 공통 스타일**을 Win32와 WinUI 3/XAML에 적용. `*` 교체 배지·누락 영역 보완·인앱 복사/붙여넣기·순환 차단. |
 | **컬러 이모지 & 전용 기호** | `COLRv1`/`sbix`/`CBDT` 풀컬러 이모지(ZWJ·피부색·키캡)와 **Saeot Symbols**(``, `⌘⌥⌃⇧`, 닌텐도, Tux)를 활성 중에만 제공(폰트 교체 중 유지). |
 | **HiDPI 타이틀바 & 셸 아이콘** | `100%~600%` DPI · 11종 창 스타일 0px 정렬, 1:1 드래그 추적, 애니메이션 연동 DWM 인계, 크기별 바로가기 화살표·UAC 방패 아이콘 변경. |
@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) 관리자 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.15.0-win11-<arch>-setup.exe`를 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.17.1-win11-<arch>-setup.exe`를 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(SAC):** 미서명 빌드이므로 SAC가 *켜기*면 설치·실행이 차단됩니다(*추가 정보 → 실행* 없음). **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*로 전환하세요(구형 빌드는 화면 안내 확인 · Defender/SmartScreen 유지). 자세히: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)
@@ -115,7 +115,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 설치 패키지 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 269항목 자동화 테스트 [일반 권한]
+# 4. 288항목 자동화 테스트 [일반 권한]
 .\dist\x64\saeot_tests.exe
 
 # 5. 자동 시작 등록 / 완전 제거 [관리자 권장]
