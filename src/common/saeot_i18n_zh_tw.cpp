@@ -456,6 +456,8 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.priority.desc"]       = L"下方分頁係依取代優先順序由高至低排列。字型群組取代規則永遠具有最高優先順序，其次為 Windows UI 系統字型，最後為通用樣式代表字型。當較低順位設定與較高順位規則衝突或被重新導向時，將以較高順位為準，並於該項目下方顯示調整原因。";
     m["gui.fontsub.winui.preview.title"] = L"Windows UI 元件即時預覽";
     m["gui.fontsub.winui.preview.desc"]  = L"在下方為各項 Microsoft Windows UI 元件指定字型後，即可即時預覽標題列、工具視窗、選單、對話方塊、狀態列、工具提示及桌面圖示經優先順序解析後的最終字型外觀。";
+    m["gui.fontsub.winui.preview.click_hint"]       = L"點擊預覽中的任一 UI 區域，即可直接跳轉並聚焦至下方對應的字型設定卡片。";
+    m["gui.fontsub.winui.preview.click_region_tip"] = L"點擊跳轉至 [%s] 設定";
     m["gui.fontsub.winui.preview.caption"]     = L"saeot — 文件.txt";
     m["gui.fontsub.winui.preview.menu_bar"]    = L"檔案(F)    編輯(E)    檢視(V)    說明(H)";
     m["gui.fontsub.winui.preview.menu_item1"]  = L"開新檔案      Ctrl+N";
@@ -933,8 +935,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     // Developer & Development Info Card (General & Terms page)
     m["gui.gen.dev.title"]        = L"開發者與開發資訊";
     m["gui.gen.dev.subtitle"]     = L"saeot (새옷) 專案的開發者、開源儲存庫及核心技術架構資訊。";
-    m["gui.gen.dev.lbl_author"]   = L"開發者";
-    m["gui.gen.dev.lbl_license"]  = L"授權條款";
+    m["gui.gen.dev.lbl_author"]    = L"開發者";
+    m["gui.gen.dev.lbl_copyright"] = L"版權";
+    m["gui.gen.dev.lbl_license"]   = L"授權條款";
     m["gui.gen.dev.lbl_repo"]     = L"GitHub 儲存庫";
     m["gui.gen.dev.lbl_website"]  = L"官方網站";
     m["gui.gen.dev.lbl_build"]    = L"建置資訊";

@@ -2038,7 +2038,7 @@ static std::vector<uint8_t> BuildNameTable() {
         std::wstring text;
     };
     const std::vector<NameRec> recs = {
-        { 0,  L"Copyright (c) saeot Contributors. Original vector outlines." },
+        { 0,  L"Copyright (c) 2026-2027 sky923 (saeot). Original vector outlines." },
         { 1,  L"Saeot Symbols" },
         { 2,  L"Regular" },
         { 3,  L"SaeotSymbols-Regular-1.75" },

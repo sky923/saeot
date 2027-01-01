@@ -522,6 +522,7 @@ MainWindow::MainWindow() {
 
     // Build the 7 Microsoft Windows UI System Font setting cards & wire sub-tab switcher
     InitializeWinUiFontCards();
+    InitializeWinUiPreviewInteractions();
     RegisterCollapsibleCards();
     InitLivePreviewControls();
     InstallDropdownDismissGuards();
@@ -1584,16 +1585,19 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
     const GridLength autoLen{ 1.0, GridUnitType::Auto };
 
-    // Miniature Windows 11 Live Preview: Desktop icons on left edge on normal/wide, stacked below app window on < 680dp
+    // Proportional Windows 11 Live Preview: keep authentic ~16:10 monitor layout on >= 680dp,
+    // cleanly stacked vertically on narrow (< 680dp) viewports without clipping or stretching.
     if (tier < 2) {
         if (ColWinUiMockIcons() && GridWinUiMockup()) {
             ColWinUiMockIcons().Width(zeroLen);
             GridWinUiMockup().ColumnSpacing(0);
+            GridWinUiMockup().MinHeight(0.0);
             GridWinUiMockup().Padding((tier == 0) ? Thickness{ 10, 10, 10, 8 } : Thickness{ 12, 12, 12, 10 });
             Grid::SetRow(MockMainWindow(), 0);        Grid::SetColumn(MockMainWindow(), 1);
             Grid::SetRow(MockDesktopIconsPanel(), 1); Grid::SetColumn(MockDesktopIconsPanel(), 1);
         }
-        if (ColWinUiMockInnerRight()) {
+        if (ColWinUiMockInnerLeft() && ColWinUiMockInnerRight()) {
+            ColWinUiMockInnerLeft().Width(starLen);
             ColWinUiMockInnerRight().Width(zeroLen);
             GridWinUiMockInner().ColumnSpacing(0);
             Grid::SetRow(MockMenuPopup(), 0);  Grid::SetColumn(MockMenuPopup(), 0);
@@ -1602,16 +1606,19 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(MockMessageBox(), 3); Grid::SetColumn(MockMessageBox(), 0);
         }
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding((tier == 0) ? Thickness{ 8, 8, 8, 8 } : Thickness{ 10, 10, 10, 10 });
+        if (MockDesktopStage()) MockDesktopStage().Padding((tier == 0) ? Thickness{ 6, 6, 6, 6 } : Thickness{ 10, 8, 10, 8 });
     } else {
         if (ColWinUiMockIcons() && GridWinUiMockup()) {
-            ColWinUiMockIcons().Width(GridLength{ (tier >= 3) ? 182.0 : 164.0, GridUnitType::Pixel });
+            ColWinUiMockIcons().Width(GridLength{ 148.0, GridUnitType::Pixel });
             GridWinUiMockup().ColumnSpacing(14);
-            GridWinUiMockup().Padding({ 14, 14, 14, 12 });
+            GridWinUiMockup().MinHeight(380.0);
+            GridWinUiMockup().Padding({ 14, 14, 14, 14 });
             Grid::SetRow(MockDesktopIconsPanel(), 0); Grid::SetColumn(MockDesktopIconsPanel(), 0);
             Grid::SetRow(MockMainWindow(), 0);        Grid::SetColumn(MockMainWindow(), 1);
         }
-        if (ColWinUiMockInnerRight()) {
-            ColWinUiMockInnerRight().Width(starLen);
+        if (ColWinUiMockInnerLeft() && ColWinUiMockInnerRight()) {
+            ColWinUiMockInnerLeft().Width(GridLength{ 0.92, GridUnitType::Star });
+            ColWinUiMockInnerRight().Width(GridLength{ 1.08, GridUnitType::Star });
             GridWinUiMockInner().ColumnSpacing(10);
             Grid::SetRow(MockMenuPopup(), 0);  Grid::SetColumn(MockMenuPopup(), 0);
             Grid::SetRow(MockToolWindow(), 0); Grid::SetColumn(MockToolWindow(), 1);
@@ -1619,6 +1626,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(MockMessageBox(), 1); Grid::SetColumn(MockMessageBox(), 1);
         }
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding({ 10, 10, 10, 10 });
+        if (MockDesktopStage()) MockDesktopStage().Padding({ 14, 12, 14, 12 });
     }
 
     // 1. Hero status shortcut button, preview header metadata & stacked narrow headers
@@ -3200,6 +3208,9 @@ void MainWindow::RefreshLocalization() {
     // Live Windows UI component preview labels
     LblWinUiPreviewTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.title")));
     LblWinUiPreviewDesc().Text (W2H(i18n::Tr("gui.fontsub.winui.preview.desc")));
+    if (LblWinUiPreviewHint()) {
+        LblWinUiPreviewHint().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.click_hint")));
+    }
     PreviewWinUiCaption().Text   (W2H(i18n::Tr("gui.fontsub.winui.preview.caption")));
     PreviewWinUiMenuBar().Text   (W2H(i18n::Tr("gui.fontsub.winui.preview.menu_bar")));
     PreviewWinUiMenuItem1().Text (W2H(i18n::Tr("gui.fontsub.winui.preview.menu_item1")));
@@ -3220,6 +3231,7 @@ void MainWindow::RefreshLocalization() {
     PreviewWinUiIcon1().Text     (W2H(i18n::Tr("gui.fontsub.winui.preview.icon1")));
     PreviewWinUiIcon2().Text     (W2H(i18n::Tr("gui.fontsub.winui.preview.icon2")));
     PreviewWinUiIcon3().Text     (W2H(i18n::Tr("gui.fontsub.winui.preview.icon3")));
+    RefreshWinUiPreviewRegionHighlights();
 
     LblWinUiSectionTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.title")));
     LblWinUiSectionDesc().Text (W2H(i18n::Tr("gui.fontsub.winui.desc")));
@@ -3623,17 +3635,20 @@ void MainWindow::RefreshLocalization() {
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
 
-    if (LblGenDevTitle())      LblGenDevTitle().Text     (W2H(i18n::Tr("gui.gen.dev.title")));
-    if (LblGenDevSubtitle())   LblGenDevSubtitle().Text  (W2H(i18n::Tr("gui.gen.dev.subtitle")));
-    if (LblGenDevAuthorKey())  LblGenDevAuthorKey().Text (W2H(i18n::Tr("gui.gen.dev.lbl_author")));
-    if (LblGenDevLicenseKey()) LblGenDevLicenseKey().Text(W2H(i18n::Tr("gui.gen.dev.lbl_license")));
-    if (LblGenDevLicenseVal()) LblGenDevLicenseVal().Text(W2H(i18n::Tr("gui.gen.dev.val_license")));
-    if (LblGenDevRepoKey())    LblGenDevRepoKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_repo")));
-    if (LblGenDevWebKey())     LblGenDevWebKey().Text    (W2H(i18n::Tr("gui.gen.dev.lbl_website")));
-    if (LblGenDevBuildKey())   LblGenDevBuildKey().Text  (W2H(i18n::Tr("gui.gen.dev.lbl_build")));
-    if (LblGenDevUiKey())      LblGenDevUiKey().Text     (W2H(i18n::Tr("gui.gen.dev.lbl_ui_stack")));
-    if (LblGenDevEngineKey())  LblGenDevEngineKey().Text (W2H(i18n::Tr("gui.gen.dev.lbl_engine")));
-    if (LblGenDevPipeKey())    LblGenDevPipeKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_pipeline")));
+    if (LblGenDevTitle())        LblGenDevTitle().Text       (W2H(i18n::Tr("gui.gen.dev.title")));
+    if (LblGenDevSubtitle())     LblGenDevSubtitle().Text    (W2H(i18n::Tr("gui.gen.dev.subtitle")));
+    if (LblGenDevAuthorKey())    LblGenDevAuthorKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_author")));
+    if (LblGenDevCopyrightKey()) LblGenDevCopyrightKey().Text(W2H(i18n::Tr("gui.gen.dev.lbl_copyright")));
+    if (LblGenDevCopyrightVal()) LblGenDevCopyrightVal().Text(W2H(kAppCopyrightDisplayW));
+    if (LblGenDevLicenseKey())   LblGenDevLicenseKey().Text  (W2H(i18n::Tr("gui.gen.dev.lbl_license")));
+    if (LblGenDevLicenseVal())   LblGenDevLicenseVal().Text  (W2H(i18n::Tr("gui.gen.dev.val_license")));
+    if (LblGenDevRepoKey())      LblGenDevRepoKey().Text     (W2H(i18n::Tr("gui.gen.dev.lbl_repo")));
+    if (LblGenDevWebKey())       LblGenDevWebKey().Text      (W2H(i18n::Tr("gui.gen.dev.lbl_website")));
+    if (LblGenDevBuildKey())     LblGenDevBuildKey().Text    (W2H(i18n::Tr("gui.gen.dev.lbl_build")));
+    if (LblGenDevUiKey())        LblGenDevUiKey().Text       (W2H(i18n::Tr("gui.gen.dev.lbl_ui_stack")));
+    if (LblGenDevEngineKey())    LblGenDevEngineKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_engine")));
+    if (LblGenDevPipeKey())      LblGenDevPipeKey().Text     (W2H(i18n::Tr("gui.gen.dev.lbl_pipeline")));
+    if (LblGenFooterCopyright()) LblGenFooterCopyright().Text(W2H(std::wstring(kAppCopyrightDisplayW) + L" · MIT License · Portions © 2024 The FreeType Project"));
     if (BtnGenOpenGithub())    SetButtonLabel(BtnGenOpenGithub(),  i18n::Tr("gui.gen.dev.btn_github"));
     if (BtnGenOpenWebsite())   SetButtonLabel(BtnGenOpenWebsite(), i18n::Tr("gui.gen.dev.btn_website"));
     if (BtnGenOpenIssues())    SetButtonLabel(BtnGenOpenIssues(),  i18n::Tr("gui.gen.dev.btn_issues"));
@@ -6551,6 +6566,7 @@ void MainWindow::OnGenCopyDevInfoClick(IInspectable const&, RoutedEventArgs cons
     std::wstring info;
     info += L"saeot (새옷) v" + std::wstring(kAppVersionW) + L" (" + chLabel + L", " + GetUpdaterArchTagW() + L")\n";
     info += L"Developer: sky923 (https://github.com/sky923)\n";
+    info += L"Copyright: " + std::wstring(kAppCopyrightW) + L"\n";
     info += L"License: MIT License\n";
     info += L"Repository: https://github.com/sky923/saeot\n";
     info += L"Website: https://sky923.github.io/saeot/\n";
@@ -8070,6 +8086,21 @@ void MainWindow::InitializeWinUiFontCards() {
         sizeResetBtn.Click([this, comp](IInspectable const&, RoutedEventArgs const&) {
             HandleWinUiFontSizeChange(comp, 0);
         });
+
+        // Bidirectional sync: focusing a WinUI setting card below highlights its region in the preview above!
+        auto syncPreviewSelection = [this, comp]() {
+            const int idx = static_cast<int>(comp);
+            if (m_selectedWinUiPreviewComp != idx) {
+                m_selectedWinUiPreviewComp = idx;
+                RefreshWinUiPreviewRegionHighlights();
+            }
+        };
+        box.GotFocus([syncPreviewSelection](IInspectable const&, RoutedEventArgs const&) {
+            syncPreviewSelection();
+        });
+        sizeCombo.GotFocus([syncPreviewSelection](IInspectable const&, RoutedEventArgs const&) {
+            syncPreviewSelection();
+        });
     }
 
     m_winUiCardsBuilt = true;
@@ -8141,98 +8172,450 @@ void MainWindow::HandleWinUiFontCommit(WinUiFontComponent comp, const std::wstri
     UpdateFontSubSaveStatusLine();
 }
 
+static bool QueryWindowsDesktopSolidColor(Color& outColor) noexcept {
+    wchar_t buf[64]{};
+    DWORD sz = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Colors", L"Background",
+                     RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS) {
+        int r = 0, g = 0, b = 0;
+        if (swscanf_s(buf, L"%d %d %d", &r, &g, &b) == 3) {
+            outColor = Color{
+                255,
+                static_cast<uint8_t>(std::clamp(r, 0, 255)),
+                static_cast<uint8_t>(std::clamp(g, 0, 255)),
+                static_cast<uint8_t>(std::clamp(b, 0, 255))
+            };
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::wstring QueryWindowsDesktopWallpaperFile(uint64_t& outMtime, bool& outExplicitSolidColor) {
+    outMtime = 0;
+    outExplicitSolidColor = false;
+    auto probeFile = [&](const std::wstring& p) -> bool {
+        if (p.empty()) return false;
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) return false;
+        if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
+        const uint64_t sz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        if (sz < 128u || sz > 24u * 1024u * 1024u) return false;
+        outMtime = (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+                    fad.ftLastWriteTime.dwLowDateTime;
+        return true;
+    };
+
+    wchar_t wpBuf[MAX_PATH * 2]{};
+    const BOOL gotSpi = SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(wpBuf), wpBuf, 0);
+    if (gotSpi) {
+        if (wpBuf[0] == L'\0') {
+            // Empty wallpaper path in Windows Personalization means Solid Color background!
+            outExplicitSolidColor = true;
+            return {};
+        }
+        std::wstring p(wpBuf);
+        if (probeFile(p)) return p;
+    }
+
+    // Fallback for Windows Spotlight / Slideshow when SPI path points to a recycled cache file
+    wchar_t appData[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"APPDATA", appData, _countof(appData)) > 0) {
+        std::wstring tc = std::wstring(appData) + L"\\Microsoft\\Windows\\Themes\\TranscodedWallpaper";
+        if (probeFile(tc)) return tc;
+    }
+    return {};
+}
+
+void MainWindow::InitializeWinUiPreviewInteractions() {
+    if (m_winUiPreviewWired) return;
+    m_winUiPreviewWired = true;
+
+    auto wireRegion = [&](Border const& elem, WinUiFontComponent comp) {
+        if (!elem) return;
+        const int idx = static_cast<int>(comp);
+        elem.PointerEntered([this, idx](IInspectable const&, PointerRoutedEventArgs const&) {
+            if (m_hoveredWinUiPreviewComp != idx) {
+                m_hoveredWinUiPreviewComp = idx;
+                RefreshWinUiPreviewRegionHighlights();
+            }
+        });
+        elem.PointerExited([this, idx](IInspectable const&, PointerRoutedEventArgs const&) {
+            if (m_hoveredWinUiPreviewComp == idx) {
+                m_hoveredWinUiPreviewComp = -1;
+                RefreshWinUiPreviewRegionHighlights();
+            }
+        });
+        elem.PointerPressed([this, comp](IInspectable const&, PointerRoutedEventArgs const& e) {
+            e.Handled(true);
+            FocusWinUiComponentSetting(comp);
+        });
+    };
+
+    wireRegion(MockDesktopIconsPanel(), WinUiFontComponent::Icon);
+    wireRegion(MockTitleBar(),          WinUiFontComponent::Caption);
+    wireRegion(MockMenuBar(),           WinUiFontComponent::Menu);
+    wireRegion(MockMenuPopup(),         WinUiFontComponent::Menu);
+    wireRegion(MockToolWindow(),        WinUiFontComponent::SmallCaption);
+    wireRegion(MockSysUiPane(),         WinUiFontComponent::SystemUi);
+    wireRegion(MockMessageBox(),        WinUiFontComponent::Message);
+    wireRegion(MockStatusBar(),         WinUiFontComponent::Status);
+
+    RefreshWinUiPreviewRegionHighlights();
+}
+
+void MainWindow::RefreshWinUiPreviewRegionHighlights() {
+    const bool dark = Backend().uiDarkMode;
+    const Color winAccentSurf = QueryWindowsSystemAccentForSurface(dark);
+    const SolidColorBrush highlightBdr(winAccentSurf);
+    const SolidColorBrush transparentBr(winrt::Microsoft::UI::Colors::Transparent());
+    const SolidColorBrush idlePaneBdr   = dark ? MakeBrush(62, 62, 68)       : MakeBrush(208, 208, 214);
+    const SolidColorBrush idleGlassBdr  = dark ? MakeBrush(255, 255, 255, 44) : MakeBrush(0, 0, 0, 32);
+
+    const int activeComp = (m_hoveredWinUiPreviewComp >= 0)
+        ? m_hoveredWinUiPreviewComp
+        : m_selectedWinUiPreviewComp;
+
+    auto styleRegion = [&](Border const& elem, WinUiFontComponent comp, SolidColorBrush const& idleBdr) {
+        if (!elem) return;
+        const bool isActive = (activeComp == static_cast<int>(comp));
+        elem.BorderBrush(isActive ? highlightBdr : idleBdr);
+        const std::wstring compName = FormatWinUiComponentShortName(comp);
+        const std::wstring tip = i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", compName.c_str());
+        ToolTipService::SetToolTip(elem, box_value(W2H(tip)));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(elem, W2H(tip));
+    };
+
+    styleRegion(MockDesktopIconsPanel(), WinUiFontComponent::Icon,         idleGlassBdr);
+    styleRegion(MockTitleBar(),          WinUiFontComponent::Caption,      transparentBr);
+    styleRegion(MockMenuBar(),           WinUiFontComponent::Menu,         transparentBr);
+    styleRegion(MockMenuPopup(),         WinUiFontComponent::Menu,         idlePaneBdr);
+    styleRegion(MockToolWindow(),        WinUiFontComponent::SmallCaption, idlePaneBdr);
+    styleRegion(MockSysUiPane(),         WinUiFontComponent::SystemUi,     idlePaneBdr);
+    styleRegion(MockMessageBox(),        WinUiFontComponent::Message,      idlePaneBdr);
+    styleRegion(MockStatusBar(),         WinUiFontComponent::Status,       transparentBr);
+
+    if (BadgeWinUiPreviewHover() && LblWinUiPreviewHover()) {
+        if (activeComp >= 0 && activeComp < static_cast<int>(kWinUiFontComponentCount)) {
+            const auto comp = static_cast<WinUiFontComponent>(activeComp);
+            const std::wstring compName = FormatWinUiComponentShortName(comp);
+            const ToneBrushes tb = GetToneBrushes((m_hoveredWinUiPreviewComp >= 0) ? L"Emerald" : L"Blue", dark);
+            BadgeWinUiPreviewHover().Background(tb.bg);
+            BadgeWinUiPreviewHover().BorderBrush(tb.border);
+            LblWinUiPreviewHover().Foreground(tb.title);
+            LblWinUiPreviewHover().Text(W2H(
+                (m_hoveredWinUiPreviewComp >= 0)
+                    ? i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", compName.c_str())
+                    : compName));
+            BadgeWinUiPreviewHover().Visibility(Visibility::Visible);
+        } else {
+            BadgeWinUiPreviewHover().Visibility(Visibility::Collapsed);
+        }
+    }
+}
+
+void MainWindow::FocusWinUiComponentSetting(WinUiFontComponent comp) {
+    const int idx = static_cast<int>(comp);
+    if (!m_winUiCardsBuilt || idx < 0 || idx >= static_cast<int>(kWinUiFontComponentCount)) return;
+
+    m_selectedWinUiPreviewComp = idx;
+    m_highlightedWinUiCardIdx  = idx;
+    RefreshWinUiPreviewRegionHighlights();
+
+    // Ensure the Windows UI System Fonts tab is active if triggered from elsewhere
+    if (m_fontSubActiveTab != 1) {
+        SelectFontSubSubTab(1);
+    }
+
+    auto& ui = m_winUiCards[idx];
+    if (!ui.card) return;
+
+    // Reset all cards' borders, then apply a crisp 2px focus highlight ring to the target card
+    const bool dark = Backend().uiDarkMode;
+    const SolidColorBrush focusBrush(QueryWindowsSystemAccentForSurface(dark));
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        if (m_winUiCards[i].card) {
+            m_winUiCards[i].card.BorderThickness(
+                (static_cast<int>(i) == idx) ? Thickness{ 2, 2, 2, 2 } : Thickness{ 1, 1, 1, 1 });
+        }
+    }
+    ui.card.BorderBrush(focusBrush);
+
+    // Smoothly scroll ScrollFontSub() directly to the target card
+    if (auto sv = ScrollFontSub()) {
+        bool scrolled = false;
+        if (auto content = sv.Content().try_as<UIElement>()) {
+            try {
+                auto tf = ui.card.TransformToVisual(content);
+                auto pt = tf.TransformPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
+                double targetY = std::max(0.0, static_cast<double>(pt.Y) - 24.0);
+                const double maxY = sv.ScrollableHeight();
+                if (maxY > 0.0) targetY = std::min(targetY, maxY);
+                sv.ChangeView(nullptr, targetY, nullptr, false);
+                scrolled = true;
+            } catch (...) {}
+        }
+        if (!scrolled) {
+            try {
+                BringIntoViewOptions opts;
+                opts.AnimationDesired(true);
+                opts.VerticalAlignmentRatio(0.22);
+                ui.card.StartBringIntoView(opts);
+            } catch (...) {}
+        }
+    }
+
+    // Programmatically focus the card's font input box without popping open a huge suggestion list
+    m_suppressFontAutoOpenUntilTick = GetTickCount64() + 500ULL;
+    CloseAllFontSubSuggestionLists();
+    if (ui.box) {
+        auto boxWeak = winrt::make_weak(ui.box);
+        if (m_dispatcher) {
+            m_dispatcher.TryEnqueue(DispatcherQueuePriority::Normal, [boxWeak]() {
+                if (auto b = boxWeak.get()) {
+                    b.Focus(FocusState::Programmatic);
+                }
+            });
+        } else {
+            ui.box.Focus(FocusState::Programmatic);
+        }
+    }
+
+    // Gently clear the 2px highlight pulse after 1.5s so normal semantic card styling returns cleanly
+    if (!m_winUiFocusFlashTimer) {
+        m_winUiFocusFlashTimer = DispatcherTimer();
+        m_winUiFocusFlashTimer.Interval(std::chrono::milliseconds(1500));
+        m_winUiFocusFlashTimer.Tick([this](IInspectable const&, IInspectable const&) {
+            if (m_winUiFocusFlashTimer) m_winUiFocusFlashTimer.Stop();
+            const int prevIdx = m_highlightedWinUiCardIdx;
+            m_highlightedWinUiCardIdx = -1;
+            if (prevIdx >= 0 && prevIdx < static_cast<int>(kWinUiFontComponentCount) && m_winUiCards[prevIdx].card) {
+                m_winUiCards[prevIdx].card.BorderThickness({ 1, 1, 1, 1 });
+            }
+            RefreshFontSubPriorityAndPreviews();
+        });
+    }
+    m_winUiFocusFlashTimer.Stop();
+    m_winUiFocusFlashTimer.Start();
+}
+
 void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
     if (!MockDesktopSurface()) return;
     const bool dark = Backend().uiDarkMode;
 
-    // Authentic Windows 11 Bloom-inspired desktop wallpaper gradient
-    LinearGradientBrush wallpaperBrush;
-    wallpaperBrush.StartPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
-    wallpaperBrush.EndPoint(winrt::Windows::Foundation::Point{ 1.0f, 1.0f });
-    GradientStop s0, s1, s2;
-    if (dark) {
-        s0.Color(Color{ 255, 13, 21, 38 });   s0.Offset(0.0);
-        s1.Color(Color{ 255, 22, 39, 71 });   s1.Offset(0.52);
-        s2.Color(Color{ 255, 17, 27, 50 });   s2.Offset(1.0);
-    } else {
-        s0.Color(Color{ 255, 189, 217, 248 }); s0.Offset(0.0);
-        s1.Color(Color{ 255, 216, 232, 252 }); s1.Offset(0.50);
-        s2.Color(Color{ 255, 178, 206, 244 }); s2.Offset(1.0);
-    }
-    wallpaperBrush.GradientStops().Append(s0);
-    wallpaperBrush.GradientStops().Append(s1);
-    wallpaperBrush.GradientStops().Append(s2);
+    // 1. Real Windows 11 System Accent, DWM Accent-on-Titlebars (ColorPrevalence), and Desktop Wallpaper!
+    const Color winAccent     = QueryWindowsSystemAccentColor();
+    const Color winAccentSurf = QueryWindowsSystemAccentForSurface(dark);
+    const bool  accentTitlebar = QueryDwmAccentOnBordersEnabled();
+    const COLORREF dwmRef     = QueryDwmAccentColorRef(winAccent);
+    const Color dwmAccent{ 255, GetRValue(dwmRef), GetGValue(dwmRef), GetBValue(dwmRef) };
 
-    // Theme-aware authentic Windows 11 Mica/Acrylic window chrome colors
-    const SolidColorBrush desktopBdr    = dark ? MakeBrush(52, 68, 96)       : MakeBrush(164, 194, 228);
-    const SolidColorBrush winBg         = dark ? MakeBrush(32, 34, 41, 248)  : MakeBrush(250, 251, 253, 250);
-    const SolidColorBrush winBdr        = dark ? MakeBrush(72, 80, 96)       : MakeBrush(196, 207, 222);
-    const SolidColorBrush titleBg       = dark ? MakeBrush(38, 42, 52)       : MakeBrush(237, 242, 249);
-    const SolidColorBrush menuBg        = dark ? MakeBrush(33, 36, 44)       : MakeBrush(245, 248, 252);
-    const SolidColorBrush menuHoverBg   = dark ? MakeBrush(55, 65, 85, 180)  : MakeBrush(224, 236, 252);
-    const SolidColorBrush popupBg       = dark ? MakeBrush(42, 46, 56)       : MakeBrush(255, 255, 255);
-    const SolidColorBrush paneBg        = dark ? MakeBrush(28, 31, 38)       : MakeBrush(255, 255, 255);
-    const SolidColorBrush dlgFooterBg   = dark ? MakeBrush(24, 26, 32)       : MakeBrush(243, 245, 249);
-    const SolidColorBrush desktopGlass  = dark ? MakeBrush(18, 26, 42, 168)  : MakeBrush(255, 255, 255, 172);
-    const SolidColorBrush desktopGlassB = dark ? MakeBrush(78, 98, 134, 130) : MakeBrush(255, 255, 255, 210);
-    const SolidColorBrush taskbarBg     = dark ? MakeBrush(18, 22, 31, 232)  : MakeBrush(238, 244, 252, 226);
-    const SolidColorBrush taskbarBdr    = dark ? MakeBrush(58, 68, 86)       : MakeBrush(198, 212, 230);
-    const SolidColorBrush searchPillBg  = dark ? MakeBrush(42, 48, 62, 210)  : MakeBrush(255, 255, 255, 220);
-    const SolidColorBrush tipBg         = dark ? MakeBrush(44, 48, 60)       : MakeBrush(255, 253, 245);
-    const SolidColorBrush tipBdr        = dark ? MakeBrush(92, 102, 122)     : MakeBrush(226, 210, 160);
-    const auto& winUiPal = GetCurrentThemePalette(dark);
-    const SolidColorBrush closeBg       = MakeBrushRgb(winUiPal.danger.dot, dark ? 56 : 28);
-    const SolidColorBrush closeFg       = MakeBrushRgb(winUiPal.danger.title);
-    const SolidColorBrush accentBtnBg   = MakeBrushRgb(winUiPal.active.toggleTrack);
-    const SolidColorBrush accentBtnBdr  = MakeBrushRgb(winUiPal.active.dot);
+    const Color accentContrastFg = (ColorLuma(winAccentSurf) > 155)
+        ? Color{ 255, 18, 18, 22 } : Color{ 255, 255, 255, 255 };
+    const Color dwmContrastFg = (ColorLuma(dwmAccent) > 155)
+        ? Color{ 255, 18, 18, 22 } : Color{ 255, 255, 255, 255 };
+
+    // Resolve authentic Windows desktop background: real wallpaper image -> solid color -> Win11 Bloom accent gradient
+    bool usedRealWallpaper = false;
+    bool usedSolidColor    = false;
+    Color solidDesktopColor{};
+    if (!GetLaunchConfig().standalonePreview && !GetLaunchConfig().demoShowcase) {
+        uint64_t wpMtime = 0;
+        bool explicitSolid = false;
+        const std::wstring wpPath = QueryWindowsDesktopWallpaperFile(wpMtime, explicitSolid);
+        if (!wpPath.empty()) {
+            if (wpPath != m_cachedWallpaperPath || wpMtime != m_cachedWallpaperMtime || !m_cachedWallpaperBrush) {
+                m_cachedWallpaperPath  = wpPath;
+                m_cachedWallpaperMtime = wpMtime;
+                m_cachedWallpaperBrush = nullptr;
+                HANDLE hFile = CreateFileW(
+                    wpPath.c_str(), GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hFile != INVALID_HANDLE_VALUE) {
+                    LARGE_INTEGER fsz{};
+                    if (GetFileSizeEx(hFile, &fsz) && fsz.QuadPart >= 128 && fsz.QuadPart <= 24LL * 1024LL * 1024LL) {
+                        std::vector<uint8_t> bytes(static_cast<size_t>(fsz.QuadPart));
+                        DWORD readBytes = 0;
+                        if (ReadFile(hFile, bytes.data(), static_cast<DWORD>(bytes.size()), &readBytes, nullptr) &&
+                            readBytes == static_cast<DWORD>(bytes.size())) {
+                            try {
+                                winrt::Windows::Storage::Streams::InMemoryRandomAccessStream stream;
+                                winrt::Windows::Storage::Streams::DataWriter writer(stream);
+                                writer.WriteBytes(bytes);
+                                writer.StoreAsync().get();
+                                writer.DetachStream();
+                                stream.Seek(0);
+                                BitmapImage bmp;
+                                bmp.DecodePixelWidth(960);
+                                bmp.SetSource(stream);
+                                ImageBrush imgBrush;
+                                imgBrush.ImageSource(bmp);
+                                imgBrush.Stretch(Stretch::UniformToFill);
+                                imgBrush.AlignmentX(AlignmentX::Center);
+                                imgBrush.AlignmentY(AlignmentY::Center);
+                                m_cachedWallpaperBrush = imgBrush;
+                            } catch (...) {}
+                        }
+                    }
+                    CloseHandle(hFile);
+                }
+            }
+            if (m_cachedWallpaperBrush) {
+                MockDesktopSurface().Background(m_cachedWallpaperBrush);
+                usedRealWallpaper = true;
+            }
+        } else if (explicitSolid && QueryWindowsDesktopSolidColor(solidDesktopColor)) {
+            MockDesktopSurface().Background(SolidColorBrush(solidDesktopColor));
+            usedSolidColor = true;
+        }
+    }
+
+    if (!usedRealWallpaper && !usedSolidColor) {
+        // Authentic Windows 11 Bloom gradient harmonized with the user's real Windows System Accent Color!
+        LinearGradientBrush bloomBrush;
+        bloomBrush.StartPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
+        bloomBrush.EndPoint(winrt::Windows::Foundation::Point{ 1.0f, 1.0f });
+        GradientStop s0, s1, s2;
+        if (dark) {
+            s0.Color(BlendRgb(Color{ 255, 16, 17, 22 }, winAccent, 0.24)); s0.Offset(0.0);
+            s1.Color(BlendRgb(Color{ 255, 30, 32, 42 }, winAccent, 0.44)); s1.Offset(0.50);
+            s2.Color(BlendRgb(Color{ 255, 14, 15, 20 }, winAccent, 0.18)); s2.Offset(1.0);
+        } else {
+            s0.Color(BlendRgb(Color{ 255, 232, 238, 246 }, winAccent, 0.22)); s0.Offset(0.0);
+            s1.Color(BlendRgb(Color{ 255, 244, 247, 252 }, winAccent, 0.12)); s1.Offset(0.52);
+            s2.Color(BlendRgb(Color{ 255, 218, 228, 242 }, winAccent, 0.28)); s2.Offset(1.0);
+        }
+        bloomBrush.GradientStops().Append(s0);
+        bloomBrush.GradientStops().Append(s1);
+        bloomBrush.GradientStops().Append(s2);
+        MockDesktopSurface().Background(bloomBrush);
+    }
+
+    if (MockWallpaperScrim()) {
+        MockWallpaperScrim().Background(usedRealWallpaper
+            ? (dark ? MakeBrush(0, 0, 0, 46) : MakeBrush(255, 255, 255, 24))
+            : SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    }
+
+    // 2. Authentic Windows 11 Mica / Fluent Window Chrome Colors (matching actual Windows theme!)
+    const Color winMicaBase   = dark ? BlendRgb(Color{ 255, 32, 32, 34 }, winAccent, 0.06)
+                                     : BlendRgb(Color{ 255, 243, 243, 245 }, winAccent, 0.04);
+    const Color winTitleColor = accentTitlebar
+        ? dwmAccent
+        : (dark ? BlendRgb(Color{ 255, 32, 32, 34 }, winAccent, 0.09)
+                : BlendRgb(Color{ 255, 243, 243, 245 }, winAccent, 0.06));
+    const Color winBorderCol  = accentTitlebar
+        ? dwmAccent
+        : (dark ? Color{ 255, 64, 64, 70 } : Color{ 255, 206, 206, 212 });
+
+    const SolidColorBrush desktopBdr    = SolidColorBrush(dark ? BlendRgb(Color{ 255, 58, 58, 66 }, winAccent, 0.25)
+                                                               : BlendRgb(Color{ 255, 198, 204, 214 }, winAccent, 0.22));
+    const SolidColorBrush winBg         = SolidColorBrush(Color{ 248, winMicaBase.R, winMicaBase.G, winMicaBase.B });
+    const SolidColorBrush winBdr        = SolidColorBrush(winBorderCol);
+    const SolidColorBrush sepBdr        = dark ? MakeBrush(56, 56, 62)       : MakeBrush(222, 222, 226);
+    const SolidColorBrush titleBg       = SolidColorBrush(winTitleColor);
+    const SolidColorBrush titleFgBr     = SolidColorBrush(accentTitlebar ? dwmContrastFg : (dark ? Color{ 255, 243, 243, 245 } : Color{ 255, 24, 24, 27 }));
+    const SolidColorBrush menuBg        = SolidColorBrush(dark ? BlendRgb(Color{ 255, 36, 36, 39 }, winAccent, 0.04)
+                                                               : BlendRgb(Color{ 255, 248, 248, 250 }, winAccent, 0.03));
+    const SolidColorBrush menuHoverBg   = dark ? MakeBrush(255, 255, 255, 18) : MakeBrush(0, 0, 0, 14);
+    const SolidColorBrush popupBg       = dark ? MakeBrush(44, 44, 47)       : MakeBrush(249, 249, 251);
+    const SolidColorBrush paneBg        = dark ? MakeBrush(42, 42, 45)       : MakeBrush(255, 255, 255);
+    const SolidColorBrush toolHeaderBg  = dark ? MakeBrush(36, 36, 39)       : MakeBrush(241, 241, 244);
+    const SolidColorBrush dlgFooterBg   = dark ? MakeBrush(32, 32, 35)       : MakeBrush(243, 243, 245);
+    const SolidColorBrush desktopGlass  = dark ? MakeBrush(20, 20, 24, 152)  : MakeBrush(250, 250, 252, 184);
+    const SolidColorBrush taskbarBg     = SolidColorBrush(dark ? Color{ 230, 30, 30, 34 } : Color{ 232, 242, 244, 248 });
+    const SolidColorBrush taskbarBdr    = dark ? MakeBrush(255, 255, 255, 26) : MakeBrush(0, 0, 0, 22);
+    const SolidColorBrush searchPillBg  = dark ? MakeBrush(255, 255, 255, 18) : MakeBrush(255, 255, 255, 210);
+    const SolidColorBrush tipBg         = dark ? MakeBrush(44, 44, 48)       : MakeBrush(255, 255, 255);
+    const SolidColorBrush tipBdr        = dark ? MakeBrush(74, 74, 82)       : MakeBrush(212, 212, 218);
+    const SolidColorBrush closeBg       = accentTitlebar
+        ? MakeBrush(196, 43, 28, 175)
+        : (dark ? MakeBrush(196, 43, 28, 72) : MakeBrush(196, 43, 28, 32));
+    const SolidColorBrush closeFg       = accentTitlebar
+        ? MakeBrush(255, 255, 255)
+        : (dark ? MakeBrush(255, 196, 196) : MakeBrush(196, 43, 28));
+    const SolidColorBrush accentBrush   = SolidColorBrush(winAccentSurf);
+    const SolidColorBrush accentFgBrush = SolidColorBrush(accentContrastFg);
+    const SolidColorBrush appTileBrush  = SolidColorBrush(
+        (ColorLuma(winAccent) > 155) ? BlendRgb(winAccent, Color{ 255, 24, 24, 30 }, 0.38) : winAccent);
+    const SolidColorBrush accentSoftBg  = SolidColorBrush(Color{ static_cast<uint8_t>(dark ? 42 : 28), winAccentSurf.R, winAccentSurf.G, winAccentSurf.B });
+    const SolidColorBrush accentSoftBdr = SolidColorBrush(Color{ static_cast<uint8_t>(dark ? 110 : 88), winAccentSurf.R, winAccentSurf.G, winAccentSurf.B });
     const SolidColorBrush fgNormal      = dark ? MakeBrush(241, 245, 249)    : MakeBrush(24, 24, 27);
-    const SolidColorBrush fgMuted       = dark ? MakeBrush(148, 163, 184)    : MakeBrush(100, 116, 139);
+    const SolidColorBrush fgMuted       = dark ? MakeBrush(160, 168, 182)    : MakeBrush(100, 110, 126);
+    const auto& winUiPal                = GetCurrentThemePalette(dark);
     const ToneBrushes emeraldTb         = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes amberTb           = GetToneBrushes(L"Amber", dark);
     const ToneBrushes redTb             = GetToneBrushes(L"Red", dark);
     const ToneBrushes blueTb            = GetToneBrushes(L"Blue", dark);
 
-    MockDesktopSurface().Background(wallpaperBrush);
     MockDesktopSurface().BorderBrush(desktopBdr);
     MockMainWindow().Background(winBg);
     MockMainWindow().BorderBrush(winBdr);
     MockTitleBar().Background(titleBg);
-    MockTitleBar().BorderBrush(winBdr);
-    if (MockCloseBtnPlate()) MockCloseBtnPlate().Background(closeBg);
-    if (MockCloseBtnGlyph()) MockCloseBtnGlyph().Foreground(closeFg);
+    if (PreviewWinUiCaption()) PreviewWinUiCaption().Foreground(titleFgBr);
+    if (MockMinBtnGlyph())     MockMinBtnGlyph().Foreground(titleFgBr);
+    if (MockMaxBtnGlyph())     MockMaxBtnGlyph().Foreground(titleFgBr);
+    if (MockCloseBtnPlate())   MockCloseBtnPlate().Background(closeBg);
+    if (MockCloseBtnGlyph())   MockCloseBtnGlyph().Foreground(closeFg);
+    if (MockTitleBarSep())     MockTitleBarSep().Background(sepBdr);
+    if (MockTitleAppTile())    MockTitleAppTile().Background(appTileBrush);
+    if (MockIconAppTile())     MockIconAppTile().Background(appTileBrush);
+
     MockMenuBar().Background(menuBg);
-    MockMenuBar().BorderBrush(winBdr);
+    if (MockMenuBarSep())  MockMenuBarSep().Background(sepBdr);
     if (MockMenuBarPill()) MockMenuBarPill().Background(menuHoverBg);
     MockMenuPopup().Background(popupBg);
-    MockMenuPopup().BorderBrush(winBdr);
-    if (MockMenuRow1()) MockMenuRow1().Background(menuHoverBg);
+    if (MockMenuRow1())          MockMenuRow1().Background(menuHoverBg);
+    if (MockMenuRow1AccentBar()) MockMenuRow1AccentBar().Background(accentBrush);
+
     MockToolWindow().Background(popupBg);
-    MockToolWindow().BorderBrush(winBdr);
-    MockToolHeader().Background(titleBg);
-    MockToolHeader().BorderBrush(winBdr);
+    MockToolHeader().Background(toolHeaderBg);
+    MockToolHeader().BorderBrush(sepBdr);
+    if (MockToolSliderTrack()) MockToolSliderTrack().Background(dark ? MakeBrush(82, 82, 90) : MakeBrush(204, 204, 212));
+    if (MockToolSliderFill())  MockToolSliderFill().Background(accentBrush);
+    if (MockToolSliderThumb()) {
+        MockToolSliderThumb().Background(accentBrush);
+        MockToolSliderThumb().BorderBrush(dark ? MakeBrush(44, 44, 47) : MakeBrush(255, 255, 255));
+    }
+    if (MockToolSwatch1()) MockToolSwatch1().Fill(accentBrush);
+    if (MockToolSwatch2()) MockToolSwatch2().Fill(MakeBrushRgb(winUiPal.active.dot));
+    if (MockToolSwatch3()) MockToolSwatch3().Fill(MakeBrushRgb(winUiPal.warn.dot));
+
     MockSysUiPane().Background(paneBg);
-    MockSysUiPane().BorderBrush(winBdr);
+    if (MockSysUiIconBox()) {
+        MockSysUiIconBox().Background(accentSoftBg);
+        MockSysUiIconBox().BorderBrush(accentSoftBdr);
+    }
+    if (MockSysUiIconGlyph()) MockSysUiIconGlyph().Foreground(accentBrush);
+    if (MockSysUiApplyBtn())  MockSysUiApplyBtn().Background(accentBrush);
+    if (PreviewWinUiSysUiBtn()) PreviewWinUiSysUiBtn().Foreground(accentFgBrush);
+    if (MockSysUiToggleTrack()) MockSysUiToggleTrack().Background(accentBrush);
+    if (MockSysUiToggleThumb()) MockSysUiToggleThumb().Fill(accentFgBrush);
+
     MockMessageBox().Background(paneBg);
-    MockMessageBox().BorderBrush(winBdr);
+    if (MockMsgInfoIcon()) MockMsgInfoIcon().Foreground(accentBrush);
     if (MockMsgHeader()) {
-        MockMsgHeader().Background(titleBg);
-        MockMsgHeader().BorderBrush(winBdr);
+        MockMsgHeader().Background(toolHeaderBg);
+        MockMsgHeader().BorderBrush(sepBdr);
     }
     if (MockMsgFooter()) {
         MockMsgFooter().Background(dlgFooterBg);
-        MockMsgFooter().BorderBrush(winBdr);
+        MockMsgFooter().BorderBrush(sepBdr);
     }
-    MockMsgOkBtn().Background(accentBtnBg);
-    MockMsgOkBtn().BorderBrush(accentBtnBdr);
-    if (PreviewWinUiMsgOk()) PreviewWinUiMsgOk().Foreground(MakeBrush(255, 255, 255));
+    MockMsgOkBtn().Background(accentBrush);
+    MockMsgOkBtn().BorderBrush(accentBrush);
+    if (PreviewWinUiMsgOk()) PreviewWinUiMsgOk().Foreground(accentFgBrush);
     MockMsgCancelBtn().Background(popupBg);
-    MockMsgCancelBtn().BorderBrush(winBdr);
+    MockMsgCancelBtn().BorderBrush(sepBdr);
+
+    if (MockStatusBarSep()) MockStatusBarSep().Background(sepBdr);
     MockStatusBar().Background(menuBg);
-    MockStatusBar().BorderBrush(winBdr);
+    if (MockStatusDot()) MockStatusDot().Fill(accentBrush);
     MockTooltipPill().Background(tipBg);
     MockTooltipPill().BorderBrush(tipBdr);
     MockDesktopIconsPanel().Background(desktopGlass);
-    MockDesktopIconsPanel().BorderBrush(desktopGlassB);
+
     if (MockTaskbar()) {
         MockTaskbar().Background(taskbarBg);
         MockTaskbar().BorderBrush(taskbarBdr);
@@ -8241,6 +8624,26 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
         MockTaskbarSearch().Background(searchPillBg);
         MockTaskbarSearch().BorderBrush(taskbarBdr);
     }
+    if (MockTaskbarAppTile()) MockTaskbarAppTile().Background(appTileBrush);
+    if (MockTaskbarAppPill()) MockTaskbarAppPill().Background(accentBrush);
+    {
+        const Color startTop = BlendRgb(Color{ 255, 56, 189, 248 }, winAccentSurf, 0.25);
+        const Color startBot = BlendRgb(Color{ 255, 2, 132, 199 }, winAccent, 0.25);
+        if (MockTaskbarStart0()) MockTaskbarStart0().Background(SolidColorBrush(startTop));
+        if (MockTaskbarStart1()) MockTaskbarStart1().Background(SolidColorBrush(startTop));
+        if (MockTaskbarStart2()) MockTaskbarStart2().Background(SolidColorBrush(startBot));
+        if (MockTaskbarStart3()) MockTaskbarStart3().Background(SolidColorBrush(startBot));
+    }
+    if (MockTaskbarClock()) {
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        wchar_t clkBuf[16]{};
+        swprintf_s(clkBuf, L"%02u:%02u", st.wHour, st.wMinute);
+        MockTaskbarClock().Text(W2H(clkBuf));
+    }
+
+    // Apply interactive hover/selection highlight borders & localized tooltips across all 7 regions
+    RefreshWinUiPreviewRegionHighlights();
 
     const std::wstring commonSansEff = m_fontSubDraft.commonStyleEnabled
         ? report.common[0].effectiveFont
@@ -8255,8 +8658,8 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
         const auto& r = report.winUi[static_cast<size_t>(comp)];
         std::wstring renderFont;
         std::wstring badgeText;
-        SolidColorBrush bBg = titleBg;
-        SolidColorBrush bBdr = winBdr;
+        SolidColorBrush bBg = toolHeaderBg;
+        SolidColorBrush bBdr = sepBdr;
         SolidColorBrush bFg = fgMuted;
 
         const bool hasPriorityAdj = !r.adjustments.empty();
@@ -8477,6 +8880,13 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                         ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L" (" + std::to_wstring(effPt) + L" pt)  —  " + sample));
                     }
                 }
+            }
+
+            if (ui.card && static_cast<int>(i) == m_highlightedWinUiCardIdx) {
+                ui.card.BorderThickness({ 2, 2, 2, 2 });
+                ui.card.BorderBrush(SolidColorBrush(QueryWindowsSystemAccentForSurface(dark)));
+            } else if (ui.card) {
+                ui.card.BorderThickness({ 1, 1, 1, 1 });
             }
 
             if (ui.adjBorder && ui.adjText) {

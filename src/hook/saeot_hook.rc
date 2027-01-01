@@ -26,7 +26,7 @@ BEGIN
             VALUE "FileDescription",  "새옷 (saeot) macOS Font Rendering Hook"
             VALUE "FileVersion",      SAEOT_RC_FILEVERSION_STR
             VALUE "InternalName",     SAEOT_HOOK_RC_NAME
-            VALUE "LegalCopyright",   "Copyright (c) saeot"
+            VALUE "LegalCopyright",   SAEOT_RC_COPYRIGHT_STR
             VALUE "OriginalFilename", SAEOT_HOOK_RC_FILE
             VALUE "ProductName",      "새옷 (saeot)"
             VALUE "ProductVersion",   SAEOT_RC_PRODUCTVER_STR

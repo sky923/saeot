@@ -2,7 +2,7 @@
   새옷 (saeot) — Third-Party Open Source Licenses & Notices
 ================================================================================
 
-saeot (새옷) itself is licensed under the MIT License (see LICENSE).
+saeot (새옷) itself is Copyright (c) 2026-2027 sky923 and licensed under the MIT License (see LICENSE).
 saeot statically links and/or embeds the following open-source components,
 each governed by its own permissive license compatible with the MIT License:
 

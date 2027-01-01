@@ -21,7 +21,7 @@ BEGIN
             VALUE "FileDescription",  "새옷 (saeot) Command-Line Tool"
             VALUE "FileVersion",      SAEOT_RC_FILEVERSION_STR
             VALUE "InternalName",     "saeot_cli"
-            VALUE "LegalCopyright",   "Copyright (c) saeot"
+            VALUE "LegalCopyright",   SAEOT_RC_COPYRIGHT_STR
             VALUE "OriginalFilename", "saeot_cli.exe"
             VALUE "ProductName",      "새옷 (saeot)"
             VALUE "ProductVersion",   SAEOT_RC_PRODUCTVER_STR

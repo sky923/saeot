@@ -22,7 +22,7 @@ BEGIN
             VALUE "FileDescription",  "새옷 (Saeot)"
             VALUE "FileVersion",      SAEOT_RC_FILEVERSION_STR
             VALUE "InternalName",     "saeot_tray"
-            VALUE "LegalCopyright",   "Copyright (c) saeot Contributors"
+            VALUE "LegalCopyright",   SAEOT_RC_COPYRIGHT_STR
             VALUE "OriginalFilename", "saeot_tray.exe"
             VALUE "ProductName",      "새옷 (Saeot)"
             VALUE "ProductVersion",   SAEOT_RC_PRODUCTVER_STR

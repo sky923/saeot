@@ -241,7 +241,8 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
            L5(L" 설치", L"", L" インストール", L"", L""))));
 
     LblSetupFooterMeta().Text(W2H(std::wstring(L"v") + kAppVersionW + L" · " + GetArchTagW() +
-                                  (kAppIsBetaBuild ? L" · Beta" : L" · Release")));
+                                  (kAppIsBetaBuild ? L" · Beta" : L" · Release") +
+                                  L" · © " + SAEOT_COPYRIGHT_YEAR_W + L" sky923"));
 
     TxtSetupTerms().Text(W2H(i18n::Tr("terms.body")));
     SetCheckBoxLabel(ChkAgreeTerms(),

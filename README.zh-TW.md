@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) 系統安裝程式（建議）
 
-前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下載 `saeot-v2.17.2-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）執行安裝。
+前往 [GitHub Releases](https://github.com/sky923/saeot/releases) 下載 `saeot-v2.18.0-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）執行安裝。
 
 > [!NOTE]
 > **Windows 11 智慧型應用程式控制 (SAC):** 開啟 SAC 時會封鎖未簽署程式（無「仍要執行」選項）。請至 **Windows 安全性 → 應用程式與瀏覽器控制 → 智慧型應用程式控制設定** 設為 *關閉*（Defender 與 SmartScreen 維持運作）。詳見 [FAQ.md](FAQ.md)。
@@ -159,6 +159,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 元件 | 授權條款 | 備註 |
 |---|---|---|
-| **saeot 與 ARM64 內聯 Hook** | [MIT License](LICENSE) | 原創實作，0 個外部執行階段 DLL |
+| **saeot 與 ARM64 內聯 Hook** | [MIT License](LICENSE) | Copyright © 2026-2027 sky923 · 原創實作，0 個外部執行階段 DLL |
 | **FreeType 2.13.3** | The FreeType Project License (FTL) | Portions © 2024 The FreeType Project — [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) |
 | **MinHook v1.3.4 & HDE 32/64** | BSD 2-Clause License | x86/x64 建置靜態連結 |
+
+---
+
+*Copyright © 2026-2027 sky923 (saeot) · MIT License*

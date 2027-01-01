@@ -24,3 +24,7 @@
 1. `<실행파일 폴더>\lang\*.lang` *(executable directory)*
 2. `%LOCALAPPDATA%\saeot\lang\*.lang` *(per-user)*
 3. `%ProgramData%\saeot\lang\*.lang` *(system-wide)*
+
+---
+
+*Copyright © 2026-2027 sky923 (새옷 · saeot) · MIT License*

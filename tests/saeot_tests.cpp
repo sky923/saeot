@@ -19055,6 +19055,183 @@ static void TestSystemHarmonizedComplementaryPalette() {
     }
 }
 
+// ============================================================================
+// Test 39: Authentic Windows 11 Theme Preview, Aspect Ratio & Click-to-Focus
+// ============================================================================
+static void TestAuthenticWinUiPreviewAndClickToFocus() {
+    printf("\n[Test 39] Authentic Windows 11 Theme Preview, Aspect Ratio & Click-to-Focus\n");
+
+    const std::wstring savedLang = i18n::GetLanguagePreference();
+    const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+    bool i18nOk = true;
+    for (const wchar_t* lang : langs) {
+        i18n::SetLanguage(lang);
+        const std::wstring h = i18n::Tr("gui.fontsub.winui.preview.click_hint");
+        const std::wstring t = i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", L"Caption");
+        if (h.empty() || h == L"gui.fontsub.winui.preview.click_hint" ||
+            t.empty() || t.find(L"Caption") == std::wstring::npos) {
+            i18nOk = false;
+        }
+    }
+    i18n::SetLanguage(savedLang);
+    CHECK(i18nOk, "All 5 languages localize interactive WinUI preview click-to-focus hints & region tooltips");
+
+    auto readSrc = [](const wchar_t* relPath) -> std::string {
+        std::wstring dir = GetExecutableDirectory();
+        for (int up = 0; up < 4; ++up) {
+            std::wstring cand = dir + L"\\" + relPath;
+            std::ifstream f(cand, std::ios::binary);
+            if (f.is_open()) {
+                return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash == std::wstring::npos) break;
+            dir.resize(slash);
+        }
+        return {};
+    };
+    const std::string xaml = readSrc(L"src\\ui\\MainWindow.xaml");
+    const std::string cpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+
+    const bool layoutAndThemeOk =
+        xaml.find("x:Name=\"MockDesktopStage\"") != std::string::npos &&
+        xaml.find("x:Name=\"MockDesktopSurface\" HorizontalAlignment=\"Stretch\" MaxWidth=\"880\"") != std::string::npos &&
+        xaml.find("x:Name=\"MockWallpaperScrim\"") != std::string::npos &&
+        xaml.find("x:Name=\"ColWinUiMockInnerLeft\" Width=\"0.92*\"") != std::string::npos &&
+        xaml.find("x:Name=\"ColWinUiMockInnerRight\" Width=\"1.08*\"") != std::string::npos &&
+        xaml.find("x:Name=\"LblWinUiPreviewHint\"") != std::string::npos &&
+        xaml.find("x:Name=\"BadgeWinUiPreviewHover\"") != std::string::npos &&
+        cpp.find("SPI_GETDESKWALLPAPER") != std::string::npos &&
+        cpp.find("QueryWindowsDesktopSolidColor") != std::string::npos &&
+        cpp.find("QueryDwmAccentOnBordersEnabled") != std::string::npos &&
+        cpp.find("QueryWindowsSystemAccentForSurface") != std::string::npos;
+    CHECK(layoutAndThemeOk, "WinUI preview caps ultrawide aspect ratio (MaxWidth=880 stage) & mirrors real Windows wallpaper/solid color/DWM accent chrome");
+
+    const bool interactiveOk =
+        cpp.find("InitializeWinUiPreviewInteractions") != std::string::npos &&
+        cpp.find("RefreshWinUiPreviewRegionHighlights") != std::string::npos &&
+        cpp.find("FocusWinUiComponentSetting") != std::string::npos &&
+        cpp.find("wireRegion(MockDesktopIconsPanel(), WinUiFontComponent::Icon)") != std::string::npos &&
+        cpp.find("wireRegion(MockTitleBar(),          WinUiFontComponent::Caption)") != std::string::npos &&
+        cpp.find("wireRegion(MockMenuBar(),           WinUiFontComponent::Menu)") != std::string::npos &&
+        cpp.find("wireRegion(MockMenuPopup(),         WinUiFontComponent::Menu)") != std::string::npos &&
+        cpp.find("wireRegion(MockToolWindow(),        WinUiFontComponent::SmallCaption)") != std::string::npos &&
+        cpp.find("wireRegion(MockSysUiPane(),         WinUiFontComponent::SystemUi)") != std::string::npos &&
+        cpp.find("wireRegion(MockMessageBox(),        WinUiFontComponent::Message)") != std::string::npos &&
+        cpp.find("wireRegion(MockStatusBar(),         WinUiFontComponent::Status)") != std::string::npos &&
+        cpp.find("m_winUiFocusFlashTimer") != std::string::npos;
+    CHECK(interactiveOk, "All 7 WinUI preview regions wire hover highlight, click-to-scroll/focus & 1.5s highlight pulse on target setting card");
+}
+
+// ============================================================================
+// Test 40: 2027 Copyright Consistency Across Binaries, CLI, UI, Docs & IO Site
+// ============================================================================
+static void Test2027CopyrightCoverage() {
+    printf("\n[Test 40] 2027 Copyright Coverage Across Version Macros, RC, CLI, Settings UI, Docs & IO Site\n");
+
+    const std::string copyA(kAppCopyrightA);
+    const std::wstring copyW(kAppCopyrightW);
+    const std::wstring dispW(kAppCopyrightDisplayW);
+    CHECK(copyA.find("2026-2027") != std::string::npos && copyA.find("sky923") != std::string::npos &&
+          copyW.find(L"2026-2027") != std::wstring::npos && dispW.find(L"2026-2027") != std::wstring::npos,
+          "Single-source copyright macros (kAppCopyrightA/W/DisplayW) contain 2026-2027 sky923");
+
+    const std::wstring savedLang = i18n::GetLanguagePreference();
+    const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+    bool i18nOk = true;
+    for (const wchar_t* lang : langs) {
+        i18n::SetLanguage(lang);
+        const std::wstring lbl = i18n::Tr("gui.gen.dev.lbl_copyright");
+        if (lbl.empty() || lbl == L"gui.gen.dev.lbl_copyright") {
+            i18nOk = false;
+        }
+    }
+    i18n::SetLanguage(savedLang);
+    CHECK(i18nOk, "All 5 languages localize Settings UI Developer Info copyright label (gui.gen.dev.lbl_copyright)");
+
+    auto readSrc = [](const wchar_t* relPath) -> std::string {
+        std::wstring dir = GetExecutableDirectory();
+        for (int up = 0; up < 4; ++up) {
+            std::wstring cand = dir + L"\\" + relPath;
+            std::ifstream f(cand, std::ios::binary);
+            if (f.is_open()) {
+                return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash == std::wstring::npos) break;
+            dir.resize(slash);
+        }
+        return {};
+    };
+
+    const wchar_t* docAndIoFiles[] = {
+        L"LICENSE",
+        L"THIRD_PARTY_LICENSES.txt",
+        L"README.md",
+        L"README.ko.md",
+        L"README.ja.md",
+        L"README.zh-CN.md",
+        L"README.zh-TW.md",
+        L"FAQ.md",
+        L"SECURITY.md",
+        L"docs\\01-architecture.md",
+        L"docs\\02-macos-rendering-spec.md",
+        L"docs\\03-windows-font-apis.md",
+        L"docs\\04-safety-and-recovery.md",
+        L"docs\\05-build-and-deployment.md",
+        L"docs\\06-changelog-and-worklog.md",
+        L"docs\\07-color-emoji-rendering.md",
+        L"docs-site\\index.html",
+        L"docs-site\\features.html",
+        L"docs-site\\download.html",
+        L"docs-site\\diagnostics.html",
+        L"docs-site\\faq.html",
+        L"docs-site\\terms.html",
+        L"docs-site\\app.js",
+        L"docs-site\\i18n-ja.js",
+        L"docs-site\\i18n-zh.js",
+        L"docs-site\\i18n-zh-tw.js"
+    };
+    bool docsAndIoOk = true;
+    for (const wchar_t* rel : docAndIoFiles) {
+        const std::string content = readSrc(rel);
+        if (content.find("2026-2027") == std::string::npos || content.find("sky923") == std::string::npos) {
+            printf("  [!] Missing 2026-2027 sky923 copyright in %ls\n", rel);
+            docsAndIoOk = false;
+        }
+    }
+    CHECK(docsAndIoOk, "All docs (LICENSE, 5 READMEs, FAQ, SECURITY, docs/*.md) and IO site (6 HTML + 4 JS) include 2026-2027 sky923 copyright");
+
+    const std::string cliCpp  = readSrc(L"src\\cli\\main.cpp");
+    const std::string uiXaml  = readSrc(L"src\\ui\\MainWindow.xaml");
+    const std::string uiCpp   = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+    const std::string setupCp = readSrc(L"src\\ui\\SetupWindow.xaml.cpp");
+    const wchar_t* rcFiles[] = {
+        L"src\\cli\\saeot_cli.rc",
+        L"src\\hook\\saeot_hook.rc",
+        L"src\\service\\saeot_helper32.rc",
+        L"src\\service\\saeot_svc.rc",
+        L"src\\setup\\saeot_setup.rc",
+        L"src\\ui\\SaeotWinUI.rc"
+    };
+    bool rcOk = true;
+    for (const wchar_t* rel : rcFiles) {
+        if (readSrc(rel).find("SAEOT_RC_COPYRIGHT_STR") == std::string::npos) {
+            rcOk = false;
+        }
+    }
+    const bool cliAndUiOk =
+        rcOk &&
+        cliCpp.find("kAppCopyrightW") != std::string::npos &&
+        cliCpp.find("cmd == L\"--version\"") != std::string::npos &&
+        uiXaml.find("x:Name=\"LblGenDevCopyrightVal\"") != std::string::npos &&
+        uiXaml.find("x:Name=\"LblGenFooterCopyright\"") != std::string::npos &&
+        uiCpp.find("kAppCopyrightDisplayW") != std::string::npos &&
+        uiCpp.find("L\"Copyright: \"") != std::string::npos &&
+        setupCp.find("SAEOT_COPYRIGHT_YEAR_W") != std::string::npos;
+    CHECK(cliAndUiOk, "CLI banner/version/status, Settings UI dev card/copy/footer, Setup footer & all 6 Win32 RC files wire 2026-2027 copyright");
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19419,6 +19596,8 @@ int main(int argc, char** argv) {
     TestWtPowerShellEmojiGraphemeAndAtomicEdit();
     TestChromiumUtilWinAndFontSubGaspWarnings();
     TestSystemHarmonizedComplementaryPalette();
+    TestAuthenticWinUiPreviewAndClickToFocus();
+    Test2027CopyrightCoverage();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -91,6 +91,7 @@ void PrintCliUpdateBannerIfAvailable(bool forceLive = false) {
 void PrintUsage() {
     PrintRawW(L"\n========================================================================\n");
     PrintRawW(i18n::TrFmt("cli.banner", kAppVersionW, kAppIsBetaBuild ? L"Beta" : L"Release") + L"\n");
+    PrintRawW(std::wstring(L"  ") + kAppCopyrightW + L" · MIT License\n");
     PrintRawW(L"========================================================================\n");
     PrintPrivilegeBanner();
     PrintCliUpdateBannerIfAvailable(false);
@@ -1000,6 +1001,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         return 0;
     }
 
+    if (cmd == L"version" || cmd == L"-v" || cmd == L"--version") {
+        PrintW(L"saeot (새옷) v%s [%s · %s]\n%s · MIT License\n",
+               kAppVersionW, kAppIsBetaBuild ? L"Beta" : L"Release", GetUpdaterArchTagW(), kAppCopyrightW);
+        outSkipUpdateBanner = true;
+        return 0;
+    }
+
     if (cmd == L"terms" || cmd == L"eula" || cmd == L"notice" || cmd == L"agreement") {
         const char* titleKey = "terms.title";
         const char* bodyKey  = "terms.body";
@@ -1420,6 +1428,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         PrintW(ko ? L"  새옷 (saeot) v%s [%s · %s] — 종합 폰트 렌더링 상태 리포트\n"
                   : L"  saeot (새옷) v%s [%s · %s] — Full Font Rendering Status Report\n",
                kAppVersionW, kAppIsBetaBuild ? L"Beta" : L"Release", GetUpdaterArchTagW());
+        PrintRawW(std::wstring(L"  ") + kAppCopyrightW + L" · MIT License\n");
         PrintRawW(L"========================================================================\n");
 
         // --- [1/6] Engine, Service & Install State ---

@@ -71,3 +71,7 @@ flowchart LR
 - **크롬 보존**: `WTNCA_NODRAWCAPTION`만 사용해 Windows 11 둥근 테두리·강조색·`conhost.exe` 다크 배경 유지.
 - **애니메이션 연동**: `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION` 조회로 ON 시 330ms 대기, OFF 시 0ms 복원.
 - **HiDPI · 8K 정렬**: 최대 `16384×384` · `600% DPI`, `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)` 기반 수직·11종 스타일 수평 **0px 정렬**.
+
+---
+
+*Copyright © 2026-2027 sky923 (새옷 · saeot) · MIT License*

@@ -369,3 +369,7 @@ Write-Host "  (잔여 폴더가 있으면 재부팅 후 해당 폴더만 삭제�
 ```
 
 </details>
+
+---
+
+*Copyright © 2026-2027 sky923 (새옷 · saeot) · MIT License*

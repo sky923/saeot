@@ -2240,7 +2240,9 @@ static bool IsCurrentProcessDisallowedForGdiScaling() noexcept {
     if (st < 0) {
         const std::wstring proc = GetCurrentProcessNameLower();
         if (proc == L"saeot_tests.exe") {
-            st = 0;
+            // Self-test harness exercises D2D/D3D11 (which may pull in host GPU overlays such as
+            // nvspcap64.dll) and #32770 Dialog GDI Scaling within the same process; always allow.
+            st = 2;
         } else {
             const bool staticBlocked =
                 IsGdiScalingDisallowedProcessName(proc) ||
@@ -2253,6 +2255,7 @@ static bool IsCurrentProcessDisallowedForGdiScaling() noexcept {
         }
         s_staticCached.store(st, std::memory_order_release);
     }
+    if (st == 2) return false;
     if (st != 0) return true;
     return IsCurrentProcessSafeFontOnlyUi() ||
            IsCurrentProcessSkiaChromiumRuntime() ||

@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) システムインストーラー（推奨）
 
-[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.17.2-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
+[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.18.0-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** 未署名ビルドのため SAC が *オン* の環境ではブロックされます。**Windows セキュリティ → アプリとブラウザー コントロール → スマート アプリ コントロールの設定** を *オフ* にしてください（Defender・SmartScreen は維持されます）。詳細: [FAQ.md](FAQ.md)
@@ -159,6 +159,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | コンポーネント | ライセンス | 備考 |
 |---|---|---|
-| **saeot & ARM64 インラインフック** | [MIT License](LICENSE) | 独自実装、外部ランタイム DLL 0 個 |
+| **saeot & ARM64 インラインフック** | [MIT License](LICENSE) | Copyright © 2026-2027 sky923 · 独自実装、外部ランタイム DLL 0 個 |
 | **FreeType 2.13.3** | The FreeType Project License (FTL) | Portions © 2024 The FreeType Project — [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) |
 | **MinHook v1.3.4 & HDE 32/64** | BSD 2-Clause License | x86/x64 ビルドに静的リンク |
+
+---
+
+*Copyright © 2026-2027 sky923 (saeot) · MIT License*

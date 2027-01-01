@@ -45,3 +45,7 @@ Although `saeot` excludes known anti-cheat services and respects `ObRegisterCall
 Report security issues (privilege escalation, ACL/IPC flaws, updater verification) privately via **GitHub Security Advisories** (`Security` → *Report a vulnerability*) with repro steps, version, and architecture.
 
 Report non-security rendering or compatibility bugs via [GitHub Issues](https://github.com/sky923/saeot/issues).
+
+---
+
+*Copyright © 2026-2027 sky923 (saeot) · MIT License*

@@ -89,3 +89,7 @@ flowchart TD
 | **진하게 (Strong / Bold)** | Grayscale | `0.85` | `1.95` | `1.65` / `1.18` | 1080p 100% 진한 가독성 |
 | **라이트 LCD (Light LCD)** | LCD RGB (Light) | `0.45` | `1.80` | `1.38` / `1.10` | RGB 서브픽셀 LCD 패널 |
 | **Windows Native** | Passthrough | - | - | - | 즉시 순정 Windows 우회 |
+
+---
+
+*Copyright © 2026-2027 sky923 (새옷 · saeot) · MIT License*
