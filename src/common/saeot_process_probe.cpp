@@ -1028,17 +1028,38 @@ bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
     return IsCurrentProcessCigChromiumBrowser();
 }
 
+bool IsCigChromiumBrowserContext(
+    bool isSandboxed,
+    bool isGecko,
+    bool isWpf,
+    bool isInteractiveUiUtil,
+    bool hasLibcef,
+    bool isGpuOverlayOrCefUi,
+    bool hasCigBrowserMod) noexcept
+{
+    if (isSandboxed || isGecko || isWpf || isInteractiveUiUtil || hasLibcef || isGpuOverlayOrCefUi) {
+        return false;
+    }
+    return hasCigBrowserMod;
+}
+
 bool IsCurrentProcessCigChromiumBrowser() noexcept {
     // Non-sandboxed Chromium/Edge/Brave/Vivaldi/Opera/Whale/WebView2 browser processes whose
     // web renderers run under Code Integrity Guard (CIG) and read text gamma/contrast via
     // ui/gfx/font_util_win.cc -> IDWriteFactory::CreateRenderingParams().
-    // Single-binary Electron apps (VS Code, Discord, etc.) do NOT ship chrome_elf/msedge_elf
-    // and their renderers ARE hooked by FreeType directly, so exclude them here.
-    // WPF host processes embedding WebView2 and Chromium's out-of-process Windows shell UI dialog
-    // utility (chrome.mojom.UtilWin) are NOT the main CIG browser UI process either!
-    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() ||
-        IsCurrentProcessWpfRuntime() || IsCurrentProcessInteractiveUiChromiumUtility()) {
-        return false;
+    // Single-binary Electron apps (VS Code, Discord, etc.) do NOT ship chrome_elf/msedge_elf,
+    // and Non-CIG CEF apps (libcef.dll: NVIDIA App, Steam, Spotify) statically import chrome_elf.dll
+    // alongside libcef.dll — explicitly exclude libcef.dll and GPU/CEF companion suites so CEF
+    // sandbox font proxies NEVER receive redirected LocalFontFileLoader paths, while keeping real
+    // Chrome/Edge/Brave/Vivaldi/Opera/Whale/WebView2 browsers enabled even if nvspcap64/rtsshooks load!
+    const bool hasLibcef = (GetModuleHandleW(L"libcef.dll") != nullptr);
+    bool isGpuCefUi = IsGpuOverlayOrCefUiProcessName(GetCurrentProcessNameLower());
+    if (!isGpuCefUi) {
+        wchar_t exeBuf[MAX_PATH * 2]{};
+        DWORD len = GetModuleFileNameW(nullptr, exeBuf, _countof(exeBuf));
+        if (len > 0 && len < _countof(exeBuf)) {
+            isGpuCefUi = IsGpuOverlayOrCefUiImagePath(std::wstring(exeBuf, len));
+        }
     }
     static const wchar_t* kCigBrowserMods[] = {
         L"chrome.dll",
@@ -1053,12 +1074,21 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept {
         L"brave.dll",
         L"chromium.dll"
     };
+    bool hasCigMod = false;
     for (const wchar_t* mod : kCigBrowserMods) {
         if (GetModuleHandleW(mod) != nullptr) {
-            return true;
+            hasCigMod = true;
+            break;
         }
     }
-    return false;
+    return IsCigChromiumBrowserContext(
+        IsCurrentProcessSandboxed(),
+        IsGeckoFirefoxRuntime(),
+        IsCurrentProcessWpfRuntime(),
+        IsCurrentProcessInteractiveUiChromiumUtility(),
+        hasLibcef,
+        isGpuCefUi,
+        hasCigMod);
 }
 
 bool IsCurrentProcessSafeFontOnlyUi() noexcept {
@@ -1874,6 +1904,70 @@ bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
     std::wstring cmdLine;
     if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
     return IsNonRenderingChromiumSubprocessCommandLine(cmdLine);
+}
+
+bool IsChromiumRendererSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+    std::wstring lower = ToLowerW(cmdLine);
+    static const wchar_t* kRendererType[] = { L"renderer" };
+    return HasChromiumCmdLineFlagValue(lower, L"--type=", kRendererType, _countof(kRendererType));
+}
+
+bool EvaluateGpuOverlayCefStartupSettled(
+    uint64_t uptimeMs,
+    bool isRendererSubprocess,
+    bool hasVisibleWindow,
+    bool visibleWindowResponsive) noexcept
+{
+    if (isRendererSubprocess) {
+        // Wait past Chromium/CEF sandbox::TargetServices::LowerToken() so QueryProcessKernelSandboxBlock
+        // sees the final mitigation policy and DeferredInitThread never races mid-lockdown.
+        return uptimeMs >= 450ULL;
+    }
+    // Main GPU companion / CEF UI process (e.g. NVIDIA App loads 19 plugins concurrently during t=0..800ms):
+    // wait until initial plugin/CEF bootstrap settles and, if visible, UI thread answers WM_NULL cleanly.
+    if (uptimeMs < 1500ULL) {
+        return false;
+    }
+    if (hasVisibleWindow && !visibleWindowResponsive) {
+        return false;
+    }
+    return true;
+}
+
+bool HasResponsiveVisibleTopLevelWindowForPid(DWORD pid, bool& outHasVisibleWindow) noexcept {
+    outHasVisibleWindow = false;
+    if (pid <= 4) return false;
+    struct Ctx {
+        DWORD targetPid;
+        bool  hasVisible;
+        bool  anyResponsive;
+    } ctx{ pid, false, false };
+
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        DWORD wpid = 0;
+        GetWindowThreadProcessId(hwnd, &wpid);
+        if (wpid != c->targetPid || !IsWindowVisible(hwnd)) return TRUE;
+        if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+        RECT rc{};
+        const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+        if ((GetWindowRect(hwnd, &rc) && (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0) ||
+            (style & WS_CAPTION) != 0)
+        {
+            c->hasVisible = true;
+            DWORD_PTR res = 0;
+            if (SendMessageTimeoutW(hwnd, WM_NULL, 0, 0,
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &res) != 0) {
+                c->anyResponsive = true;
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+
+    outHasVisibleWindow = ctx.hasVisible;
+    return ctx.anyResponsive;
 }
 
 bool IsInteractiveUiComSurrogateCommandLine(const std::wstring& cmdLine) noexcept {

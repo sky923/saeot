@@ -19232,6 +19232,94 @@ static void Test2027CopyrightCoverage() {
     CHECK(cliAndUiOk, "CLI banner/version/status, Settings UI dev card/copy/footer, Setup footer & all 6 Win32 RC files wire 2026-2027 copyright");
 }
 
+// ============================================================================
+// Test 41: NVIDIA App / CEF Hang Prevention & Zero-Regression CIG Browser Guard
+// ============================================================================
+static void TestNvidiaAppAndCefSafeAttachHardening() {
+    printf("\n[Test 41] NVIDIA App / CEF Safe Attach, Lock Ordering & Zero-Regression CIG Browser Guard\n");
+
+    // 1. CIG Chromium classifier: excludes CEF (libcef.dll + chrome_elf.dll) & GPU suites while keeping Chrome/Edge/etc.
+    const bool cigClassifierOk =
+        // Real CIG Chromium browsers (Chrome/Edge/Brave/Vivaldi/Opera/Whale/WebView2) STAY true!
+        IsCigChromiumBrowserContext(false, false, false, false, false, false, true) &&
+        // Non-CIG CEF apps (NVIDIA App, Steam, Spotify, CefViewWing) that statically import chrome_elf.dll -> FALSE!
+        !IsCigChromiumBrowserContext(false, false, false, false, true,  false, true) &&
+        !IsCigChromiumBrowserContext(false, false, false, false, true,  true,  true) &&
+        !IsCigChromiumBrowserContext(false, false, false, false, false, true,  true) &&
+        // Sandboxed / Gecko / WPF / UtilWin / non-CIG -> FALSE
+        !IsCigChromiumBrowserContext(true,  false, false, false, false, false, true) &&
+        !IsCigChromiumBrowserContext(false, true,  false, false, false, false, true) &&
+        !IsCigChromiumBrowserContext(false, false, true,  false, false, false, true) &&
+        !IsCigChromiumBrowserContext(false, false, false, true,  false, false, true) &&
+        !IsCigChromiumBrowserContext(false, false, false, false, false, false, false);
+    CHECK(cigClassifierOk, "IsCigChromiumBrowserContext blocks CEF (libcef.dll + chrome_elf.dll) path hijacking while preserving Chrome/Edge/WebView2");
+
+    // 2. Renderer command-line detection & GPU/CEF startup settling policy
+    const bool settlePolicyOk =
+        IsChromiumRendererSubprocessCommandLine(L"\"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA App.exe\" --type=renderer --lang=en-US") &&
+        !IsChromiumRendererSubprocessCommandLine(L"\"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA App.exe\"") &&
+        !IsChromiumRendererSubprocessCommandLine(L"\"NVIDIA App.exe\" --type=gpu-process") &&
+        !IsChromiumRendererSubprocessCommandLine(L"\"NVIDIA App.exe\" --type=utility") &&
+        // Main NVIDIA App: must wait >= 1500ms AND if visible must answer WM_NULL cleanly
+        !EvaluateGpuOverlayCefStartupSettled(0ULL,    false, false, false) &&
+        !EvaluateGpuOverlayCefStartupSettled(800ULL,  false, true,  true)  &&
+        !EvaluateGpuOverlayCefStartupSettled(1499ULL, false, true,  true)  &&
+        !EvaluateGpuOverlayCefStartupSettled(2000ULL, false, true,  false) && // Visible window hung -> never inject!
+        EvaluateGpuOverlayCefStartupSettled(1500ULL,  false, true,  true)  && // Settled & responsive visible window -> inject!
+        EvaluateGpuOverlayCefStartupSettled(1500ULL,  false, false, false) && // Hidden tray/overlay (NVIDIA Overlay.exe) -> inject!
+        // Renderer subprocess: waits >= 450ms past TargetServices::LowerToken() (no visible window required)
+        !EvaluateGpuOverlayCefStartupSettled(100ULL,  true,  false, false) &&
+        !EvaluateGpuOverlayCefStartupSettled(449ULL,  true,  false, false) &&
+        EvaluateGpuOverlayCefStartupSettled(450ULL,   true,  false, false);
+    CHECK(settlePolicyOk, "GPU/CEF startup settling policy defers main (>=1500ms + WM_NULL responsive) & renderer (>=450ms post-LowerToken)");
+
+    // 3. Pure headless NVIDIA App helpers excluded; interactive NVIDIA App/Overlay UI stays enabled
+    const bool helpersOk =
+        IsHeadlessGpuDriverDaemonName(L"darkmodecheck.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"oawrapper.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvappmcpserver.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvidia app permission.exe") &&
+        IsMandatoryExcludedProcess(L"darkmodecheck.exe") &&
+        IsMandatoryExcludedProcess(L"oawrapper.exe") &&
+        IsMandatoryExcludedProcess(L"nvappmcpserver.exe") &&
+        IsMandatoryExcludedProcess(L"nvidia app permission.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia app.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia overlay.exe");
+    CHECK(helpersOk, "Headless NVIDIA App helpers (DarkModeCheck/OAWrapper/McpServer/Permission) excluded while interactive UI stays enabled");
+
+    // 4. Source contract checks: SafeFontOnly LoadLibraryExW skip, mutex-free WaitForLoaderLockDrain+MH_ApplyQueued, Early APC & ETW defer
+    auto readSrc = [](const wchar_t* relPath) -> std::string {
+        std::wstring dir = GetExecutableDirectory();
+        for (int up = 0; up < 4; ++up) {
+            std::wstring cand = dir + L"\\" + relPath;
+            std::ifstream f(cand, std::ios::binary);
+            if (f.is_open()) {
+                return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash == std::wstring::npos) break;
+            dir.resize(slash);
+        }
+        return {};
+    };
+    const std::string dllmainCpp = readSrc(L"src\\hook\\dllmain.cpp");
+    const std::string procCpp    = readSrc(L"src\\hook\\process_hook.cpp");
+    const std::string injCpp     = readSrc(L"src\\service\\injector.cpp");
+
+    const size_t lazyPos  = dllmainCpp.find("static void TryInstallLazyModuleHooks(");
+    const size_t drainPos = (lazyPos != std::string::npos) ? dllmainCpp.find("WaitForLoaderLockDrain();", lazyPos) : std::string::npos;
+    const size_t applyPos = (drainPos != std::string::npos) ? dllmainCpp.find("MH_ApplyQueued();", drainPos) : std::string::npos;
+
+    const bool wiringOk =
+        lazyPos != std::string::npos && drainPos != std::string::npos && applyPos != std::string::npos &&
+        (applyPos - drainPos) < 256 &&
+        dllmainCpp.find("if (!safeFontOnly && !officeClickToRun && !winShellXamlHost && !cygwinMsysTerm)") != std::string::npos &&
+        procCpp.find("if (IsGpuOverlayOrCefUiProcessName(baseLower) || IsGpuOverlayOrCefUiImagePath(exePath))") != std::string::npos &&
+        injCpp.find("EvaluateGpuOverlayCefStartupSettled(uptimeMs, isRendererSub, hasVisWin, visResponsive)") != std::string::npos &&
+        injCpp.find("} else if (IsGpuOverlayOrCefUiProcessName(nameLower) || IsGpuOverlayOrCefUiImagePath(fullPath))") != std::string::npos;
+    CHECK(wiringOk, "dllmain (lock-free lazy WaitForLoaderLockDrain+MH_ApplyQueued, !safeFontOnly LoadLibraryExW), process_hook (no Early APC) & injector (post-settle) wired");
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19598,6 +19686,7 @@ int main(int argc, char** argv) {
     TestSystemHarmonizedComplementaryPalette();
     TestAuthenticWinUiPreviewAndClickToFocus();
     Test2027CopyrightCoverage();
+    TestNvidiaAppAndCefSafeAttachHardening();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

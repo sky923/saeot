@@ -152,74 +152,85 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         return;
     }
 
-    std::unique_lock<std::mutex> lock(g_lazyHookMutex, std::defer_lock);
-    if (nonBlocking) {
-        if (!lock.try_lock()) {
-            // Another thread is actively installing lazy hooks right now; queue a deferred pass
-            // rather than blocking the caller (prevents any possible AB-BA deadlock with OS locks).
-            QueueDeferredLazyHookWorker();
+    struct ScopedLazyFlagGuard {
+        ScopedLazyFlagGuard() noexcept { SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true); }
+        ~ScopedLazyFlagGuard() noexcept { SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false); }
+    } lazyFlagGuard;
+
+    bool queuedAny = false;
+    {
+        std::unique_lock<std::mutex> lock(g_lazyHookMutex, std::defer_lock);
+        if (nonBlocking) {
+            if (!lock.try_lock()) {
+                // Another thread is actively installing lazy hooks right now; queue a deferred pass
+                // rather than blocking the caller (prevents any possible AB-BA deadlock with OS locks).
+                QueueDeferredLazyHookWorker();
+                return;
+            }
+        } else {
+            lock.lock();
+        }
+
+        if (state.shuttingDown.load(std::memory_order_acquire) || IsHookProcessTerminating()) {
             return;
         }
-    } else {
-        lock.lock();
-    }
 
-    if (state.shuttingDown.load(std::memory_order_acquire)) {
-        return;
-    }
-
-    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true);
-    bool queuedAny = false;
-    if ((!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) ||
-        (!IsThemeSysFontHookInstalled()  && GetModuleHandleW(L"uxtheme.dll"))) {
-        RetainHookedModuleRef(L"usp10.dll");
-        RetainHookedModuleRef(L"uxtheme.dll");
-        InstallGdiHooks();
-        queuedAny = true;
-    }
-    if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
-        (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
-        RetainHookedModuleRef(L"dwrite.dll");
-        RetainHookedModuleRef(L"DWriteCore.dll");
-        InstallDirectWriteHooks();
-        queuedAny = true;
-    }
-    const bool cygwinMsysTerm = IsCurrentProcessCygwinMsysTerminal();
-    if (!IsCurrentProcessSafeFontOnlyUi() &&
-        !IsCurrentProcessOfficeClickToRun() &&
-        !IsCurrentProcessWindowsShellXamlHost() &&
-        !cygwinMsysTerm &&
-        !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
-        RetainHookedModuleRef(L"d2d1.dll");
-        InstallDirect2DHooks();
-        queuedAny = true;
-    }
-    if (!cygwinMsysTerm && !IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
-        RetainHookedModuleRef(L"gdiplus.dll");
-        InstallGdiPlusHooks();
-        queuedAny = true;
-    }
-    if (!IsExternalFreeTypeHookInstalled()) {
-        if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
-            RetainHookedModuleRef(extFtMod);
-            if (InstallExternalFreeTypeHooks()) {
-                queuedAny = true;
+        if ((!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) ||
+            (!IsThemeSysFontHookInstalled()  && GetModuleHandleW(L"uxtheme.dll"))) {
+            RetainHookedModuleRef(L"usp10.dll");
+            RetainHookedModuleRef(L"uxtheme.dll");
+            InstallGdiHooks();
+            queuedAny = true;
+        }
+        if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
+            (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
+            RetainHookedModuleRef(L"dwrite.dll");
+            RetainHookedModuleRef(L"DWriteCore.dll");
+            InstallDirectWriteHooks();
+            queuedAny = true;
+        }
+        const bool cygwinMsysTerm = IsCurrentProcessCygwinMsysTerminal();
+        if (!IsCurrentProcessSafeFontOnlyUi() &&
+            !IsCurrentProcessOfficeClickToRun() &&
+            !IsCurrentProcessWindowsShellXamlHost() &&
+            !cygwinMsysTerm &&
+            !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+            RetainHookedModuleRef(L"d2d1.dll");
+            InstallDirect2DHooks();
+            queuedAny = true;
+        }
+        if (!cygwinMsysTerm && !IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
+            RetainHookedModuleRef(L"gdiplus.dll");
+            InstallGdiPlusHooks();
+            queuedAny = true;
+        }
+        if (!IsExternalFreeTypeHookInstalled()) {
+            if (const wchar_t* extFtMod = FindLoadedExternalFreeTypeModuleName()) {
+                RetainHookedModuleRef(extFtMod);
+                if (InstallExternalFreeTypeHooks()) {
+                    queuedAny = true;
+                }
             }
         }
+        InvalidateRuntimeEngineCache();
+    } // Strictly release g_lazyHookMutex BEFORE WaitForLoaderLockDrain() & MH_ApplyQueued() (SuspendThread)!
+
+    if (queuedAny && !IsHookProcessTerminating() && !state.shuttingDown.load(std::memory_order_acquire)) {
+        WaitForLoaderLockDrain();
+        if (!IsHookProcessTerminating() && !state.shuttingDown.load(std::memory_order_acquire)) {
+            MH_ApplyQueued();
+        }
     }
-    if (queuedAny) {
-        MH_ApplyQueued();
-    }
-    if (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded()) {
+    if (!IsHookProcessTerminating() && !state.shuttingDown.load(std::memory_order_acquire) &&
+        !IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded()) {
         InstallChromiumRenderTextPuaHook();
     }
-    InvalidateRuntimeEngineCache();
-    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false);
 
     // When DirectWrite / Direct2D / GDI+ / Uniscribe hooks attach lazily AFTER startup
     // (e.g. Office Click-to-Run delay-loading dwrite.dll/d2d1.dll), flush stale pre-hook
     // glyph caches so visible windows repaint immediately with FreeType rendering!
-    if (queuedAny && !state.isStandaloneMode.load(std::memory_order_acquire)) {
+    if (queuedAny && !IsHookProcessTerminating() && !state.shuttingDown.load(std::memory_order_acquire) &&
+        !state.isStandaloneMode.load(std::memory_order_acquire)) {
         RefreshCurrentProcessFontCachesIfNeeded();
     }
 }
@@ -690,9 +701,10 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     bool wtOk  = isWindowsTerm ? InstallWindowsTerminalNfdInputHook() : false;
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus.
-    // Skip in Office Click-to-Run / App-V, Cygwin/MSYS2 terminals (mintty.exe), and Windows 11 XAML Settings/Shell hosts;
+    // Skip in Safe Font-Only GPU/CEF suites (NVIDIA App loads 19+ plugins concurrently during startup),
+    // Office Click-to-Run / App-V, Cygwin/MSYS2 terminals (mintty.exe), and Windows 11 XAML Settings/Shell hosts;
     // ntdll!LdrRegisterDllNotification catches every delay-loaded DLL outside LdrpLoaderLock with zero contention!
-    if (!officeClickToRun && !winShellXamlHost && !cygwinMsysTerm) {
+    if (!safeFontOnly && !officeClickToRun && !winShellXamlHost && !cygwinMsysTerm) {
         HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
         if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
         if (hKernelBase) {
@@ -1057,8 +1069,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 // Boost init thread priority so batched hook installation finishes (~2-4ms)
                 // immediately on attach. In Office Click-to-Run we attach strictly post-visible
                 // after WM_NULL idle, so ABOVE_NORMAL snaps fonts on the very next frame cleanly.
-                SetThreadPriority(hThread, saeot::IsOfficeClickToRunAppProcessName(proc)
-                    ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_HIGHEST);
+                SetThreadPriority(hThread,
+                    (saeot::IsOfficeClickToRunAppProcessName(proc) || saeot::IsGpuOverlayOrCefUiProcessName(proc))
+                        ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_HIGHEST);
                 CloseHandle(hThread);
             }
             break;
