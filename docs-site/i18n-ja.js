@@ -8,7 +8,7 @@
     "nav.diagnostics": "互換性・診断",
     "nav.faq": "FAQ",
     "nav.terms": "利用規約",
-    "footer.copy": "saeot · MIT License · Portions © 2024 The FreeType Project",
+    "footer.copy": "© 2026-2027 sky923 · saeot · MIT License · Portions © 2024 The FreeType Project",
 
     // Home
     "home.title": "色のにじみのない鮮明な文字と<br /><span class=\"hero-accent\">フルカラー絵文字・全体フォント置換</span>",
@@ -350,7 +350,7 @@
     "terms.beta.5.b": "ベータ版の導入・利用または <code>beta</code> チャネル切替をもって上記規約に<strong>同意したものとみなされます</strong>。同意しない場合は正式版へ戻すか <code>saeot_cli uninstall</code> で削除してください。",
     "terms.lic.eyebrow": "OPEN SOURCE LICENSES",
     "terms.lic.title": "ライセンスとサードパーティ表記",
-    "terms.lic.1": "<strong>saeot &amp; ARM64 インラインフック:</strong> MIT License",
+    "terms.lic.1": "<strong>saeot &amp; ARM64 インラインフック:</strong> Copyright © 2026-2027 sky923 · MIT License",
     "terms.lic.2": "<strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
     "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License",
 

@@ -935,8 +935,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     // Developer & Development Info Card (General & Terms page)
     m["gui.gen.dev.title"]        = L"開發者與開發資訊";
     m["gui.gen.dev.subtitle"]     = L"saeot (새옷) 專案的開發者、開源儲存庫及核心技術架構資訊。";
-    m["gui.gen.dev.lbl_author"]   = L"開發者";
-    m["gui.gen.dev.lbl_license"]  = L"授權條款";
+    m["gui.gen.dev.lbl_author"]    = L"開發者";
+    m["gui.gen.dev.lbl_copyright"] = L"版權";
+    m["gui.gen.dev.lbl_license"]   = L"授權條款";
     m["gui.gen.dev.lbl_repo"]     = L"GitHub 儲存庫";
     m["gui.gen.dev.lbl_website"]  = L"官方網站";
     m["gui.gen.dev.lbl_build"]    = L"建置資訊";

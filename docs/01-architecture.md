@@ -114,3 +114,7 @@ sequenceDiagram
 | **OS 파일 무수정** | 파일 패치 0바이트, 메모리 API 후킹만 수행 | `enabled = 0` 시 0.001초 내 순정 복귀 |
 | **제로카피 & 이벤트 기반** | `PAGE_READONLY` 매핑 공유 + `SetWinEventHook(OUTOFCONTEXT)` + `MsgWaitForMultipleObjects` | 사설 RAM 90%+ 절감, 유휴 CPU `0.00%` |
 | **무암시 TLS & `LastError` 보존** | 훅 DLL 내 `thread_local`/지역 `static` 배제, `TlsAlloc` + `LastErrorGuard` | 조기 주입 `gs:[0x58]` 크래시 및 `LastError` 변질 차단 |
+
+---
+
+*Copyright © 2026-2027 sky923 (새옷 · saeot) · MIT License*

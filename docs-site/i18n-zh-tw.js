@@ -8,7 +8,7 @@
     "nav.diagnostics": "相容性 · 診斷",
     "nav.faq": "常見問題",
     "nav.terms": "使用者條款",
-    "footer.copy": "saeot · MIT License · Portions © 2024 The FreeType Project",
+    "footer.copy": "© 2026-2027 sky923 · saeot · MIT License · Portions © 2024 The FreeType Project",
 
     // Home
     "home.title": "無色邊的清晰純灰階字型與<br /><span class=\"hero-accent\">全彩表情符號 · 全域字型替換</span>",
@@ -350,7 +350,7 @@
     "terms.beta.5.b": "安裝、執行測試版或切換至 <code>beta</code> 頻道即視為<strong>默示同意</strong>上述條款；若不同意，請切回正式版或執行 <code>saeot_cli uninstall</code> 移除。",
     "terms.lic.eyebrow": "開源授權條款",
     "terms.lic.title": "授權與第三方元件聲明",
-    "terms.lic.1": "<strong>saeot &amp; ARM64 內嵌掛鉤：</strong>MIT License",
+    "terms.lic.1": "<strong>saeot &amp; ARM64 內嵌掛鉤：</strong>Copyright © 2026-2027 sky923 · MIT License",
     "terms.lic.2": "<strong>FreeType 2.13.3：</strong>The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
     "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64：</strong>BSD 2-Clause License",
 

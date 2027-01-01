@@ -936,8 +936,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     // Developer & Development Info Card (General & Terms page)
     m["gui.gen.dev.title"]        = L"開発者・開発情報";
     m["gui.gen.dev.subtitle"]     = L"saeot (새옷) プロジェクトの開発者、オープンソースリポジトリ、および主要技術スタック情報です。";
-    m["gui.gen.dev.lbl_author"]   = L"開発者";
-    m["gui.gen.dev.lbl_license"]  = L"ライセンス";
+    m["gui.gen.dev.lbl_author"]    = L"開発者";
+    m["gui.gen.dev.lbl_copyright"] = L"著作権";
+    m["gui.gen.dev.lbl_license"]   = L"ライセンス";
     m["gui.gen.dev.lbl_repo"]     = L"GitHub リポジトリ";
     m["gui.gen.dev.lbl_website"]  = L"公式サイト";
     m["gui.gen.dev.lbl_build"]    = L"ビルド情報";

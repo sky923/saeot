@@ -1004,8 +1004,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     // Developer & Development Info Card (General & Terms page)
     m["gui.gen.dev.title"]        = L"개발자 · 개발 정보";
     m["gui.gen.dev.subtitle"]     = L"새옷(saeot) 프로젝트의 개발자, 오픈소스 저장소 및 핵심 기술 스택 정보입니다.";
-    m["gui.gen.dev.lbl_author"]   = L"개발자";
-    m["gui.gen.dev.lbl_license"]  = L"라이선스";
+    m["gui.gen.dev.lbl_author"]    = L"개발자";
+    m["gui.gen.dev.lbl_copyright"] = L"저작권";
+    m["gui.gen.dev.lbl_license"]   = L"라이선스";
     m["gui.gen.dev.lbl_repo"]     = L"GitHub 저장소";
     m["gui.gen.dev.lbl_website"]  = L"공식 홈페이지";
     m["gui.gen.dev.lbl_build"]    = L"빌드 정보";
@@ -2210,8 +2211,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     // Developer & Development Info Card (General & Terms page)
     m["gui.gen.dev.title"]        = L"Developer & Development Info";
     m["gui.gen.dev.subtitle"]     = L"Author, open-source repository, and core engineering stack behind saeot.";
-    m["gui.gen.dev.lbl_author"]   = L"Developer";
-    m["gui.gen.dev.lbl_license"]  = L"License";
+    m["gui.gen.dev.lbl_author"]    = L"Developer";
+    m["gui.gen.dev.lbl_copyright"] = L"Copyright";
+    m["gui.gen.dev.lbl_license"]   = L"License";
     m["gui.gen.dev.lbl_repo"]     = L"GitHub Repository";
     m["gui.gen.dev.lbl_website"]  = L"Official Website";
     m["gui.gen.dev.lbl_build"]    = L"Build Info";

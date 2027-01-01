@@ -26,6 +26,9 @@ constexpr int     kAppVersionPatch       = SAEOT_VER_PATCH;
 constexpr wchar_t kAppVersionW[]         = SAEOT_FULL_VERSION_W;
 constexpr wchar_t kAppBuildChannelW[]    = SAEOT_BUILD_CHANNEL_W;
 constexpr bool    kAppIsBetaBuild        = (SAEOT_IS_BETA_BUILD != 0);
+constexpr char    kAppCopyrightA[]       = SAEOT_COPYRIGHT_A;
+constexpr wchar_t kAppCopyrightW[]       = SAEOT_COPYRIGHT_W;
+constexpr wchar_t kAppCopyrightDisplayW[] = SAEOT_COPYRIGHT_DISP_W;
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)

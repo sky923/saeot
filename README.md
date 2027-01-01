@@ -88,7 +88,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.17.2-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.18.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
@@ -174,6 +174,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | Component | License | Notes |
 |---|---|---|
-| **saeot & ARM64 Inline Hooks** | [MIT License](LICENSE) | Original code, 0 external runtime DLLs |
+| **saeot & ARM64 Inline Hooks** | [MIT License](LICENSE) | Copyright © 2026-2027 sky923 · Original code, 0 external runtime DLLs |
 | **FreeType 2.13.3** | The FreeType Project License (FTL) | Portions © 2024 The FreeType Project — [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) |
 | **MinHook v1.3.4 & HDE 32/64** | BSD 2-Clause License | Statically linked in x86/x64 builds |
+
+---
+
+*Copyright © 2026-2027 sky923 (saeot) · MIT License*

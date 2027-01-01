@@ -8,7 +8,7 @@
     "nav.diagnostics": "兼容性 · 诊断",
     "nav.faq": "常见问题",
     "nav.terms": "用户条款",
-    "footer.copy": "saeot · MIT License · Portions © 2024 The FreeType Project",
+    "footer.copy": "© 2026-2027 sky923 · saeot · MIT License · Portions © 2024 The FreeType Project",
 
     // Home
     "home.title": "无彩边纯灰度字体渲染<br /><span class=\"hero-accent\">全彩 Emoji · 全局字体替换</span>",
@@ -350,7 +350,7 @@
     "terms.beta.5.b": "使用测试版或切换至 <code>beta</code> 通道即视为<strong>默认同意</strong>以上条款；如不同意，请切回正式版或执行 <code>saeot_cli uninstall</code> 卸载。",
     "terms.lic.eyebrow": "开源许可证",
     "terms.lic.title": "许可证与第三方声明",
-    "terms.lic.1": "<strong>saeot &amp; ARM64 内联钩子：</strong>MIT License",
+    "terms.lic.1": "<strong>saeot &amp; ARM64 内联钩子：</strong>Copyright © 2026-2027 sky923 · MIT License",
     "terms.lic.2": "<strong>FreeType 2.13.3：</strong>The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
     "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64：</strong>BSD 2-Clause License",
 

@@ -43,6 +43,14 @@
 #define SAEOT_RC_FILEVERSION_STR SAEOT_PP_STR_A(SAEOT_VER_QUAD_TOK)
 #define SAEOT_RC_PRODUCTVER_STR  SAEOT_PP_STR_A(SAEOT_VER_FULL_TOK)
 
+// Copyright metadata (single source of truth across RC, CLI, and UI)
+#define SAEOT_COPYRIGHT_YEAR_A   "2026-2027"
+#define SAEOT_COPYRIGHT_YEAR_W   L"2026-2027"
+#define SAEOT_COPYRIGHT_A        "Copyright (c) 2026-2027 sky923 (saeot)"
+#define SAEOT_COPYRIGHT_W        L"Copyright (c) 2026-2027 sky923 (saeot)"
+#define SAEOT_COPYRIGHT_DISP_W   L"Copyright \x00A9 2026-2027 sky923 (saeot)"
+#define SAEOT_RC_COPYRIGHT_STR   SAEOT_COPYRIGHT_A
+
 // C / C++ version string constants
 #ifndef SAEOT_FULL_VERSION_A
 #define SAEOT_FULL_VERSION_A     SAEOT_PP_STR_A(SAEOT_VER_FULL_TOK)

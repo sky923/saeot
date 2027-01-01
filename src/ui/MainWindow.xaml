@@ -4578,6 +4578,12 @@
                                                 </local:WrapPanel>
                                             </StackPanel>
                                             <StackPanel Spacing="2">
+                                                <TextBlock x:Name="LblGenDevCopyrightKey" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                                <TextBlock x:Name="LblGenDevCopyrightVal" Text="Copyright © 2026-2027 sky923 (saeot)"
+                                                           FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                            </StackPanel>
+                                            <StackPanel Spacing="2">
                                                 <TextBlock x:Name="LblGenDevLicenseKey" FontSize="11" FontWeight="SemiBold"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
                                                 <TextBlock x:Name="LblGenDevLicenseVal" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
@@ -4683,6 +4689,13 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+
+                        <!-- Subtle Copyright Footer -->
+                        <TextBlock x:Name="LblGenFooterCopyright"
+                                   Text="Copyright © 2026-2027 sky923 (saeot) · MIT License · Portions © 2024 The FreeType Project"
+                                   FontSize="11.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,4"
+                                   IsTextSelectionEnabled="True" />
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>

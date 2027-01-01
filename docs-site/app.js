@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.17.2";
+  const FALLBACK_TAG = "v2.18.0";
   const CACHE_KEY = "saeot_gh_cache_v32";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -15,7 +15,7 @@
       "nav.diagnostics": "호환성 · 진단",
       "nav.faq": "FAQ",
       "nav.terms": "사용자 약관",
-      "footer.copy": "새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project",
+      "footer.copy": "© 2026-2027 sky923 · 새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project",
 
       // Home
       "home.title": "색 번짐 없는 선명한 글꼴과<br /><span class=\"hero-accent\">풀컬러 이모지 · 전역 폰트 교체</span>",
@@ -357,7 +357,7 @@
       "terms.beta.5.b": "베타 설치·실행 또는 <code>beta</code> 채널 전환 시 위 약관에 <strong>암묵적 동의</strong>한 것으로 간주됩니다. 동의하지 않으면 정식 버전으로 전환하거나 <code>saeot_cli uninstall</code>로 제거하세요.",
       "terms.lic.eyebrow": "OPEN SOURCE LICENSES",
       "terms.lic.title": "라이선스 및 서드파티 고지",
-      "terms.lic.1": "<strong>새옷(saeot) &amp; ARM64 인라인 훅:</strong> MIT License",
+      "terms.lic.1": "<strong>새옷(saeot) &amp; ARM64 인라인 훅:</strong> Copyright © 2026-2027 sky923 · MIT License",
       "terms.lic.2": "<strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
       "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License",
 
@@ -417,7 +417,7 @@
       "nav.diagnostics": "Diagnostics",
       "nav.faq": "FAQ",
       "nav.terms": "Terms",
-      "footer.copy": "saeot · MIT License · Portions © 2024 The FreeType Project",
+      "footer.copy": "© 2026-2027 sky923 · saeot · MIT License · Portions © 2024 The FreeType Project",
 
       // Home
       "home.title": "Fringe-Free Grayscale Typography,<br /><span class=\"hero-accent\">Color Emoji &amp; Font Substitution</span>",
@@ -759,7 +759,7 @@
       "terms.beta.5.b": "Using Beta or switching to the <code>beta</code> channel implies acceptance of these terms; otherwise switch back to Release or uninstall via <code>saeot_cli uninstall</code>.",
       "terms.lic.eyebrow": "OPEN SOURCE LICENSES",
       "terms.lic.title": "Licenses &amp; Third-Party Notices",
-      "terms.lic.1": "<strong>saeot &amp; ARM64 Inline Hook:</strong> MIT License",
+      "terms.lic.1": "<strong>saeot &amp; ARM64 Inline Hook:</strong> Copyright © 2026-2027 sky923 · MIT License",
       "terms.lic.2": "<strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
       "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License",
 
