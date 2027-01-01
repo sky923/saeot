@@ -3625,7 +3625,7 @@
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <Ellipse x:Name="HeroStatusDot" Grid.Column="0" Width="10" Height="10"
-                                                             Fill="#10B981" VerticalAlignment="Center" />
+                                                             Fill="{ThemeResource SaeotBrandBrush}" VerticalAlignment="Center" />
                                                     <TextBlock x:Name="HeroStatusTitle" Grid.Column="1" Text="새옷 동작 중"
                                                                FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
                                                                Foreground="{ThemeResource SaeotBrandTitle}" />
@@ -3976,11 +3976,11 @@
                                                 </Border>
                                                 <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#3B82F6" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfMemPrimary" Width="8" Height="8" Fill="#3B82F6" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfMemLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfMemSecondary" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfMemLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <TextBlock x:Name="LblPerfMemWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
@@ -4027,11 +4027,11 @@
                                                 </Border>
                                                 <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#F59E0B" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfIoPrimary" Width="8" Height="8" Fill="#F59E0B" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfIoLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#8B5CF6" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfIoSecondary" Width="8" Height="8" Fill="#8B5CF6" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfIoLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <TextBlock x:Name="LblPerfIoWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
@@ -4058,11 +4058,11 @@
                                                 <StackPanel x:Name="BodyPerfCpuGpuChart" Spacing="8">
                                                 <local:WrapPanel HorizontalSpacing="20" VerticalSpacing="4">
                                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                        <Ellipse Width="9" Height="9" Fill="#0EA5E9" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfCpuTop" Width="9" Height="9" Fill="#0EA5E9" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfCpuPrimary" FontSize="19" FontWeight="SemiBold" FontFamily="Consolas" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                        <Ellipse Width="9" Height="9" Fill="#F43F5E" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfGpuTop" Width="9" Height="9" Fill="#F43F5E" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfGpuPrimary" FontSize="19" FontWeight="SemiBold" FontFamily="Consolas" />
                                                     </StackPanel>
                                                 </local:WrapPanel>
@@ -4081,11 +4081,11 @@
                                                 </Border>
                                                 <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#0EA5E9" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfCpuPrimary" Width="8" Height="8" Fill="#0EA5E9" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfCpuLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="#F43F5E" VerticalAlignment="Center" />
+                                                        <Ellipse x:Name="DotPerfGpuSecondary" Width="8" Height="8" Fill="#F43F5E" VerticalAlignment="Center" />
                                                         <TextBlock x:Name="LblPerfGpuLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                     <TextBlock x:Name="LblPerfCpuGpuWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />

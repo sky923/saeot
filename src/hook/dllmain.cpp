@@ -310,7 +310,7 @@ static VOID CALLBACK OnLdrDllNotification(
     // Office Click-to-Run / Safe Font-Only processes where Direct2D hooks are intentionally skipped.
     bool needLazyHook = false;
     if (isChromiumBrowserDll) {
-        needLazyHook = !IsChromiumRenderTextPuaHookInstalled();
+        needLazyHook = !IsCurrentProcessInteractiveUiChromiumUtility() && !IsChromiumRenderTextPuaHookInstalled();
     } else if (eqI(L"dwrite.dll")) {
         needLazyHook = !IsDirectWriteHookInstalled();
     } else if (eqI(L"dwritecore.dll")) {
@@ -558,10 +558,11 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // Skipping Direct2D DXGI runtime hooks, inline LoadLibraryExW (relying cleanly on LdrRegisterDllNotification),
     // CreateProcess APC, and Win32 Titlebar overlays eliminates Display Settings / SettingsHandlers_Display.dll
     // hangs across dual/triple/quad+ mixed-DPI monitors while keeping macOS DirectWrite/GDI/GDI+ rendering 100% active!
-    const bool winShellXamlHost = !standaloneMode && IsCurrentProcessWindowsShellXamlHost();
-    const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
-    const bool cygwinMsysTerm   = !standaloneMode && IsCurrentProcessCygwinMsysTerminal();
-    const bool isWindowsTerm    = !standaloneMode && IsWindowsTerminalProcessName(procName);
+    const bool winShellXamlHost  = !standaloneMode && IsCurrentProcessWindowsShellXamlHost();
+    const bool officeClickToRun  = !standaloneMode && IsCurrentProcessOfficeClickToRun();
+    const bool cygwinMsysTerm    = !standaloneMode && IsCurrentProcessCygwinMsysTerminal();
+    const bool isWindowsTerm     = !standaloneMode && IsWindowsTerminalProcessName(procName);
+    const bool chromiumUiUtility = !standaloneMode && IsCurrentProcessInteractiveUiChromiumUtility();
 
     // Ultra-lightweight Console-Only Mode for interactive PowerShell sessions (`powershell.exe` & `pwsh.exe`):
     // Skips FreeType engine and all GDI/DirectWrite/D2D/GDI+/Titlebar/TSF/Process/LoadLibraryExW
@@ -685,7 +686,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     bool ftOk  = InstallExternalFreeTypeHooks();
     bool tbOk  = (safeFontOnly || officeClickToRun || winShellXamlHost) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
-    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun || winShellXamlHost || cygwinMsysTerm) ? false : InstallProcessHooks(userExclusions);
+    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun || winShellXamlHost || cygwinMsysTerm || chromiumUiUtility) ? false : InstallProcessHooks(userExclusions);
     bool wtOk  = isWindowsTerm ? InstallWindowsTerminalNfdInputHook() : false;
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus.
@@ -737,7 +738,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", msysTerm=" + (cygwinMsysTerm ? L"1" : L"0") +
                         L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0") +
                         L", winShellXaml=" + (winShellXamlHost ? L"1" : L"0") +
-                        L", officeC2r=" + (officeClickToRun ? L"1" : L"0");
+                        L", officeC2r=" + (officeClickToRun ? L"1" : L"0") +
+                        L", chromiumUiUtil=" + (chromiumUiUtility ? L"1" : L"0");
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
     }
 
@@ -758,7 +760,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     if (AnyLazyFontModuleNeedsHook()) {
         TryInstallLazyModuleHooks(/*nonBlocking=*/false);
     }
-    if (!standaloneMode) {
+    if (!standaloneMode && !chromiumUiUtility) {
         InstallChromiumRenderTextPuaHook();
     }
 

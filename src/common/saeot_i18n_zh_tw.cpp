@@ -526,6 +526,8 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.cycle.cross_tier_warn"]      = L"已封鎖循環衝突：指定的「%s」與其他取代設定構成循環 (%s)。為避免無窮迴圈，渲染時將略過此設定並改以系統預設字型渲染。";
     m["gui.fontsub.cycle.source_blocked_hint"]  = L"循環取代起點字型 — 渲染時不執行取代，直接以系統預設字型渲染。";
     m["gui.fontsub.cycle.slot_blocked_hint"]    = L"偵測到循環取代 — 渲染時將略過此目標字型並改以系統預設字型渲染。";
+    m["gui.fontsub.gasp.missing_warn"]          = L"缺少 GDI 平滑 (gasp) 表：此字型未包含 gasp 表。已套用 saeot 的應用程式可正常平滑渲染，但在排除清單、沙盒等未掛鉤的 GDI 視窗中，文字可能會呈現鋸齒狀 (1 位元單色)。";
+    m["gui.fontsub.gasp.no_ui_gray_warn"]       = L"UI 字級未啟用 GDI 灰階平滑 (gasp)：此字型在常見 UI 字級 (9–17px) 停用了 GDI 灰階抗鋸齒。已套用 saeot 的應用程式可正常平滑渲染，但在排除清單、沙盒等未掛鉤的 GDI 視窗中，文字可能會呈現鋸齒狀 (1 位元單色)。";
     m["gui.fontsub.common.title"]        = L"通用樣式代表字型 (第 3 順位)";
     m["gui.fontsub.common.desc"]         = L"比照網頁瀏覽器設定，為無襯線 (Sans-serif)、襯線 (Serif) 與等寬 (Fixed-width) 指定系統級代表字型。留空或未登錄的字型將依循系統預設值。";
     m["gui.fontsub.common.enable"]       = L"啟用通用樣式字型取代";

@@ -10,6 +10,7 @@
 #include "../common/saeot_nfd.h"
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_system_icons.h"
+#include "../common/saeot_theme_palette.h"
 #include "../setup/setup_core.h"
 
 #include <commdlg.h>
@@ -48,6 +49,14 @@ inline hstring W2H(const std::wstring& s) {
 
 inline SolidColorBrush MakeBrush(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     return SolidColorBrush(Color{ a, r, g, b });
+}
+
+inline Color ToUiColor(ThemeRgb c, uint8_t a = 255) noexcept {
+    return Color{ a, c.r, c.g, c.b };
+}
+
+inline SolidColorBrush MakeBrushRgb(ThemeRgb c, uint8_t a = 255) {
+    return SolidColorBrush(Color{ a, c.r, c.g, c.b });
 }
 
 inline Color QueryWindowsSystemAccentColor() {
@@ -270,31 +279,47 @@ struct ToneBrushes {
     SolidColorBrush dot;
 };
 
+struct CachedSystemThemePalettes {
+    bool              valid = false;
+    uint32_t          accentKey = 0;
+    SaeotThemePalette darkPal{};
+    SaeotThemePalette lightPal{};
+};
+
+CachedSystemThemePalettes g_cachedThemePalettes{};
+
+const SaeotThemePalette& GetCurrentThemePalette(bool dark, bool forceRefresh = false) {
+    if (forceRefresh || !g_cachedThemePalettes.valid) {
+        const Color accent = QueryWindowsSystemAccentColor();
+        const uint32_t key = (static_cast<uint32_t>(accent.R) << 16) |
+                             (static_cast<uint32_t>(accent.G) << 8)  |
+                             static_cast<uint32_t>(accent.B);
+        if (!g_cachedThemePalettes.valid || g_cachedThemePalettes.accentKey != key) {
+            const ThemeRgb rgb{ accent.R, accent.G, accent.B };
+            g_cachedThemePalettes.darkPal   = ComputeHarmonizedThemePalette(rgb, true);
+            g_cachedThemePalettes.lightPal  = ComputeHarmonizedThemePalette(rgb, false);
+            g_cachedThemePalettes.accentKey = key;
+            g_cachedThemePalettes.valid     = true;
+        }
+    }
+    return dark ? g_cachedThemePalettes.darkPal : g_cachedThemePalettes.lightPal;
+}
+
 ToneBrushes GetToneBrushes(const wchar_t* tone, bool dark) {
-    if (wcscmp(tone, L"Emerald") == 0) {
-        return dark
-            ? ToneBrushes{ MakeBrush(17, 42, 34),  MakeBrush(31, 89, 71),  MakeBrush(110, 231, 183), MakeBrush(16, 185, 129) }
-            : ToneBrushes{ MakeBrush(236, 253, 245), MakeBrush(167, 243, 208), MakeBrush(6, 95, 70), MakeBrush(16, 185, 129) };
+    const auto& pal = GetCurrentThemePalette(dark);
+    const ThemeToneColors* t = &pal.slate;
+    if (tone) {
+        if (wcscmp(tone, L"Emerald") == 0)    t = &pal.active;
+        else if (wcscmp(tone, L"Amber") == 0) t = &pal.warn;
+        else if (wcscmp(tone, L"Red") == 0)   t = &pal.danger;
+        else if (wcscmp(tone, L"Blue") == 0)  t = &pal.info;
     }
-    if (wcscmp(tone, L"Amber") == 0) {
-        return dark
-            ? ToneBrushes{ MakeBrush(46, 35, 18),  MakeBrush(110, 78, 27), MakeBrush(252, 211, 77),  MakeBrush(245, 158, 11) }
-            : ToneBrushes{ MakeBrush(255, 251, 235), MakeBrush(253, 230, 138), MakeBrush(146, 64, 14), MakeBrush(245, 158, 11) };
-    }
-    if (wcscmp(tone, L"Red") == 0) {
-        return dark
-            ? ToneBrushes{ MakeBrush(46, 22, 24),  MakeBrush(110, 40, 46), MakeBrush(252, 165, 165), MakeBrush(239, 68, 68) }
-            : ToneBrushes{ MakeBrush(254, 242, 242), MakeBrush(254, 202, 202), MakeBrush(153, 27, 27), MakeBrush(239, 68, 68) };
-    }
-    if (wcscmp(tone, L"Blue") == 0) {
-        return dark
-            ? ToneBrushes{ MakeBrush(20, 34, 56),  MakeBrush(39, 71, 117), MakeBrush(147, 197, 253), MakeBrush(59, 130, 246) }
-            : ToneBrushes{ MakeBrush(239, 246, 255), MakeBrush(191, 219, 254), MakeBrush(30, 64, 175), MakeBrush(59, 130, 246) };
-    }
-    // Slate / Neutral
-    return dark
-        ? ToneBrushes{ MakeBrush(38, 40, 46),  MakeBrush(66, 71, 82),  MakeBrush(226, 232, 240), MakeBrush(148, 163, 184) }
-        : ToneBrushes{ MakeBrush(248, 250, 252), MakeBrush(203, 213, 225), MakeBrush(51, 65, 85), MakeBrush(100, 116, 139) };
+    return ToneBrushes{
+        MakeBrushRgb(t->bg),
+        MakeBrushRgb(t->border),
+        MakeBrushRgb(t->title),
+        MakeBrushRgb(t->dot)
+    };
 }
 
 static void ConstrainElementPopupsToRootBounds(DependencyObject const& root) {
@@ -817,16 +842,17 @@ void MainWindow::RefreshTitleBarToggleSwitch() {
         thumb.Visibility(Visibility::Visible);
         btn.IsEnabled(true);
 
+        const auto& pal = GetCurrentThemePalette(dark);
         if (st == kVisualActive) {
-            // Vibrant borderless Direct2D emerald ON track, thumb docked right, crisp vector checkmark on left
-            track.Fill(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+            // Eye-comfortable system-complementary ON track, thumb docked right, crisp vector checkmark on left
+            track.Fill(MakeBrushRgb(pal.active.toggleTrack));
             thumb.HorizontalAlignment(HorizontalAlignment::Right);
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Visible);
             if (TitleToggleOffRing()) TitleToggleOffRing().Visibility(Visibility::Collapsed);
             tipText = i18n::Tr("gui.toggle.switch_active_tip");
         } else if (st == kVisualInactive) {
-            // Clean borderless slate OFF track, thumb docked left, subtle ring indicator on right
-            track.Fill(dark ? MakeBrush(71, 85, 105) : MakeBrush(148, 163, 184));
+            // Clean system-harmonized neutral OFF track, thumb docked left, subtle ring indicator on right
+            track.Fill(MakeBrushRgb(pal.slate.toggleTrack));
             thumb.HorizontalAlignment(HorizontalAlignment::Left);
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
             if (TitleToggleOffRing()) {
@@ -835,8 +861,8 @@ void MainWindow::RefreshTitleBarToggleSwitch() {
             }
             tipText = i18n::Tr("gui.toggle.switch_paused_tip");
         } else {
-            // Engine stopped: borderless amber OFF track, thumb docked left
-            track.Fill(dark ? MakeBrush(180, 83, 9) : MakeBrush(217, 119, 6));
+            // Engine stopped: calm warm-amber OFF track, thumb docked left
+            track.Fill(MakeBrushRgb(pal.warn.toggleTrack));
             thumb.HorizontalAlignment(HorizontalAlignment::Left);
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
             if (TitleToggleOffRing()) {
@@ -2540,6 +2566,8 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
 
     RefreshHeroAndBadges();
+    RefreshTitleBarToggleSwitch();
+    UpdateFontSubRebootBanner();
     {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", isDark);
         if (RenderingRestartNotice() && LblRenderingRestartNotice()) {
@@ -2635,6 +2663,56 @@ void MainWindow::ApplyTheme(bool isDark) {
 
 void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
     const Color accent = QueryWindowsSystemAccentColor();
+    // Refresh cached OKLCH harmonized complementary palettes for both Dark & Light modes
+    const auto& activePal = GetCurrentThemePalette(isDark, /*forceRefresh=*/true);
+    const auto& darkPal   = GetCurrentThemePalette(true);
+    const auto& lightPal  = GetCurrentThemePalette(false);
+
+    // Live-update App.xaml ThemeDictionary brushes so every {ThemeResource Saeot*} element
+    // stays harmonized with the Windows System Accent Color and its calm complementary status tones.
+    try {
+        auto themeDicts = Application::Current().Resources().ThemeDictionaries();
+        auto syncThemeDict = [&](const wchar_t* themeKey, const SaeotThemePalette& p) {
+            if (auto dict = themeDicts.TryLookup(box_value(themeKey)).try_as<ResourceDictionary>()) {
+                auto setResColor = [&](const wchar_t* resKey, ThemeRgb c) {
+                    if (auto br = dict.TryLookup(box_value(resKey)).try_as<SolidColorBrush>()) {
+                        br.Color(ToUiColor(c));
+                    }
+                };
+                setResColor(L"SaeotCardBackground",   p.surface.cardBg);
+                setResColor(L"SaeotCardBorder",       p.surface.cardBorder);
+                setResColor(L"SaeotSubtleSurface",    p.surface.subtleSurface);
+                setResColor(L"SaeotTabStripBg",       p.surface.tabStripBg);
+                setResColor(L"SaeotTabHoverBg",       p.surface.tabHoverBg);
+                setResColor(L"SaeotMutedText",        p.surface.mutedText);
+                setResColor(L"SaeotBrandBrush",       p.active.dot);
+                setResColor(L"SaeotBrandSoftBg",      p.active.bg);
+                setResColor(L"SaeotBrandSoftBorder",  p.active.border);
+                setResColor(L"SaeotBrandTitle",       p.active.title);
+                setResColor(L"SaeotWarnSoftBg",       p.warn.bg);
+                setResColor(L"SaeotWarnSoftBorder",   p.warn.border);
+                setResColor(L"SaeotWarnTitle",        p.warn.title);
+                setResColor(L"SaeotDangerSoftBg",     p.danger.bg);
+                setResColor(L"SaeotDangerSoftBorder", p.danger.border);
+                setResColor(L"SaeotDangerTitle",      p.danger.title);
+                setResColor(L"SaeotInfoSoftBg",       p.info.bg);
+                setResColor(L"SaeotInfoSoftBorder",   p.info.border);
+                setResColor(L"SaeotInfoTitle",        p.info.title);
+            }
+        };
+        syncThemeDict(L"Dark",  darkPal);
+        syncThemeDict(L"Light", lightPal);
+    } catch (...) {}
+
+    // Keep Performance Monitor legend dots in lockstep with RedrawPerfCharts() harmonized series colors
+    if (DotPerfMemPrimary())   DotPerfMemPrimary().Fill(MakeBrushRgb(activePal.charts.memPrimary));
+    if (DotPerfMemSecondary()) DotPerfMemSecondary().Fill(MakeBrushRgb(activePal.charts.memSecondary));
+    if (DotPerfIoPrimary())    DotPerfIoPrimary().Fill(MakeBrushRgb(activePal.charts.ioPrimary));
+    if (DotPerfIoSecondary())  DotPerfIoSecondary().Fill(MakeBrushRgb(activePal.charts.ioSecondary));
+    if (DotPerfCpuTop())       DotPerfCpuTop().Fill(MakeBrushRgb(activePal.charts.cpuPrimary));
+    if (DotPerfGpuTop())       DotPerfGpuTop().Fill(MakeBrushRgb(activePal.charts.gpuSecondary));
+    if (DotPerfCpuPrimary())   DotPerfCpuPrimary().Fill(MakeBrushRgb(activePal.charts.cpuPrimary));
+    if (DotPerfGpuSecondary()) DotPerfGpuSecondary().Fill(MakeBrushRgb(activePal.charts.gpuSecondary));
 
     Color shellBg{}, viewportBg{}, viewportBorder{}, footerBg{};
     if (isDark) {
@@ -4533,16 +4611,17 @@ void MainWindow::PopulateEbdtList() {
         row.ColumnDefinitions().Append(makeColDef(0, true));
         row.ColumnDefinitions().Append(makeColDef(140, false));
 
+        const auto& pal = GetCurrentThemePalette(dark);
         std::wstring stTxt, verifyTxt;
-        SolidColorBrush stBrush = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+        SolidColorBrush stBrush = MakeBrushRgb(pal.surface.mutedText);
         if (!f.mirrorCached || !f.mirrorValid) {
             stTxt     = i18n::Tr("gui.ebdt.st_invalid");
             verifyTxt = i18n::Tr("gui.ebdt.ver_fail");
-            stBrush   = dark ? MakeBrush(251, 191, 36) : MakeBrush(217, 119, 6);
+            stBrush   = MakeBrushRgb(pal.warn.title);
         } else if (ebdtActive) {
             stTxt     = i18n::Tr("gui.ebdt.st_active");
             verifyTxt = i18n::Tr("gui.ebdt.ver_ok");
-            stBrush   = dark ? MakeBrush(52, 211, 153) : MakeBrush(5, 150, 105);
+            stBrush   = MakeBrushRgb(pal.active.title);
         } else {
             stTxt     = i18n::Tr("gui.ebdt.st_standby");
             verifyTxt = i18n::Tr("gui.ebdt.ver_ok");
@@ -4776,13 +4855,12 @@ void MainWindow::PopulateDiagList() {
         if (shortTime.size() >= 19) shortTime = shortTime.substr(5, 14);
         for (wchar_t& c : shortTime) if (c == L'T') c = L' ';
 
-        SolidColorBrush lvlBrush = dark ? MakeBrush(251, 191, 36) : MakeBrush(180, 83, 9);
-        if (_wcsicmp(r.level.c_str(), L"FAULT") == 0) {
-            lvlBrush = dark ? MakeBrush(248, 113, 113) : MakeBrush(185, 28, 28);
-        } else if (_wcsicmp(r.level.c_str(), L"ERROR") == 0) {
-            lvlBrush = dark ? MakeBrush(252, 165, 165) : MakeBrush(220, 38, 38);
+        const auto& diagPal = GetCurrentThemePalette(dark);
+        SolidColorBrush lvlBrush = MakeBrushRgb(diagPal.warn.title);
+        if (_wcsicmp(r.level.c_str(), L"FAULT") == 0 || _wcsicmp(r.level.c_str(), L"ERROR") == 0) {
+            lvlBrush = MakeBrushRgb(diagPal.danger.title);
         }
-        SolidColorBrush codeBrush = dark ? MakeBrush(147, 197, 253) : MakeBrush(29, 78, 216);
+        SolidColorBrush codeBrush = MakeBrushRgb(diagPal.info.title);
 
         DiagUserExplanation ex = ExplainDiagFailureForUser(r, i18n::GetActiveLanguageCode());
         std::wstring procStr = r.proc + L" (" + std::to_wstring(r.pid) + L")";
@@ -4910,15 +4988,16 @@ void MainWindow::UpdateDiagSplitterVisual() {
     const bool active = m_diagSplitterDragging;
     const bool hover  = m_diagSplitterHovered;
 
+    const auto& pal = GetCurrentThemePalette(dark);
     if (active) {
-        DiagSplitterTrack().Background(dark ? MakeBrush(16, 185, 129, 36) : MakeBrush(5, 150, 105, 28));
-        DiagSplitterPill().Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+        DiagSplitterTrack().Background(MakeBrushRgb(pal.active.dot, dark ? 36 : 28));
+        DiagSplitterPill().Background(MakeBrushRgb(pal.active.dot));
     } else if (hover) {
         DiagSplitterTrack().Background(dark ? MakeBrush(255, 255, 255, 18) : MakeBrush(15, 23, 42, 16));
-        DiagSplitterPill().Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+        DiagSplitterPill().Background(MakeBrushRgb(pal.active.dot));
     } else {
         DiagSplitterTrack().Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-        DiagSplitterPill().Background(dark ? MakeBrush(94, 102, 118) : MakeBrush(148, 163, 184));
+        DiagSplitterPill().Background(MakeBrushRgb(pal.slate.dot));
     }
 
     const double longLen  = (active || hover) ? 68.0 : 52.0;
@@ -5193,19 +5272,20 @@ void MainWindow::SelectDiagSubTab(int tabIdx) {
 
 void MainWindow::UpdateDiagTabChrome() {
     const bool dark = Backend().uiDarkMode;
+    const auto& pal = GetCurrentThemePalette(dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
     const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
     const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
-    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
-    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
-    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
-    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush pageBg        = MakeBrushRgb(pal.surface.cardBg);
+    const SolidColorBrush pageBorder    = MakeBrushRgb(pal.surface.cardBorder);
+    const SolidColorBrush stripBg       = MakeBrushRgb(pal.surface.tabStripBg);
+    const SolidColorBrush hoverBg       = MakeBrushRgb(pal.surface.tabHoverBg);
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
-    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
-    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
     if (DiagTabStripBg()) {
@@ -5366,8 +5446,9 @@ void MainWindow::PopulateGenericCacheTab(SaeotCacheKind kind) {
     ListGenericCache().Items().Clear();
 
     const bool dark = Backend().uiDarkMode;
-    const SolidColorBrush mutedFg = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
-    const SolidColorBrush catFg   = dark ? MakeBrush(147, 197, 253) : MakeBrush(29, 78, 216);
+    const auto& pal = GetCurrentThemePalette(dark);
+    const SolidColorBrush mutedFg = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush catFg   = MakeBrushRgb(pal.info.title);
 
     auto makeColDef = [](double w, bool star) {
         ColumnDefinition cd;
@@ -5803,12 +5884,14 @@ void MainWindow::RedrawPerfCharts() {
         return m;
     };
 
-    // Chart 1: Memory Share % (Blue, primary) + Signed Memory Δ KB/s (Emerald, secondary)
+    const auto& chartPal = GetCurrentThemePalette(dark).charts;
+
+    // Chart 1: Memory Share % (Info, primary) + Signed Memory Δ KB/s (Active complementary, secondary)
     {
         const double maxShare = std::max(0.5, maxOf(s.histMemSharePct, 0.25) * 1.25);
         const double maxDelta = maxAbsOf(s.histMemDeltaKBs, 64.0) * 1.20;
-        PerfChartSeriesSpec pSpec{ &s.histMemSharePct, 59, 130, 246, true, false, 0.0, maxShare };
-        PerfChartSeriesSpec sSpec{ &s.histMemDeltaKBs, 16, 185, 129, false, true, -maxDelta, maxDelta };
+        PerfChartSeriesSpec pSpec{ &s.histMemSharePct, chartPal.memPrimary.r, chartPal.memPrimary.g, chartPal.memPrimary.b, true, false, 0.0, maxShare };
+        PerfChartSeriesSpec sSpec{ &s.histMemDeltaKBs, chartPal.memSecondary.r, chartPal.memSecondary.g, chartPal.memSecondary.b, false, true, -maxDelta, maxDelta };
         renderToImage(PerfMemChartFrame(), ImgPerfMemChart(), pSpec, &sSpec);
         wchar_t t[64]{}, m[64]{}, b[64]{};
         swprintf_s(t, L"%.2f%% | +%.0f KB/s", maxShare, maxDelta);
@@ -5819,12 +5902,12 @@ void MainWindow::RedrawPerfCharts() {
         if (LblPerfMemAxisBot()) LblPerfMemAxisBot().Text(W2H(b));
     }
 
-    // Chart 2: I/O Throughput KB/s (Amber, primary) + Signed I/O Change Rate Δ KB/s (Violet, secondary)
+    // Chart 2: I/O Throughput KB/s (Warm honey, primary) + Signed I/O Change Rate Δ KB/s (System-analogous, secondary)
     {
         const double maxIo    = std::max(32.0, maxOf(s.histIoTotalKBs, 16.0) * 1.25);
         const double maxDelta = maxAbsOf(s.histIoDeltaKBs, 32.0) * 1.20;
-        PerfChartSeriesSpec pSpec{ &s.histIoTotalKBs, 245, 158, 11, true, false, 0.0, maxIo };
-        PerfChartSeriesSpec sSpec{ &s.histIoDeltaKBs, 139, 92, 246, false, true, -maxDelta, maxDelta };
+        PerfChartSeriesSpec pSpec{ &s.histIoTotalKBs, chartPal.ioPrimary.r, chartPal.ioPrimary.g, chartPal.ioPrimary.b, true, false, 0.0, maxIo };
+        PerfChartSeriesSpec sSpec{ &s.histIoDeltaKBs, chartPal.ioSecondary.r, chartPal.ioSecondary.g, chartPal.ioSecondary.b, false, true, -maxDelta, maxDelta };
         renderToImage(PerfIoChartFrame(), ImgPerfIoChart(), pSpec, &sSpec);
         wchar_t t[64]{}, m[64]{}, b[64]{};
         swprintf_s(t, L"%.0f KB/s | \u0394+%.0f", maxIo, maxDelta);
@@ -5835,12 +5918,12 @@ void MainWindow::RedrawPerfCharts() {
         if (LblPerfIoAxisBot()) LblPerfIoAxisBot().Text(W2H(b));
     }
 
-    // Chart 3: Saeot CPU % (Sky Blue, primary) + Saeot GPU % (Rose, secondary) on unified % scale
+    // Chart 3: Saeot CPU % (Cool-system, primary) + Saeot GPU % (Dusty rose, secondary) on unified % scale
     {
         const double peak = std::max(maxOf(s.histCpuTotalPct, 1.0), maxOf(s.histGpuTotalPct, 1.0));
         const double maxPct = std::clamp(std::ceil(peak * 1.25), 5.0, 100.0);
-        PerfChartSeriesSpec pSpec{ &s.histCpuTotalPct, 14, 165, 233, true, false, 0.0, maxPct };
-        PerfChartSeriesSpec sSpec{ &s.histGpuTotalPct, 244, 63, 94, true, false, 0.0, maxPct };
+        PerfChartSeriesSpec pSpec{ &s.histCpuTotalPct, chartPal.cpuPrimary.r, chartPal.cpuPrimary.g, chartPal.cpuPrimary.b, true, false, 0.0, maxPct };
+        PerfChartSeriesSpec sSpec{ &s.histGpuTotalPct, chartPal.gpuSecondary.r, chartPal.gpuSecondary.g, chartPal.gpuSecondary.b, true, false, 0.0, maxPct };
         renderToImage(PerfCpuGpuChartFrame(), ImgPerfCpuGpuChart(), pSpec, &sSpec);
         wchar_t t[32]{}, m[32]{};
         swprintf_s(t, L"%.0f%%", maxPct);
@@ -6796,6 +6879,18 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
     return out;
 }
 
+static std::wstring FormatFontGaspWarningText(const std::wstring& fontName) {
+    if (fontName.empty()) return {};
+    switch (GetInstalledFontGdiStandardGaspSupport(fontName)) {
+        case FontGdiStandardGaspSupport::MissingGaspTable:
+            return i18n::Tr("gui.fontsub.gasp.missing_warn");
+        case FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes:
+            return i18n::Tr("gui.fontsub.gasp.no_ui_gray_warn");
+        default:
+            return {};
+    }
+}
+
 static std::wstring FormatSlotCycleAndAdjustmentsText(
     const std::vector<FontSubCycleIssue>& slotCycleIssues,
     const std::vector<FontPriorityAdjustment>& adjustments,
@@ -6843,6 +6938,7 @@ void MainWindow::SelectFontSubSubTab(int tabIdx) {
 
 void MainWindow::UpdateFontSubTabChrome() {
     const bool dark = Backend().uiDarkMode;
+    const auto& pal = GetCurrentThemePalette(dark);
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
@@ -6851,15 +6947,15 @@ void MainWindow::UpdateFontSubTabChrome() {
     const bool rulesHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CustomRule);
     const bool winUiHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent);
     const bool commonHasCycle = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle);
-    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
-    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
-    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
-    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush pageBg        = MakeBrushRgb(pal.surface.cardBg);
+    const SolidColorBrush pageBorder    = MakeBrushRgb(pal.surface.cardBorder);
+    const SolidColorBrush stripBg       = MakeBrushRgb(pal.surface.tabStripBg);
+    const SolidColorBrush hoverBg       = MakeBrushRgb(pal.surface.tabHoverBg);
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
-    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
-    const SolidColorBrush offAccent     = dark ? MakeBrush(75, 85, 99)     : MakeBrush(148, 163, 184);
-    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush offAccent     = MakeBrushRgb(pal.slate.dot);
+    const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
     if (PillPriorityTier1() && LblPriorityTier1()) {
@@ -8084,10 +8180,11 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
     const SolidColorBrush searchPillBg  = dark ? MakeBrush(42, 48, 62, 210)  : MakeBrush(255, 255, 255, 220);
     const SolidColorBrush tipBg         = dark ? MakeBrush(44, 48, 60)       : MakeBrush(255, 253, 245);
     const SolidColorBrush tipBdr        = dark ? MakeBrush(92, 102, 122)     : MakeBrush(226, 210, 160);
-    const SolidColorBrush closeBg       = dark ? MakeBrush(196, 43, 28, 56)  : MakeBrush(196, 43, 28, 28);
-    const SolidColorBrush closeFg       = dark ? MakeBrush(252, 165, 165)    : MakeBrush(185, 28, 28);
-    const SolidColorBrush accentBtnBg   = dark ? MakeBrush(16, 185, 129)     : MakeBrush(5, 150, 105);
-    const SolidColorBrush accentBtnBdr  = dark ? MakeBrush(52, 211, 153)     : MakeBrush(4, 120, 87);
+    const auto& winUiPal = GetCurrentThemePalette(dark);
+    const SolidColorBrush closeBg       = MakeBrushRgb(winUiPal.danger.dot, dark ? 56 : 28);
+    const SolidColorBrush closeFg       = MakeBrushRgb(winUiPal.danger.title);
+    const SolidColorBrush accentBtnBg   = MakeBrushRgb(winUiPal.active.toggleTrack);
+    const SolidColorBrush accentBtnBdr  = MakeBrushRgb(winUiPal.active.dot);
     const SolidColorBrush fgNormal      = dark ? MakeBrush(241, 245, 249)    : MakeBrush(24, 24, 27);
     const SolidColorBrush fgMuted       = dark ? MakeBrush(148, 163, 184)    : MakeBrush(100, 116, 139);
     const ToneBrushes emeraldTb         = GetToneBrushes(L"Emerald", dark);
@@ -8261,10 +8358,11 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
     UpdateWinUiLivePreview(report);
 
     // 2. All 7 Windows UI System Font setting cards + explicit priority adjustment & cycle warning boxes
-    const SolidColorBrush neutralCardBg = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
-    const SolidColorBrush neutralPrevBg = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
-    const SolidColorBrush neutralBorder = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
-    const SolidColorBrush mutedBrush    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const auto& winUiSurf = GetCurrentThemePalette(dark).surface;
+    const SolidColorBrush neutralCardBg = MakeBrushRgb(winUiSurf.subtleSurface);
+    const SolidColorBrush neutralPrevBg = MakeBrushRgb(winUiSurf.cardBg);
+    const SolidColorBrush neutralBorder = MakeBrushRgb(winUiSurf.cardBorder);
+    const SolidColorBrush mutedBrush    = MakeBrushRgb(winUiSurf.mutedText);
     const SolidColorBrush normalBrush   = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
     const ToneBrushes greenTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
@@ -8277,8 +8375,16 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             const auto comp = static_cast<WinUiFontComponent>(i);
             const auto slotCycleIssues = cycleReport.IssuesForWinUiSlot(comp);
             bool hasCycleBlock = cycleReport.IsWinUiSlotBlocked(comp);
-            const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, r.adjustments, hasCycleBlock);
+            std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, r.adjustments, hasCycleBlock);
             if (cycleReport.IsWinUiSlotBlocked(comp)) hasCycleBlock = true;
+            if (!r.configuredFont.empty() && !r.isUninstalled && !hasCycleBlock) {
+                const std::wstring gaspTarget = r.effectiveFont.empty() ? r.configuredFont : r.effectiveFont;
+                const std::wstring gaspWarn   = FormatFontGaspWarningText(gaspTarget);
+                if (!gaspWarn.empty()) {
+                    if (!adjMsg.empty()) adjMsg += L"\n";
+                    adjMsg += L"\u26A0 " + gaspWarn;
+                }
+            }
             if (ui.sub) ui.sub.Foreground(mutedBrush);
             if (ui.syncButtons) ui.syncButtons();
 
@@ -8580,7 +8686,7 @@ void MainWindow::StyleFontSubAsteriskBadge(
     badge.BorderThickness({ 0, 0, 0, 0 });
     badge.CornerRadius({ 0, 0, 0, 0 });
     if (icon) {
-        icon.Stroke(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+        icon.Stroke(MakeBrushRgb(GetCurrentThemePalette(dark).warn.title));
     }
     if (!tooltipText.empty()) {
         ToolTipService::SetToolTip(badge, box_value(W2H(tooltipText)));
@@ -8659,13 +8765,14 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
         (!(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) && IsLegacyRebootPendingInCurrentBoot()) ||
         GetLaunchConfig().demoRebootNotice;
 
+    const auto& savePal = GetCurrentThemePalette(dark);
     const bool showAsterisk = (activeCount > 0) || rebootPending;
     // Footnote uses a clean bare '*' (no surrounding circle) so it reads naturally alongside the restart notice.
     if (BadgeFontSubFootnoteAsterisk()) {
         BadgeFontSubFootnoteAsterisk().Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
         BadgeFontSubFootnoteAsterisk().BorderBrush(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
         if (IconFontSubFootnoteAsterisk()) {
-            IconFontSubFootnoteAsterisk().Stroke(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+            IconFontSubFootnoteAsterisk().Stroke(MakeBrushRgb(savePal.warn.title));
         }
         ToolTipService::SetToolTip(BadgeFontSubFootnoteAsterisk(), box_value(W2H(i18n::Tr("gui.fontsub.replaced_badge_tip"))));
         BadgeFontSubFootnoteAsterisk().Visibility(showAsterisk ? Visibility::Visible : Visibility::Collapsed);
@@ -8673,18 +8780,18 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
 
     if (m_fontSubDirty) {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.footnote.dirty")));
-        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+        LblFontSubSaveStatus().Foreground(MakeBrushRgb(savePal.warn.title));
     } else if (rebootPending) {
         LblFontSubSaveStatus().Text(W2H(activeCount > 0
             ? i18n::TrFmt("gui.fontsub.footnote.reboot_rec", activeCount)
             : i18n::Tr("gui.fontsub.footnote.reboot_rec_restore")));
-        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+        LblFontSubSaveStatus().Foreground(MakeBrushRgb(savePal.warn.title));
     } else if (activeCount > 0) {
         LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.footnote.active", activeCount)));
-        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(110, 231, 183) : MakeBrush(6, 95, 70));
+        LblFontSubSaveStatus().Foreground(MakeBrushRgb(savePal.active.title));
     } else {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.footnote.none")));
-        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139));
+        LblFontSubSaveStatus().Foreground(MakeBrushRgb(savePal.surface.mutedText));
     }
 }
 
@@ -8841,10 +8948,11 @@ void MainWindow::UpdateCommonStylePreview(
     }
 
     const bool dark = Backend().uiDarkMode;
-    const SolidColorBrush neutralCardBg = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
-    const SolidColorBrush neutralPrevBg = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
-    const SolidColorBrush neutralBorder = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
-    const SolidColorBrush mutedBrush    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const auto& commonSurf = GetCurrentThemePalette(dark).surface;
+    const SolidColorBrush neutralCardBg = MakeBrushRgb(commonSurf.subtleSurface);
+    const SolidColorBrush neutralPrevBg = MakeBrushRgb(commonSurf.cardBg);
+    const SolidColorBrush neutralBorder = MakeBrushRgb(commonSurf.cardBorder);
+    const SolidColorBrush mutedBrush    = MakeBrushRgb(commonSurf.mutedText);
     const SolidColorBrush normalBrush   = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
     const ToneBrushes greenTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
@@ -8852,8 +8960,16 @@ void MainWindow::UpdateCommonStylePreview(
 
     const auto slotCycleIssues = cycleReport.IssuesForCommonSlot(commonIdx);
     bool hasCycleBlock = cycleReport.IsCommonSlotBlocked(commonIdx);
-    const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, res.adjustments, hasCycleBlock);
+    std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, res.adjustments, hasCycleBlock);
     if (cycleReport.IsCommonSlotBlocked(commonIdx)) hasCycleBlock = true;
+    if (!trimmed.empty() && !res.isUninstalled && !hasCycleBlock) {
+        const std::wstring gaspTarget = res.effectiveFont.empty() ? trimmed : res.effectiveFont;
+        const std::wstring gaspWarn   = FormatFontGaspWarningText(gaspTarget);
+        if (!gaspWarn.empty()) {
+            if (!adjMsg.empty()) adjMsg += L"\n";
+            adjMsg += L"\u26A0 " + gaspWarn;
+        }
+    }
 
     const std::wstring sample = isMono
         ? i18n::Tr("gui.fontsub.preview_sample_mono")
@@ -10413,6 +10529,26 @@ void MainWindow::RebuildFontSubRuleList() {
             tgtCol.Children().Append(warnBox);
         }
 
+        // GDI Standard 'gasp' table warning for unhooked/excluded/sandboxed GDI windows
+        if (!rule.target.empty() && !ruleTargetCycleBlocked && IsFontInstalledOnSystem(rule.target)) {
+            const std::wstring gaspWarn = FormatFontGaspWarningText(ResolveCanonicalInstalledFontName(rule.target));
+            if (!gaspWarn.empty()) {
+                Border gaspBox;
+                gaspBox.CornerRadius({ 6, 6, 6, 6 });
+                gaspBox.Padding({ 10, 7, 10, 7 });
+                gaspBox.BorderThickness({ 1, 1, 1, 1 });
+                gaspBox.Background(amberTb.bg);
+                gaspBox.BorderBrush(amberTb.border);
+                TextBlock gaspTb;
+                gaspTb.Text(W2H(L"\u26A0 " + gaspWarn));
+                gaspTb.FontSize(11.5);
+                gaspTb.Foreground(amberTb.title);
+                gaspTb.TextWrapping(TextWrapping::Wrap);
+                gaspBox.Child(gaspTb);
+                tgtCol.Children().Append(gaspBox);
+            }
+        }
+
         // Per-rule Option 1: Render regions absent from source fonts (and unassigned missing regions) using system default font
         CheckBox chkFallbackSys;
         chkFallbackSys.IsChecked(rule.fallbackToSystemDefault);
@@ -11004,6 +11140,7 @@ void MainWindow::SelectMacInputSubTab(int tabIdx) {
 
 void MainWindow::UpdateMacInputTabChrome() {
     const bool dark = Backend().uiDarkMode;
+    const auto& pal = GetCurrentThemePalette(dark);
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
@@ -11013,15 +11150,15 @@ void MainWindow::UpdateMacInputTabChrome() {
     const bool winUiHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent);
     const bool commonHasCycle = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle);
     const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
-    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
-    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
-    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
-    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush pageBg        = MakeBrushRgb(pal.surface.cardBg);
+    const SolidColorBrush pageBorder    = MakeBrushRgb(pal.surface.cardBorder);
+    const SolidColorBrush stripBg       = MakeBrushRgb(pal.surface.tabStripBg);
+    const SolidColorBrush hoverBg       = MakeBrushRgb(pal.surface.tabHoverBg);
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
-    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
-    const SolidColorBrush offAccent     = dark ? MakeBrush(75, 85, 99)     : MakeBrush(148, 163, 184);
-    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush offAccent     = MakeBrushRgb(pal.slate.dot);
+    const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
     if (BadgeMacGoogleDocsExp() && LblMacGoogleDocsExpBadge()) {
@@ -11484,10 +11621,11 @@ void MainWindow::RebuildMacCompatUserLists() {
     const SolidColorBrush rowBorder  = dark ? MakeBrush(62, 66, 76)      : MakeBrush(226, 232, 240);
     const SolidColorBrush fgActive   = dark ? MakeBrush(244, 246, 250)   : MakeBrush(15, 23, 42);
     const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184)   : MakeBrush(100, 116, 139);
-    const SolidColorBrush noteBgOn   = dark ? MakeBrush(99, 102, 241, 34)  : MakeBrush(238, 242, 255);
-    const SolidColorBrush noteBdOn   = dark ? MakeBrush(129, 140, 248, 72) : MakeBrush(199, 210, 254);
-    const SolidColorBrush noteIconOn = dark ? MakeBrush(165, 180, 252)     : MakeBrush(79, 70, 229);
-    const SolidColorBrush noteTextOn = dark ? MakeBrush(224, 231, 255)     : MakeBrush(51, 65, 85);
+    const auto& macPal = GetCurrentThemePalette(dark);
+    const SolidColorBrush noteBgOn   = MakeBrushRgb(macPal.commentBg);
+    const SolidColorBrush noteBdOn   = MakeBrushRgb(macPal.commentBorder);
+    const SolidColorBrush noteIconOn = MakeBrushRgb(macPal.commentIcon);
+    const SolidColorBrush noteTextOn = dark ? MakeBrush(235, 238, 245) : MakeBrush(51, 65, 85);
     const SolidColorBrush noteBgOff  = dark ? MakeBrush(42, 46, 56, 180)   : MakeBrush(241, 245, 249);
     const SolidColorBrush noteBdOff  = dark ? MakeBrush(71, 78, 94, 150)   : MakeBrush(203, 213, 225);
 
@@ -12954,17 +13092,18 @@ void MainWindow::SelectRenderingSubTab(int tabIdx) {
 
 void MainWindow::UpdateRenderingTabChrome() {
     const bool dark = Backend().uiDarkMode;
+    const auto& pal = GetCurrentThemePalette(dark);
     const ToneBrushes blueTb  = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
     const ToneBrushes slateTb = GetToneBrushes(L"Slate", dark);
-    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
-    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
-    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
-    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush pageBg        = MakeBrushRgb(pal.surface.cardBg);
+    const SolidColorBrush pageBorder    = MakeBrushRgb(pal.surface.cardBorder);
+    const SolidColorBrush stripBg       = MakeBrushRgb(pal.surface.tabStripBg);
+    const SolidColorBrush hoverBg       = MakeBrushRgb(pal.surface.tabHoverBg);
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
-    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
-    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
     if (RenderingTabStripBg()) {
@@ -13139,10 +13278,11 @@ void MainWindow::RebuildCompatUserList() {
     const SolidColorBrush fgActive   = dark ? MakeBrush(244, 246, 250) : MakeBrush(15, 23, 42);
     const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
 
-    const SolidColorBrush noteBgOn     = dark ? MakeBrush(99, 102, 241, 34)  : MakeBrush(238, 242, 255);
-    const SolidColorBrush noteBdOn     = dark ? MakeBrush(129, 140, 248, 72) : MakeBrush(199, 210, 254);
-    const SolidColorBrush noteIconOn   = dark ? MakeBrush(165, 180, 252)     : MakeBrush(79, 70, 229);
-    const SolidColorBrush noteTextOn   = dark ? MakeBrush(224, 231, 255)     : MakeBrush(51, 65, 85);
+    const auto& compatPal = GetCurrentThemePalette(dark);
+    const SolidColorBrush noteBgOn     = MakeBrushRgb(compatPal.commentBg);
+    const SolidColorBrush noteBdOn     = MakeBrushRgb(compatPal.commentBorder);
+    const SolidColorBrush noteIconOn   = MakeBrushRgb(compatPal.commentIcon);
+    const SolidColorBrush noteTextOn   = dark ? MakeBrush(235, 238, 245) : MakeBrush(51, 65, 85);
     const SolidColorBrush noteBgOff    = dark ? MakeBrush(42, 46, 56, 180)   : MakeBrush(241, 245, 249);
     const SolidColorBrush noteBdOff    = dark ? MakeBrush(71, 78, 94, 150)   : MakeBrush(203, 213, 225);
 

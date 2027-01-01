@@ -223,10 +223,17 @@ bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
 //   (woken Startup Boost, already-open document, or splash kept until ShowWindow), unlocks after
 //   >= 50ms settled (>= 2 WM_NULL idle probes & >= 250ms uptime, or immediately when >= 5000ms).
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
+// Returns true for Chromium interactive Windows shell UI utility subprocesses
+// (--type=utility with --utility-sub-type=chrome.mojom.UtilWin or chrome.mojom.ShellHandler)
+// that host out-of-process Windows common file/folder dialogs (IFileOpenDialog / IFileSaveDialog)
+// without sandbox lockdown and therefore need native Win32 GDI/DirectWrite/Titlebar hooking.
+bool IsInteractiveUiChromiumUtilityCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsCurrentProcessInteractiveUiChromiumUtility() noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
 // --type=zygote, --type=storage-service, --type=audio, --type=network).
-// Returns false for --type=renderer and main browser UI processes so their text stays hooked!
+// Returns false for --type=renderer, main browser UI processes, and interactive Windows shell UI
+// utility dialogs (chrome.mojom.UtilWin / chrome.mojom.ShellHandler) so their text stays hooked!
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsNonRenderingChromiumSubprocessPid(DWORD pid);
 // Queries the full command line of another process via NtQueryInformationProcess(ProcessCommandLineInformation)
