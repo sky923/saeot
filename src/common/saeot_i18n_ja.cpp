@@ -527,6 +527,8 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.cycle.cross_tier_warn"]      = L"循環置換をブロック: 指定した '%s' が他の置換設定と循環競合しています (%s)。無限ループ防止のためレンダリング時は使用されず、システム標準フォントで描画されます。";
     m["gui.fontsub.cycle.source_blocked_hint"]  = L"循環置換の起点となるフォント — レンダリング時は置換されず、システム標準フォントで描画されます。";
     m["gui.fontsub.cycle.slot_blocked_hint"]    = L"循環置換が検出されたため、この置換先は使用されずシステム標準フォントで描画されます。";
+    m["gui.fontsub.gasp.missing_warn"]          = L"GDI スムージング (gasp) 情報なし: このフォントには gasp テーブルがありません。saeot が適用されるアプリは正常に描画されますが、除外リスト・サンドボックス等のフック未適用 GDI ウィンドウでは文字が粗く (1 ビット) 表示される場合があります。";
+    m["gui.fontsub.gasp.no_ui_gray_warn"]       = L"UI サイズでの GDI グレースケール (gasp) 非対応: このフォントは一般的な UI サイズ (9–17px) で GDI グレースケールが無効になっています。saeot が適用されるアプリは正常に描画されますが、除外リスト・サンドボックス等のフック未適用 GDI ウィンドウでは文字が粗く (1 ビット) 表示される場合があります。";
     m["gui.fontsub.common.title"]        = L"共通スタイル代表フォント置換 (3位)";
     m["gui.fontsub.common.desc"]         = L"Web ブラウザーのように Sans-serif、Serif、Fixed-width の代表フォントを指定してシステム全体へ適用します。未指定または未登録のフォントはシステム標準に従います。";
     m["gui.fontsub.common.enable"]       = L"共通スタイルフォント置換を有効にする";

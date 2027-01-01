@@ -562,6 +562,25 @@ std::vector<FontUnicodeCodepointRange> GetFontUnicodeRegionRanges(FontUnicodeReg
 
 // Queries live DirectWrite/GDI cmap region coverage for an installed font (0 if uninstalled).
 FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontName);
+
+// GDI Standard font smoothing (FE_FONTSMOOTHINGSTANDARD, ClearType disabled) 'gasp' table compatibility
+// for unhooked / excluded / sandboxed Win32 GDI windows.
+enum class FontGdiStandardGaspSupport : uint8_t {
+    Unknown = 0,          // Font uninstalled or unreadable
+    Supported,            // OTF/CFF, or TrueType whose 'gasp' enables GASP_DOGRAY (0x0002) across UI sizes (12/15/18 ppem)
+    MissingGaspTable,     // TrueType ('glyf') with no valid 'gasp' table -> unhooked GDI renders 1-bit monochrome at all sizes
+    NoGrayscaleAtUiSizes, // TrueType ('glyf') whose 'gasp' disables GASP_DOGRAY (0x0002) in standard UI sizes (9-17px)
+};
+
+// Pure OpenType 'gasp' table evaluator for Windows GDI Standard smoothing at UI sizes (9pt @ 100%/125%/150% DPI).
+FontGdiStandardGaspSupport EvaluateGaspTableForUiGdiStandard(
+    bool hasGlyf,
+    bool hasCff,
+    const uint8_t* gaspBytes,
+    size_t gaspSize) noexcept;
+
+// Queries & caches GDI Standard smoothing 'gasp' support for an installed font (Unknown if uninstalled).
+FontGdiStandardGaspSupport GetInstalledFontGdiStandardGaspSupport(const std::wstring& fontName);
 // Queries effective Unicode coverage for a source font (live cmap if installed, canonical known mask if uninstalled).
 FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName);
 // Computes union of effective Unicode character regions supported by rule.sources.

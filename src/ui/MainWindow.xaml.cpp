@@ -6796,6 +6796,18 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
     return out;
 }
 
+static std::wstring FormatFontGaspWarningText(const std::wstring& fontName) {
+    if (fontName.empty()) return {};
+    switch (GetInstalledFontGdiStandardGaspSupport(fontName)) {
+        case FontGdiStandardGaspSupport::MissingGaspTable:
+            return i18n::Tr("gui.fontsub.gasp.missing_warn");
+        case FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes:
+            return i18n::Tr("gui.fontsub.gasp.no_ui_gray_warn");
+        default:
+            return {};
+    }
+}
+
 static std::wstring FormatSlotCycleAndAdjustmentsText(
     const std::vector<FontSubCycleIssue>& slotCycleIssues,
     const std::vector<FontPriorityAdjustment>& adjustments,
@@ -8277,8 +8289,16 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             const auto comp = static_cast<WinUiFontComponent>(i);
             const auto slotCycleIssues = cycleReport.IssuesForWinUiSlot(comp);
             bool hasCycleBlock = cycleReport.IsWinUiSlotBlocked(comp);
-            const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, r.adjustments, hasCycleBlock);
+            std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, r.adjustments, hasCycleBlock);
             if (cycleReport.IsWinUiSlotBlocked(comp)) hasCycleBlock = true;
+            if (!r.configuredFont.empty() && !r.isUninstalled && !hasCycleBlock) {
+                const std::wstring gaspTarget = r.effectiveFont.empty() ? r.configuredFont : r.effectiveFont;
+                const std::wstring gaspWarn   = FormatFontGaspWarningText(gaspTarget);
+                if (!gaspWarn.empty()) {
+                    if (!adjMsg.empty()) adjMsg += L"\n";
+                    adjMsg += L"\u26A0 " + gaspWarn;
+                }
+            }
             if (ui.sub) ui.sub.Foreground(mutedBrush);
             if (ui.syncButtons) ui.syncButtons();
 
@@ -8852,8 +8872,16 @@ void MainWindow::UpdateCommonStylePreview(
 
     const auto slotCycleIssues = cycleReport.IssuesForCommonSlot(commonIdx);
     bool hasCycleBlock = cycleReport.IsCommonSlotBlocked(commonIdx);
-    const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, res.adjustments, hasCycleBlock);
+    std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, res.adjustments, hasCycleBlock);
     if (cycleReport.IsCommonSlotBlocked(commonIdx)) hasCycleBlock = true;
+    if (!trimmed.empty() && !res.isUninstalled && !hasCycleBlock) {
+        const std::wstring gaspTarget = res.effectiveFont.empty() ? trimmed : res.effectiveFont;
+        const std::wstring gaspWarn   = FormatFontGaspWarningText(gaspTarget);
+        if (!gaspWarn.empty()) {
+            if (!adjMsg.empty()) adjMsg += L"\n";
+            adjMsg += L"\u26A0 " + gaspWarn;
+        }
+    }
 
     const std::wstring sample = isMono
         ? i18n::Tr("gui.fontsub.preview_sample_mono")
@@ -10411,6 +10439,26 @@ void MainWindow::RebuildFontSubRuleList() {
             warnTb.TextWrapping(TextWrapping::Wrap);
             warnBox.Child(warnTb);
             tgtCol.Children().Append(warnBox);
+        }
+
+        // GDI Standard 'gasp' table warning for unhooked/excluded/sandboxed GDI windows
+        if (!rule.target.empty() && !ruleTargetCycleBlocked && IsFontInstalledOnSystem(rule.target)) {
+            const std::wstring gaspWarn = FormatFontGaspWarningText(ResolveCanonicalInstalledFontName(rule.target));
+            if (!gaspWarn.empty()) {
+                Border gaspBox;
+                gaspBox.CornerRadius({ 6, 6, 6, 6 });
+                gaspBox.Padding({ 10, 7, 10, 7 });
+                gaspBox.BorderThickness({ 1, 1, 1, 1 });
+                gaspBox.Background(amberTb.bg);
+                gaspBox.BorderBrush(amberTb.border);
+                TextBlock gaspTb;
+                gaspTb.Text(W2H(L"\u26A0 " + gaspWarn));
+                gaspTb.FontSize(11.5);
+                gaspTb.Foreground(amberTb.title);
+                gaspTb.TextWrapping(TextWrapping::Wrap);
+                gaspBox.Child(gaspTb);
+                tgtCol.Children().Append(gaspBox);
+            }
         }
 
         // Per-rule Option 1: Render regions absent from source fonts (and unassigned missing regions) using system default font

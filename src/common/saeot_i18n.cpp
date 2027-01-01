@@ -595,6 +595,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.cycle.cross_tier_warn"]      = L"무한 순환 차단: 지정한 '%s'이(가) 다른 대체 설정과 순환 충돌합니다 (%s). 무한 순환 방지를 위해 렌더링 시 사용되지 않고 시스템 기본 폰트로 렌더링됩니다.";
     m["gui.fontsub.cycle.source_blocked_hint"]  = L"무한 순환이 시작되는 폰트 — 렌더링 시 대체되지 않고 시스템 기본 폰트로 렌더링됩니다.";
     m["gui.fontsub.cycle.slot_blocked_hint"]    = L"무한 순환이 감지되어 이 대체 폰트는 사용되지 않고 시스템 기본 폰트로 렌더링됩니다.";
+    m["gui.fontsub.gasp.missing_warn"]          = L"GDI 스무딩(gasp) 정보 없음: 이 폰트에는 gasp 테이블이 없습니다. 새옷이 적용되는 앱은 정상 렌더링되지만, 예외 목록·샌드박스 등 훅이 미적용되는 GDI 창에서는 글꼴이 거칠게(1비트) 보일 수 있습니다.";
+    m["gui.fontsub.gasp.no_ui_gray_warn"]       = L"UI 크기 GDI 그레이스케일(gasp) 미지원: 이 폰트는 일반 UI 크기(9–17px)에서 GDI 그레이스케일 스무딩이 꺼져 있습니다. 새옷이 적용되는 앱은 정상 렌더링되지만, 예외 목록·샌드박스 등 훅이 미적용되는 GDI 창에서는 글꼴이 거칠게(1비트) 보일 수 있습니다.";
     m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 교체 (3순위)";
     m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
@@ -1797,6 +1799,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.cycle.cross_tier_warn"]      = L"Circular Loop Blocked: Selected '%s' forms a circular substitution loop (%s). Ignored during rendering so the system default font is used.";
     m["gui.fontsub.cycle.source_blocked_hint"]  = L"Circular loop starts here — ignored during rendering (rendered with system default font).";
     m["gui.fontsub.cycle.slot_blocked_hint"]    = L"Circular substitution detected — ignored during rendering (system default font is used).";
+    m["gui.fontsub.gasp.missing_warn"]          = L"Missing GDI Smoothing (gasp) Table: This font lacks a 'gasp' table. Hooked apps render smoothly via saeot FreeType, but unhooked GDI windows (excluded or sandboxed apps) may display jagged 1-bit text.";
+    m["gui.fontsub.gasp.no_ui_gray_warn"]       = L"No GDI Grayscale (gasp) at UI Sizes: This font disables GDI grayscale smoothing at typical UI sizes (9–17px). Hooked apps render smoothly via saeot FreeType, but unhooked GDI windows (excluded or sandboxed apps) may display jagged 1-bit text.";
     m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts (3rd Priority)";
     m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or unregistered fonts fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";

@@ -1141,10 +1141,11 @@ bool InstallChromiumRenderTextPuaHook() {
     }
 
     // Only activate inside non-sandboxed Chromium browser UI processes (never WPF, Gecko,
-    // sandboxed renderers, or non-rendering utility/GPU subprocesses).
+    // sandboxed renderers, Chromium UtilWin dialog helpers, or non-rendering utility/GPU subprocesses).
     if (IsCurrentProcessSandboxed() ||
         IsCurrentProcessWpfRuntime() ||
-        IsCurrentProcessGeckoBrowser()) {
+        IsCurrentProcessGeckoBrowser() ||
+        IsCurrentProcessInteractiveUiChromiumUtility()) {
         return false;
     }
 

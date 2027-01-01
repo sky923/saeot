@@ -527,6 +527,8 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.cycle.cross_tier_warn"]      = L"已拦截循环冲突：指定的“%s”与其他替换设置构成循环（%s）。为防止无限循环，渲染时将忽略该设置并回退到系统默认字体。";
     m["gui.fontsub.cycle.source_blocked_hint"]  = L"循环替换起点字体 — 渲染时不执行替换，直接使用系统默认字体渲染。";
     m["gui.fontsub.cycle.slot_blocked_hint"]    = L"检测到循环替换 — 渲染时将忽略此目标字体并回退到系统默认字体。";
+    m["gui.fontsub.gasp.missing_warn"]          = L"缺少 GDI 平滑（gasp）表：此字体未包含 gasp 表。已注入 saeot 的应用可正常平滑渲染，但在排除列表、沙盒等未注入钩子的 GDI 窗口中，文字可能会显示为锯齿状（1 位单色）。";
+    m["gui.fontsub.gasp.no_ui_gray_warn"]       = L"UI 字号未启用 GDI 灰度平滑（gasp）：此字体在常规 UI 字号（9–17px）下禁用了 GDI 灰度抗锯齿。已注入 saeot 的应用可正常平滑渲染，但在排除列表、沙盒等未注入钩子的 GDI 窗口中，文字可能会显示为锯齿状（1 位单色）。";
     m["gui.fontsub.common.title"]        = L"通用样式代表字体（第 3 优先级）";
     m["gui.fontsub.common.desc"]         = L"类似网页浏览器设置，可为 Sans-serif（无衬线）、Serif（衬线）与 Fixed-width（等宽）指定系统级代表字体。留空或未注册的字体将遵循系统默认设置。";
     m["gui.fontsub.common.enable"]       = L"启用通用样式字体替换";

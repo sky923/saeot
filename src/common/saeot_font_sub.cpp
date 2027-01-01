@@ -827,6 +827,7 @@ struct InstalledFontCatalog {
     std::unordered_map<std::wstring, uint8_t>      lowerToPitchFam;  // lower -> GDI lfPitchAndFamily
     std::unordered_map<std::wstring, bool>         lowerToIsMonospace; // lower -> DirectWrite IDWriteFont1::IsMonospacedFont()
     std::unordered_map<std::wstring, FontUnicodeRegionMask> lowerToRegions; // lower -> cmap-verified Unicode region mask (lazy/on-demand!)
+    std::unordered_map<std::wstring, FontGdiStandardGaspSupport> lowerToGaspSupport; // lower -> GDI Standard 'gasp' support (lazy/on-demand!)
     bool loaded = false;
     bool allRegionsLoaded = false;
 };
@@ -1336,6 +1337,260 @@ FontUnicodeRegionMask ComputeSingleInstalledFontRegionMask(
         }
     }
     return mask;
+}
+
+FontGdiStandardGaspSupport MeasureDWriteFontGaspSupport(IDWriteFont* font) noexcept {
+    if (!font) return FontGdiStandardGaspSupport::Unknown;
+    IDWriteFontFace* face = nullptr;
+    if (FAILED(font->CreateFontFace(&face)) || !face) {
+        return FontGdiStandardGaspSupport::Unknown;
+    }
+
+    auto hasTable = [face](uint32_t tag) noexcept -> bool {
+        const void* data = nullptr;
+        UINT32 sz = 0;
+        void* ctx = nullptr;
+        BOOL exists = FALSE;
+        if (SUCCEEDED(face->TryGetFontTable(tag, &data, &sz, &ctx, &exists)) && exists) {
+            if (ctx) face->ReleaseFontTable(ctx);
+            return true;
+        }
+        return false;
+    };
+
+    const bool hasCff =
+        hasTable(DWRITE_MAKE_OPENTYPE_TAG('C', 'F', 'F', ' ')) ||
+        hasTable(DWRITE_MAKE_OPENTYPE_TAG('C', 'F', 'F', '2'));
+    const bool hasGlyf = hasTable(DWRITE_MAKE_OPENTYPE_TAG('g', 'l', 'y', 'f'));
+
+    const void* gaspData = nullptr;
+    UINT32 gaspSize = 0;
+    void* gaspCtx = nullptr;
+    BOOL hasGasp = FALSE;
+    FontGdiStandardGaspSupport res = FontGdiStandardGaspSupport::Unknown;
+    if (SUCCEEDED(face->TryGetFontTable(
+            DWRITE_MAKE_OPENTYPE_TAG('g', 'a', 's', 'p'),
+            &gaspData, &gaspSize, &gaspCtx, &hasGasp)) && hasGasp && gaspData) {
+        res = EvaluateGaspTableForUiGdiStandard(
+            hasGlyf, hasCff, static_cast<const uint8_t*>(gaspData), static_cast<size_t>(gaspSize));
+        if (gaspCtx) face->ReleaseFontTable(gaspCtx);
+    } else {
+        res = EvaluateGaspTableForUiGdiStandard(hasGlyf, hasCff, nullptr, 0u);
+    }
+
+    face->Release();
+    return res;
+}
+
+FontGdiStandardGaspSupport MeasureGdiFontGaspSupport(HDC hdc, const std::wstring& faceName) noexcept {
+    if (!hdc || faceName.empty()) return FontGdiStandardGaspSupport::Unknown;
+    LOGFONTW lf{};
+    lf.lfHeight  = -16;
+    lf.lfWeight  = FW_NORMAL;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy_s(lf.lfFaceName, faceName.c_str(), _TRUNCATE);
+    HFONT hFont = CreateFontIndirectW(&lf);
+    if (!hFont) return FontGdiStandardGaspSupport::Unknown;
+
+    HGDIOBJ oldObj = SelectObject(hdc, hFont);
+    wchar_t actualFace[LF_FACESIZE]{};
+    const int faceLen = GetTextFaceW(hdc, _countof(actualFace), actualFace);
+    FontGdiStandardGaspSupport res = FontGdiStandardGaspSupport::Unknown;
+    if (faceLen > 0 && AreSameFontFamilyByAlias(std::wstring(actualFace, static_cast<size_t>(faceLen)), faceName)) {
+        const bool hasCff =
+            GetFontData(hdc, DWRITE_MAKE_OPENTYPE_TAG('C', 'F', 'F', ' '), 0, nullptr, 0) != GDI_ERROR ||
+            GetFontData(hdc, DWRITE_MAKE_OPENTYPE_TAG('C', 'F', 'F', '2'), 0, nullptr, 0) != GDI_ERROR;
+        const bool hasGlyf =
+            GetFontData(hdc, DWRITE_MAKE_OPENTYPE_TAG('g', 'l', 'y', 'f'), 0, nullptr, 0) != GDI_ERROR;
+        const DWORD gaspSz =
+            GetFontData(hdc, DWRITE_MAKE_OPENTYPE_TAG('g', 'a', 's', 'p'), 0, nullptr, 0);
+        if (gaspSz != GDI_ERROR && gaspSz >= 8u && gaspSz <= 4096u) {
+            std::vector<uint8_t> buf(static_cast<size_t>(gaspSz));
+            if (GetFontData(hdc, DWRITE_MAKE_OPENTYPE_TAG('g', 'a', 's', 'p'), 0, buf.data(), gaspSz) == gaspSz) {
+                res = EvaluateGaspTableForUiGdiStandard(hasGlyf, hasCff, buf.data(), buf.size());
+            } else {
+                res = EvaluateGaspTableForUiGdiStandard(hasGlyf, hasCff, nullptr, 0u);
+            }
+        } else {
+            res = EvaluateGaspTableForUiGdiStandard(hasGlyf, hasCff, nullptr, 0u);
+        }
+    }
+    SelectObject(hdc, oldObj);
+    DeleteObject(hFont);
+    return res;
+}
+
+FontGdiStandardGaspSupport ComputeSingleInstalledFontGaspSupport(
+    const std::wstring& canonical,
+    const std::wstring& rawName)
+{
+    if (GetCatalogBuildDepth() > 0 || canonical.empty()) return FontGdiStandardGaspSupport::Unknown;
+    ScopedCatalogBuildDepth buildGuard;
+
+    FontGdiStandardGaspSupport res = FontGdiStandardGaspSupport::Unknown;
+
+    // Fast path 1: DirectWrite isolated collection lookup (avoids silent GDI fallback to Arial!)
+    using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+    HMODULE hDw = nullptr;
+    if (!GetModuleHandleExW(0, L"dwrite.dll", &hDw) || !hDw) {
+        const bool insideHookedHost =
+            GetModuleHandleW(L"saeot_hook64.dll") != nullptr ||
+            GetModuleHandleW(L"saeot_hook32.dll") != nullptr;
+        if (!insideHookedHost) {
+            hDw = LoadLibraryW(L"dwrite.dll");
+        }
+    }
+    if (hDw) {
+        auto pCreate = reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(hDw, "DWriteCreateFactory"));
+        if (pCreate) {
+            IUnknown* unk = nullptr;
+            if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &unk)) && unk) {
+                IDWriteFactory* fac = nullptr;
+                if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac))) && fac) {
+                    IDWriteFontCollection* sysCol = nullptr;
+                    if (SUCCEEDED(fac->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+                        auto familyMatchesAnyTarget = [&](IDWriteFontFamily* fam) -> bool {
+                            if (!fam) return false;
+                            IDWriteLocalizedStrings* names = nullptr;
+                            if (FAILED(fam->GetFamilyNames(&names)) || !names) return false;
+                            bool match = false;
+                            const UINT32 nc = names->GetCount();
+                            for (UINT32 ni = 0; ni < nc; ++ni) {
+                                UINT32 nlen = 0;
+                                if (SUCCEEDED(names->GetStringLength(ni, &nlen)) && nlen > 0 && nlen < 128u) {
+                                    std::wstring nm(nlen + 1u, L'\0');
+                                    if (SUCCEEDED(names->GetString(ni, nm.data(), nlen + 1u))) {
+                                        nm.resize(nlen);
+                                        nm = TrimFontName(nm);
+                                        if (AreSameFontFamilyByAlias(nm, canonical) ||
+                                            (!rawName.empty() && AreSameFontFamilyByAlias(nm, rawName))) {
+                                            match = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            names->Release();
+                            return match;
+                        };
+
+                        auto measureFamily = [](IDWriteFontFamily* fam) -> FontGdiStandardGaspSupport {
+                            if (!fam) return FontGdiStandardGaspSupport::Unknown;
+                            IDWriteFont* repFont = nullptr;
+                            if (FAILED(fam->GetFirstMatchingFont(
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &repFont)) || !repFont) {
+                                if (fam->GetFontCount() > 0) fam->GetFont(0, &repFont);
+                            }
+                            FontGdiStandardGaspSupport r = FontGdiStandardGaspSupport::Unknown;
+                            if (repFont) {
+                                r = MeasureDWriteFontGaspSupport(repFont);
+                                repFont->Release();
+                            }
+                            return r;
+                        };
+
+                        auto tryFastFind = [&](const std::wstring& nm) -> FontGdiStandardGaspSupport {
+                            if (nm.empty()) return FontGdiStandardGaspSupport::Unknown;
+                            UINT32 idx = 0;
+                            BOOL exists = FALSE;
+                            if (SUCCEEDED(sysCol->FindFamilyName(nm.c_str(), &idx, &exists)) && exists) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(idx, &fam)) && fam) {
+                                    FontGdiStandardGaspSupport r = FontGdiStandardGaspSupport::Unknown;
+                                    if (familyMatchesAnyTarget(fam)) {
+                                        r = measureFamily(fam);
+                                    }
+                                    fam->Release();
+                                    return r;
+                                }
+                            }
+                            return FontGdiStandardGaspSupport::Unknown;
+                        };
+
+                        res = tryFastFind(canonical);
+                        if (res == FontGdiStandardGaspSupport::Unknown && !rawName.empty() &&
+                            _wcsicmp(rawName.c_str(), canonical.c_str()) != 0) {
+                            res = tryFastFind(rawName);
+                        }
+
+                        if (res == FontGdiStandardGaspSupport::Unknown) {
+                            const UINT32 totalFams = sysCol->GetFontFamilyCount();
+                            for (UINT32 fi = 0; fi < totalFams; ++fi) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(fi, &fam)) && fam) {
+                                    if (familyMatchesAnyTarget(fam)) {
+                                        res = measureFamily(fam);
+                                        fam->Release();
+                                        break;
+                                    }
+                                    fam->Release();
+                                }
+                            }
+                        }
+
+                        // Win32 sub-family name fallback (e.g. "Noto Sans KR Medium", "Malgun Gothic Semilight")
+                        if (res == FontGdiStandardGaspSupport::Unknown) {
+                            const UINT32 totalFams = sysCol->GetFontFamilyCount();
+                            for (UINT32 fi = 0; fi < totalFams && res == FontGdiStandardGaspSupport::Unknown; ++fi) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(fi, &fam)) && fam) {
+                                    const UINT32 fCnt = fam->GetFontCount();
+                                    for (UINT32 j = 0; j < fCnt && res == FontGdiStandardGaspSupport::Unknown; ++j) {
+                                        IDWriteFont* f = nullptr;
+                                        if (SUCCEEDED(fam->GetFont(j, &f)) && f) {
+                                            IDWriteLocalizedStrings* win32Names = nullptr;
+                                            BOOL hasWin32 = FALSE;
+                                            if (SUCCEEDED(f->GetInformationalStrings(
+                                                    DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, &win32Names, &hasWin32)) &&
+                                                hasWin32 && win32Names) {
+                                                const UINT32 wc = win32Names->GetCount();
+                                                for (UINT32 wi = 0; wi < wc; ++wi) {
+                                                    UINT32 wlen = 0;
+                                                    if (SUCCEEDED(win32Names->GetStringLength(wi, &wlen)) && wlen > 0 && wlen < 128u) {
+                                                        std::wstring wn(wlen + 1u, L'\0');
+                                                        if (SUCCEEDED(win32Names->GetString(wi, wn.data(), wlen + 1u))) {
+                                                            wn.resize(wlen);
+                                                            wn = TrimFontName(wn);
+                                                            if (AreSameFontFamilyByAlias(wn, canonical) ||
+                                                                (!rawName.empty() && AreSameFontFamilyByAlias(wn, rawName))) {
+                                                                res = MeasureDWriteFontGaspSupport(f);
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                win32Names->Release();
+                                            }
+                                            f->Release();
+                                        }
+                                    }
+                                    fam->Release();
+                                }
+                            }
+                        }
+                        sysCol->Release();
+                    }
+                    fac->Release();
+                }
+                unk->Release();
+            }
+        }
+        FreeLibrary(hDw);
+    }
+
+    // Fast path 2: GDI GetFontData fallback with strict GetTextFaceW family verification
+    if (res == FontGdiStandardGaspSupport::Unknown) {
+        HDC gdiProbeDc = CreateCompatibleDC(nullptr);
+        if (gdiProbeDc) {
+            res = MeasureGdiFontGaspSupport(gdiProbeDc, canonical);
+            if (res == FontGdiStandardGaspSupport::Unknown && !rawName.empty() &&
+                _wcsicmp(rawName.c_str(), canonical.c_str()) != 0) {
+                res = MeasureGdiFontGaspSupport(gdiProbeDc, rawName);
+            }
+            DeleteDC(gdiProbeDc);
+        }
+    }
+    return res;
 }
 
 // Builds the installed font catalog strictly OUTSIDE g_catalogMutex with a thread-local
@@ -5035,6 +5290,93 @@ FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontNam
         }
     }
     return mask;
+}
+
+FontGdiStandardGaspSupport EvaluateGaspTableForUiGdiStandard(
+    bool hasGlyf,
+    bool hasCff,
+    const uint8_t* gaspBytes,
+    size_t gaspSize) noexcept
+{
+    // OpenType CFF (.otf) fonts ignore 'gasp' in Windows GDI and always grayscale-AA under Standard smoothing.
+    if (hasCff || !hasGlyf) {
+        return FontGdiStandardGaspSupport::Supported;
+    }
+    if (!gaspBytes || gaspSize < 8u) {
+        return FontGdiStandardGaspSupport::MissingGaspTable;
+    }
+
+    auto readBE16 = [](const uint8_t* p) noexcept -> uint16_t {
+        return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | static_cast<uint16_t>(p[1]));
+    };
+
+    const uint16_t numRanges = readBE16(gaspBytes + 2u);
+    if (numRanges == 0u || 4u + static_cast<size_t>(numRanges) * 4u > gaspSize) {
+        return FontGdiStandardGaspSupport::MissingGaspTable;
+    }
+
+    // Standard Windows UI text (9pt) spans 12 ppem (100% DPI), 15 ppem (125% DPI), and 18 ppem (150% DPI).
+    // Windows GDI Standard smoothing checks GASP_DOGRAY (0x0002) in the first range where ppem <= rangeMaxPPEM.
+    static constexpr uint16_t kUiPpems[] = { 12u, 15u, 18u };
+    constexpr uint16_t kGaspDoGray = 0x0002u;
+    for (uint16_t ppem : kUiPpems) {
+        bool covered = false;
+        bool hasGray = false;
+        for (uint16_t r = 0; r < numRanges; ++r) {
+            const uint8_t* rec = gaspBytes + 4u + static_cast<size_t>(r) * 4u;
+            const uint16_t maxPpem  = readBE16(rec);
+            const uint16_t behavior = readBE16(rec + 2u);
+            if (ppem <= maxPpem) {
+                covered = true;
+                hasGray = (behavior & kGaspDoGray) != 0u;
+                break;
+            }
+        }
+        if (!covered || !hasGray) {
+            return FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes;
+        }
+    }
+    return FontGdiStandardGaspSupport::Supported;
+}
+
+FontGdiStandardGaspSupport GetInstalledFontGdiStandardGaspSupport(const std::wstring& fontName) {
+    std::wstring trimmed = TrimFontName(fontName);
+    if (trimmed.empty() || IsInternalOrHiddenFontName(trimmed)) {
+        return FontGdiStandardGaspSupport::Unknown;
+    }
+    EnsureCatalogLoaded(false);
+    std::wstring low = ToLowerW(trimmed);
+    std::wstring canonical;
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        auto it = g_catalog.lowerToGaspSupport.find(low);
+        if (it != g_catalog.lowerToGaspSupport.end()) return it->second;
+        auto cit = g_catalog.lowerToCanonical.find(low);
+        if (cit == g_catalog.lowerToCanonical.end()) {
+            return FontGdiStandardGaspSupport::Unknown;
+        }
+        canonical = cit->second;
+        std::wstring canonLow = ToLowerW(canonical);
+        auto git = g_catalog.lowerToGaspSupport.find(canonLow);
+        if (git != g_catalog.lowerToGaspSupport.end()) return git->second;
+    }
+
+    // Lazy single-font 'gasp' probe strictly OUTSIDE g_catalogMutex.
+    const FontGdiStandardGaspSupport res = ComputeSingleInstalledFontGaspSupport(canonical, trimmed);
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (g_catalog.loaded) {
+            std::wstring canonLow = ToLowerW(canonical);
+            g_catalog.lowerToGaspSupport[low] = res;
+            g_catalog.lowerToGaspSupport[canonLow] = res;
+            std::vector<std::wstring> als;
+            CollectAliasesForLower(canonLow, als);
+            for (const auto& a : als) {
+                g_catalog.lowerToGaspSupport[a] = res;
+            }
+        }
+    }
+    return res;
 }
 
 FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName) {

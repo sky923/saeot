@@ -40,6 +40,7 @@ std::atomic<int> g_wpfRuntimeState{ -1 };      // -1 = unknown, 0 = not detected
 std::atomic<int> g_safeFontOnlyState{ -1 };    // -1 = unknown, 0 = normal, 1 = Safe Font-Only Mode (GPU overlay / CEF)
 std::atomic<int> g_winShellXamlState{ -1 };    // -1 = unknown, 0 = normal, 1 = Windows 11 XAML/UWP Settings & Shell host
 std::atomic<int> g_officeC2rState{ -1 };       // -1 = unknown, 0 = normal, 1 = Office Click-to-Run / App-V / Detours
+std::atomic<int> g_interactiveUiChromiumUtilState{ -1 }; // -1 = unknown, 0 = normal, 1 = Chromium UtilWin/ShellHandler UI dialog helper
 
 bool SectionNameEqualsI(const BYTE name[IMAGE_SIZEOF_SHORT_NAME], const char* target) noexcept {
     const size_t tLen = std::strlen(target);
@@ -1005,7 +1006,7 @@ bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
         return st != 0;
     }
 
-    if (IsGeckoFirefoxRuntime()) {
+    if (IsGeckoFirefoxRuntime() || IsCurrentProcessInteractiveUiChromiumUtility()) {
         g_skiaRuntimeState.store(0, std::memory_order_release);
         return false;
     }
@@ -1033,8 +1034,10 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept {
     // ui/gfx/font_util_win.cc -> IDWriteFactory::CreateRenderingParams().
     // Single-binary Electron apps (VS Code, Discord, etc.) do NOT ship chrome_elf/msedge_elf
     // and their renderers ARE hooked by FreeType directly, so exclude them here.
-    // WPF host processes embedding WebView2 are NOT Chromium browser processes (msedgewebview2.exe is!).
-    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() || IsCurrentProcessWpfRuntime()) {
+    // WPF host processes embedding WebView2 and Chromium's out-of-process Windows shell UI dialog
+    // utility (chrome.mojom.UtilWin) are NOT the main CIG browser UI process either!
+    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() ||
+        IsCurrentProcessWpfRuntime() || IsCurrentProcessInteractiveUiChromiumUtility()) {
         return false;
     }
     static const wchar_t* kCigBrowserMods[] = {
@@ -1714,13 +1717,92 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     return EvaluateClickToRunReadiness(snap);
 }
 
-bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
+namespace {
+
+bool HasChromiumCmdLineFlagValue(
+    const std::wstring& lower,
+    const wchar_t* flagPrefix,
+    const wchar_t* const* values,
+    size_t valueCount) noexcept
+{
+    const size_t flagLen = wcslen(flagPrefix);
+    size_t pos = 0;
+    while ((pos = lower.find(flagPrefix, pos)) != std::wstring::npos) {
+        // Require start-of-string or whitespace/quote boundary immediately before flagPrefix
+        if (pos > 0) {
+            wchar_t prev = lower[pos - 1];
+            if (prev != L' ' && prev != L'\t' && prev != L'"' && prev != L'\'') {
+                pos += flagLen;
+                continue;
+            }
+        }
+        size_t valStart = pos + flagLen;
+        if (valStart < lower.size() && (lower[valStart] == L'"' || lower[valStart] == L'\'')) {
+            ++valStart;
+        }
+        size_t valEnd = valStart;
+        while (valEnd < lower.size() &&
+               lower[valEnd] != L' ' && lower[valEnd] != L'\t' &&
+               lower[valEnd] != L'"' && lower[valEnd] != L'\'') {
+            ++valEnd;
+        }
+        const size_t valLen = valEnd - valStart;
+        for (size_t i = 0; i < valueCount; ++i) {
+            if (valLen == wcslen(values[i]) && lower.compare(valStart, valLen, values[i]) == 0) {
+                return true;
+            }
+        }
+        pos = valEnd;
+    }
+    return false;
+}
+
+} // namespace
+
+bool IsInteractiveUiChromiumUtilityCommandLine(const std::wstring& cmdLine) noexcept {
     if (cmdLine.empty()) return false;
 
     std::wstring lower = ToLowerW(cmdLine);
-    const wchar_t* kFlag = L"--type=";
-    constexpr size_t kFlagLen = 7;
+    static const wchar_t* kUtilityType[] = { L"utility" };
+    if (!HasChromiumCmdLineFlagValue(lower, L"--type=", kUtilityType, _countof(kUtilityType))) {
+        return false;
+    }
 
+    // Chromium/Edge/Brave/Vivaldi/Opera/Whale run Windows IFileOpenDialog / IFileSaveDialog
+    // (Download folder picker, Open, Save As) out-of-process inside an unsandboxed utility service
+    // (`--utility-sub-type=chrome.mojom.UtilWin`, or `chrome.mojom.ShellHandler`).
+    // Headless utility services (NetworkService, StorageService, AudioService, PlatformRuntimeService,
+    // FileUtilService, etc.) are intentionally NOT matched and remain skipped.
+    static const wchar_t* kInteractiveUiSubTypes[] = {
+        L"chrome.mojom.utilwin",
+        L"chrome.mojom.shellhandler"
+    };
+    return HasChromiumCmdLineFlagValue(
+        lower, L"--utility-sub-type=", kInteractiveUiSubTypes, _countof(kInteractiveUiSubTypes));
+}
+
+bool IsCurrentProcessInteractiveUiChromiumUtility() noexcept {
+    int st = g_interactiveUiChromiumUtilState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+    const wchar_t* cmd = GetCommandLineW();
+    const bool detected = (cmd && cmd[0] != L'\0') &&
+        IsInteractiveUiChromiumUtilityCommandLine(std::wstring(cmd));
+    g_interactiveUiChromiumUtilState.store(detected ? 1 : 0, std::memory_order_release);
+    return detected;
+}
+
+bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+
+    // Interactive Windows shell UI utility dialogs (chrome.mojom.UtilWin / ShellHandler) DO draw
+    // real Win32/DirectUI common file/folder dialog text and MUST stay hooked!
+    if (IsInteractiveUiChromiumUtilityCommandLine(cmdLine)) {
+        return false;
+    }
+
+    std::wstring lower = ToLowerW(cmdLine);
     static const wchar_t* kNonRenderingTypes[] = {
         L"gpu-process",
         L"utility",
@@ -1732,33 +1814,7 @@ bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) no
         L"audio",
         L"network"
     };
-
-    size_t pos = 0;
-    while ((pos = lower.find(kFlag, pos)) != std::wstring::npos) {
-        // Require start-of-string or whitespace/quote boundary immediately before "--type="
-        if (pos > 0) {
-            wchar_t prev = lower[pos - 1];
-            if (prev != L' ' && prev != L'\t' && prev != L'"' && prev != L'\'') {
-                pos += kFlagLen;
-                continue;
-            }
-        }
-        const size_t valStart = pos + kFlagLen;
-        size_t valEnd = valStart;
-        while (valEnd < lower.size() &&
-               lower[valEnd] != L' ' && lower[valEnd] != L'\t' &&
-               lower[valEnd] != L'"' && lower[valEnd] != L'\'') {
-            ++valEnd;
-        }
-        const size_t valLen = valEnd - valStart;
-        for (const wchar_t* skipType : kNonRenderingTypes) {
-            if (valLen == wcslen(skipType) && lower.compare(valStart, valLen, skipType) == 0) {
-                return true;
-            }
-        }
-        pos = valEnd;
-    }
-    return false;
+    return HasChromiumCmdLineFlagValue(lower, L"--type=", kNonRenderingTypes, _countof(kNonRenderingTypes));
 }
 
 bool QueryProcessCommandLineW(DWORD pid, std::wstring& outCmdLine) {

@@ -583,7 +583,7 @@ void TryInjectSinglePid(
         subEv.category = L"INJECT";
         subEv.event    = L"inject_skipped_non_rendering_subprocess";
         subEv.site     = L"TryInjectSinglePid";
-        subEv.detail   = L"Skipped Chromium/CEF non-rendering subprocess (--type=gpu-process/utility/crashpad); renderer and UI processes stay hooked";
+        subEv.detail   = L"Skipped Chromium/CEF non-rendering subprocess (--type=gpu-process/utility/crashpad); renderer, UI, and UtilWin file-dialog helpers stay hooked";
         subEv.target   = &subInfo;
         LogDiagEventOnce(subEv);
         markSettled(false);

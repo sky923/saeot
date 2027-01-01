@@ -719,10 +719,25 @@ static void TestGeneralizedProcessAndEngineClassifier() {
         !IsGpuOverlayOrCefUiProcessName(L"chrome.exe") &&
         !IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\OpenBoxLab\\RaiDrive\\RaiDrive.exe") &&
         !IsGpuOverlayOrCefUiImagePath(L"C:\\Windows\\notepad.exe") &&
-        // Chromium/CEF non-rendering subprocess filter (skip gpu-process/utility/crashpad; keep renderer & UI!)
+        // Chromium/CEF non-rendering subprocess filter (skip gpu-process/headless utility/crashpad;
+        // keep renderer, main browser UI, and interactive Windows UI dialog utility helpers chrome.mojom.UtilWin / ShellHandler!)
         IsNonRenderingChromiumSubprocessCommandLine(L"\"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA Web Helper.exe\" --type=gpu-process --no-sandbox") &&
         IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA Web Helper.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=utility --utility-sub-type=storage.mojom.StorageService --service-sandbox-type=service") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=utility --utility-sub-type=audio.mojom.AudioService") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=utility --utility-sub-type=chrome.mojom.UtilWinFake") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=utility") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=gpu-process --utility-sub-type=chrome.mojom.UtilWin") &&
         IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=crashpad-handler /prefetch:7") &&
+        IsInteractiveUiChromiumUtilityCommandLine(L"\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --type=utility --utility-sub-type=chrome.mojom.UtilWin --lang=ko --service-sandbox-type=none /prefetch:8") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --type=utility --utility-sub-type=chrome.mojom.UtilWin --lang=ko --service-sandbox-type=none /prefetch:8") &&
+        IsInteractiveUiChromiumUtilityCommandLine(L"\"msedge.exe\" --type=utility --utility-sub-type=chrome.mojom.UtilWin --service-sandbox-type=none") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"msedge.exe\" --type=utility --utility-sub-type=chrome.mojom.UtilWin --service-sandbox-type=none") &&
+        IsInteractiveUiChromiumUtilityCommandLine(L"\"brave.exe\" \"--type=utility\" --utility-sub-type=\"chrome.mojom.ShellHandler\" --service-sandbox-type=none") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"brave.exe\" \"--type=utility\" --utility-sub-type=\"chrome.mojom.ShellHandler\" --service-sandbox-type=none") &&
+        !IsInteractiveUiChromiumUtilityCommandLine(L"chrome.exe --type=utility --utility-sub-type=network.mojom.NetworkService") &&
+        !IsInteractiveUiChromiumUtilityCommandLine(L"chrome.exe --type=gpu-process --utility-sub-type=chrome.mojom.UtilWin") &&
+        !IsCurrentProcessInteractiveUiChromiumUtility() &&
         !IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA Web Helper.exe\" --type=renderer --lang=ko") &&
         !IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA App.exe\"") &&
         !IsNonRenderingChromiumSubprocessCommandLine(L"\"RaiDrive.exe\"") &&
@@ -18831,6 +18846,119 @@ static void TestWtPowerShellEmojiGraphemeAndAtomicEdit() {
     }
 }
 
+// ============================================================================
+// Test 37: Chromium UtilWin Dialog Hooking & Font Substitution GDI 'gasp' Warnings
+// ============================================================================
+static void TestChromiumUtilWinAndFontSubGaspWarnings() {
+    printf("\n[Test 37] Chromium UtilWin Dialog Hooking & Font Substitution GDI gasp Warnings\n");
+
+    // 1. Pure OpenType 'gasp' evaluator across OTF/CFF, missing gasp, Arial/Tahoma (0x0005), Segoe UI (0x0007), Noto (0x000A)
+    {
+        auto makeGasp = [](uint16_t ver, std::initializer_list<std::pair<uint16_t, uint16_t>> ranges) {
+            std::vector<uint8_t> b;
+            auto put16 = [&](uint16_t v) {
+                b.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+                b.push_back(static_cast<uint8_t>(v & 0xFFu));
+            };
+            put16(ver);
+            put16(static_cast<uint16_t>(ranges.size()));
+            for (const auto& r : ranges) {
+                put16(r.first);
+                put16(r.second);
+            }
+            return b;
+        };
+
+        const auto gaspSegoe  = makeGasp(1u, { { 8u, 0x000Au }, { 19u, 0x0007u }, { 0xFFFFu, 0x000Fu } });
+        const auto gaspNoto   = makeGasp(1u, { { 0xFFFFu, 0x000Au } });
+        const auto gaspArial  = makeGasp(1u, { { 8u, 0x000Au }, { 17u, 0x0005u }, { 0xFFFFu, 0x000Fu } });
+        const auto gaspTahoma = makeGasp(1u, { { 8u, 0x000Au }, { 16u, 0x0005u }, { 17u, 0x0007u }, { 0xFFFFu, 0x000Fu } });
+        const auto gaspShort  = makeGasp(1u, { { 14u, 0x000Au } });
+        const uint8_t gaspTrunc[4] = { 0, 1, 0, 0 };
+
+        const bool evalOk =
+            EvaluateGaspTableForUiGdiStandard(false, true,  nullptr, 0u) == FontGdiStandardGaspSupport::Supported &&
+            EvaluateGaspTableForUiGdiStandard(true,  true,  nullptr, 0u) == FontGdiStandardGaspSupport::Supported &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, nullptr, 0u) == FontGdiStandardGaspSupport::MissingGaspTable &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspTrunc, sizeof(gaspTrunc)) == FontGdiStandardGaspSupport::MissingGaspTable &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspSegoe.data(),  gaspSegoe.size())  == FontGdiStandardGaspSupport::Supported &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspNoto.data(),   gaspNoto.size())   == FontGdiStandardGaspSupport::Supported &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspArial.data(),  gaspArial.size())  == FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspTahoma.data(), gaspTahoma.size()) == FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes &&
+            EvaluateGaspTableForUiGdiStandard(true,  false, gaspShort.data(),  gaspShort.size())  == FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes;
+        CHECK(evalOk,
+              "EvaluateGaspTableForUiGdiStandard classifies OTF/CFF, missing gasp, UI-range DOGRAY off (Arial/Tahoma) & supported fonts accurately");
+    }
+
+    // 2. Live installed system font probe (zero false Arial fallback on uninstalled fonts!)
+    {
+        bool liveOk =
+            GetInstalledFontGdiStandardGaspSupport(L"SaeotNonExistentGaspTestFont_99999") == FontGdiStandardGaspSupport::Unknown &&
+            GetInstalledFontGdiStandardGaspSupport(L"") == FontGdiStandardGaspSupport::Unknown;
+        if (IsFontInstalledOnSystem(L"Segoe UI")) {
+            liveOk = liveOk && (GetInstalledFontGdiStandardGaspSupport(L"Segoe UI") == FontGdiStandardGaspSupport::Supported);
+        }
+        if (IsFontInstalledOnSystem(L"Malgun Gothic")) {
+            liveOk = liveOk && (GetInstalledFontGdiStandardGaspSupport(L"Malgun Gothic") == FontGdiStandardGaspSupport::Supported);
+        }
+        if (IsFontInstalledOnSystem(L"Arial")) {
+            liveOk = liveOk && (GetInstalledFontGdiStandardGaspSupport(L"Arial") == FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes);
+        }
+        if (IsFontInstalledOnSystem(L"Tahoma")) {
+            liveOk = liveOk && (GetInstalledFontGdiStandardGaspSupport(L"Tahoma") == FontGdiStandardGaspSupport::NoGrayscaleAtUiSizes);
+        }
+        if (IsFontInstalledOnSystem(L"New Gulim")) {
+            liveOk = liveOk && (GetInstalledFontGdiStandardGaspSupport(L"New Gulim") == FontGdiStandardGaspSupport::MissingGaspTable);
+        }
+        CHECK(liveOk,
+              "Live GetInstalledFontGdiStandardGaspSupport detects Segoe UI/Malgun (Supported), Arial/Tahoma (NoGrayscaleAtUiSizes), New Gulim (Missing) & Unknown for uninstalled");
+    }
+
+    // 3. 5-language i18n parity + MainWindow / hook DLL wiring contracts
+    {
+        const std::wstring savedLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        bool i18nOk = true;
+        for (const wchar_t* lang : langs) {
+            i18n::SetLanguage(lang);
+            const std::wstring s1 = i18n::Tr("gui.fontsub.gasp.missing_warn");
+            const std::wstring s2 = i18n::Tr("gui.fontsub.gasp.no_ui_gray_warn");
+            if (s1.empty() || s1 == L"gui.fontsub.gasp.missing_warn" ||
+                s2.empty() || s2 == L"gui.fontsub.gasp.no_ui_gray_warn") {
+                i18nOk = false;
+            }
+        }
+        i18n::SetLanguage(savedLang);
+
+        auto readSrc = [](const wchar_t* relPath) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 4; ++up) {
+                std::wstring cand = dir + L"\\" + relPath;
+                std::ifstream f(cand, std::ios::binary);
+                if (f.is_open()) {
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string uiSrc  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string dllSrc = readSrc(L"src\\hook\\dllmain.cpp");
+        const std::string puaSrc = readSrc(L"src\\hook\\chromium_pua_hook.cpp");
+        const bool wiredOk =
+            i18nOk &&
+            uiSrc.find("FormatFontGaspWarningText") != std::string::npos &&
+            uiSrc.find("gui.fontsub.gasp.missing_warn") != std::string::npos &&
+            uiSrc.find("gui.fontsub.gasp.no_ui_gray_warn") != std::string::npos &&
+            dllSrc.find("IsCurrentProcessInteractiveUiChromiumUtility") != std::string::npos &&
+            puaSrc.find("IsCurrentProcessInteractiveUiChromiumUtility") != std::string::npos;
+        CHECK(wiredOk,
+              "All 5 languages localize gasp warnings & MainWindow/dllmain/chromium_pua_hook wire gasp warnings + UtilWin exemptions");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19193,6 +19321,7 @@ int main(int argc, char** argv) {
     TestTerminalNfdMinttyAndUiRefinements();
     TestGlobalRegionsSelfCycleNfdAndInstantSidebar();
     TestWtPowerShellEmojiGraphemeAndAtomicEdit();
+    TestChromiumUtilWinAndFontSubGaspWarnings();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
