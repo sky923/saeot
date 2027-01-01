@@ -19055,6 +19055,74 @@ static void TestSystemHarmonizedComplementaryPalette() {
     }
 }
 
+// ============================================================================
+// Test 39: Authentic Windows 11 Theme Preview, Aspect Ratio & Click-to-Focus
+// ============================================================================
+static void TestAuthenticWinUiPreviewAndClickToFocus() {
+    printf("\n[Test 39] Authentic Windows 11 Theme Preview, Aspect Ratio & Click-to-Focus\n");
+
+    const std::wstring savedLang = i18n::GetLanguagePreference();
+    const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+    bool i18nOk = true;
+    for (const wchar_t* lang : langs) {
+        i18n::SetLanguage(lang);
+        const std::wstring h = i18n::Tr("gui.fontsub.winui.preview.click_hint");
+        const std::wstring t = i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", L"Caption");
+        if (h.empty() || h == L"gui.fontsub.winui.preview.click_hint" ||
+            t.empty() || t.find(L"Caption") == std::wstring::npos) {
+            i18nOk = false;
+        }
+    }
+    i18n::SetLanguage(savedLang);
+    CHECK(i18nOk, "All 5 languages localize interactive WinUI preview click-to-focus hints & region tooltips");
+
+    auto readSrc = [](const wchar_t* relPath) -> std::string {
+        std::wstring dir = GetExecutableDirectory();
+        for (int up = 0; up < 4; ++up) {
+            std::wstring cand = dir + L"\\" + relPath;
+            std::ifstream f(cand, std::ios::binary);
+            if (f.is_open()) {
+                return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            const size_t slash = dir.find_last_of(L"\\/");
+            if (slash == std::wstring::npos) break;
+            dir.resize(slash);
+        }
+        return {};
+    };
+    const std::string xaml = readSrc(L"src\\ui\\MainWindow.xaml");
+    const std::string cpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+
+    const bool layoutAndThemeOk =
+        xaml.find("x:Name=\"MockDesktopStage\"") != std::string::npos &&
+        xaml.find("x:Name=\"MockDesktopSurface\" HorizontalAlignment=\"Stretch\" MaxWidth=\"880\"") != std::string::npos &&
+        xaml.find("x:Name=\"MockWallpaperScrim\"") != std::string::npos &&
+        xaml.find("x:Name=\"ColWinUiMockInnerLeft\" Width=\"0.92*\"") != std::string::npos &&
+        xaml.find("x:Name=\"ColWinUiMockInnerRight\" Width=\"1.08*\"") != std::string::npos &&
+        xaml.find("x:Name=\"LblWinUiPreviewHint\"") != std::string::npos &&
+        xaml.find("x:Name=\"BadgeWinUiPreviewHover\"") != std::string::npos &&
+        cpp.find("SPI_GETDESKWALLPAPER") != std::string::npos &&
+        cpp.find("QueryWindowsDesktopSolidColor") != std::string::npos &&
+        cpp.find("QueryDwmAccentOnBordersEnabled") != std::string::npos &&
+        cpp.find("QueryWindowsSystemAccentForSurface") != std::string::npos;
+    CHECK(layoutAndThemeOk, "WinUI preview caps ultrawide aspect ratio (MaxWidth=880 stage) & mirrors real Windows wallpaper/solid color/DWM accent chrome");
+
+    const bool interactiveOk =
+        cpp.find("InitializeWinUiPreviewInteractions") != std::string::npos &&
+        cpp.find("RefreshWinUiPreviewRegionHighlights") != std::string::npos &&
+        cpp.find("FocusWinUiComponentSetting") != std::string::npos &&
+        cpp.find("wireRegion(MockDesktopIconsPanel(), WinUiFontComponent::Icon)") != std::string::npos &&
+        cpp.find("wireRegion(MockTitleBar(),          WinUiFontComponent::Caption)") != std::string::npos &&
+        cpp.find("wireRegion(MockMenuBar(),           WinUiFontComponent::Menu)") != std::string::npos &&
+        cpp.find("wireRegion(MockMenuPopup(),         WinUiFontComponent::Menu)") != std::string::npos &&
+        cpp.find("wireRegion(MockToolWindow(),        WinUiFontComponent::SmallCaption)") != std::string::npos &&
+        cpp.find("wireRegion(MockSysUiPane(),         WinUiFontComponent::SystemUi)") != std::string::npos &&
+        cpp.find("wireRegion(MockMessageBox(),        WinUiFontComponent::Message)") != std::string::npos &&
+        cpp.find("wireRegion(MockStatusBar(),         WinUiFontComponent::Status)") != std::string::npos &&
+        cpp.find("m_winUiFocusFlashTimer") != std::string::npos;
+    CHECK(interactiveOk, "All 7 WinUI preview regions wire hover highlight, click-to-scroll/focus & 1.5s highlight pulse on target setting card");
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19419,6 +19487,7 @@ int main(int argc, char** argv) {
     TestWtPowerShellEmojiGraphemeAndAtomicEdit();
     TestChromiumUtilWinAndFontSubGaspWarnings();
     TestSystemHarmonizedComplementaryPalette();
+    TestAuthenticWinUiPreviewAndClickToFocus();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -502,6 +502,9 @@ private:
     void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
     void RefreshFontSubPriorityAndPreviews();
     void ScheduleRefreshFontSubPriorityAndPreviews();
+    void InitializeWinUiPreviewInteractions();
+    void RefreshWinUiPreviewRegionHighlights();
+    void FocusWinUiComponentSetting(saeot::WinUiFontComponent comp);
     void UpdateWinUiLivePreview(const saeot::FontSubPriorityReport& report);
     void SyncFontSubFromBackend(bool forceResetDraft);
     void UpdateCommonStylePreview(int commonIdx,
@@ -756,6 +759,14 @@ private:
     WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
     std::function<void()> m_commonSyncButtons[3];
     bool     m_winUiCardsBuilt = false;
+    bool     m_winUiPreviewWired = false;
+    int      m_hoveredWinUiPreviewComp = -1;
+    int      m_selectedWinUiPreviewComp = -1;
+    int      m_highlightedWinUiCardIdx = -1;
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_winUiFocusFlashTimer{ nullptr };
+    std::wstring m_cachedWallpaperPath;
+    uint64_t m_cachedWallpaperMtime = 0;
+    winrt::Microsoft::UI::Xaml::Media::ImageBrush m_cachedWallpaperBrush{ nullptr };
     uint64_t m_fontSubSyncedRev = 0;
     bool     m_fontSubDirty = false;
     bool     m_fontSubRebuildQueued = false;

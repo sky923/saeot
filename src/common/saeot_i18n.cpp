@@ -525,6 +525,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.priority.desc"]       = L"아래 탭은 폰트 교체 적용 우선순위 순으로 배치되어 있습니다. 폰트군 별 대체 규칙이 항상 최우선이며, 윈도우 UI 시스템 폰트 교체는 공통 스타일 대표 폰트 교체보다 우선합니다. 하위 순위에 지정한 폰트가 상위 규칙에서 재지정되거나 충돌하면 상위 우선순위를 따르며 각 항목 아래에 조정 사유가 표시됩니다.";
     m["gui.fontsub.winui.preview.title"] = L"윈도우 UI 컴포넌트별 실시간 미리보기";
     m["gui.fontsub.winui.preview.desc"]  = L"아래에서 각 Windows UI 컴포넌트의 폰트를 지정하면 창 타이틀바·도구 창·메뉴·대화상자·상태 표시줄·바탕 화면 아이콘의 모양새와 우선순위가 반영된 최종 폰트가 즉시 표시됩니다.";
+    m["gui.fontsub.winui.preview.click_hint"]       = L"미리보기의 각 UI 영역을 클릭하면 아래 해당 폰트 설정 카드로 바로 이동하고 포커스합니다.";
+    m["gui.fontsub.winui.preview.click_region_tip"] = L"클릭하여 [%s] 설정으로 이동";
     m["gui.fontsub.winui.preview.caption"]     = L"새옷 (saeot) — 문서.txt";
     m["gui.fontsub.winui.preview.menu_bar"]    = L"파일(F)    편집(E)    보기(V)    도움말(H)";
     m["gui.fontsub.winui.preview.menu_item1"]  = L"새로 만들기   Ctrl+N";
@@ -1729,6 +1731,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.priority.desc"]       = L"Tabs below are ordered by replacement priority. Font Group Rules always take highest priority, followed by Windows UI System Fonts, then Common Style Fonts. Whenever a lower-priority font conflicts with or is redirected by a higher rule, the higher rule wins and the reason is displayed beneath that item.";
     m["gui.fontsub.winui.preview.title"] = L"Live Windows UI Component Preview";
     m["gui.fontsub.winui.preview.desc"]  = L"Pick fonts for each Microsoft Windows UI component below to preview titlebars, tool windows, menus, dialogs, status bars, tooltips, and desktop icons with priority-resolved effective fonts.";
+    m["gui.fontsub.winui.preview.click_hint"]       = L"Click any UI region in the preview to jump directly to its font setting card below.";
+    m["gui.fontsub.winui.preview.click_region_tip"] = L"Click to jump to [%s] settings";
     m["gui.fontsub.winui.preview.caption"]     = L"saeot — Document.txt";
     m["gui.fontsub.winui.preview.menu_bar"]    = L"File    Edit    View    Help";
     m["gui.fontsub.winui.preview.menu_item1"]  = L"New File      Ctrl+N";

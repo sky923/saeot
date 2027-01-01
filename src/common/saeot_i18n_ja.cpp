@@ -457,6 +457,8 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.priority.desc"]       = L"下のタブはフォント置換の適用優先順位順に並んでいます。フォントグループ別置換ルールが常に最優先され、次に Windows UI システムフォント置換、その次に共通スタイル代表フォント置換が適用されます。下位の設定が上位ルールによって再指定または競合する場合は上位が優先され、各項目の下に調整理由が表示されます。";
     m["gui.fontsub.winui.preview.title"] = L"Windows UI コンポーネント別リアルタイムプレビュー";
     m["gui.fontsub.winui.preview.desc"]  = L"以下で各 Windows UI コンポーネントのフォントを指定すると、タイトルバー・ツールウィンドウ・メニュー・ダイアログ・ステータスバー・ツールチップ・デスクトップアイコンの見た目と優先順位反映後の最終フォントが即座に確認できます。";
+    m["gui.fontsub.winui.preview.click_hint"]       = L"プレビュー内の各 UI 領域をクリックすると、下の該当フォント設定カードへ直接移動してフォーカスします。";
+    m["gui.fontsub.winui.preview.click_region_tip"] = L"クリックして [%s] の設定へ移動";
     m["gui.fontsub.winui.preview.caption"]     = L"saeot (새옷) — ドキュメント.txt";
     m["gui.fontsub.winui.preview.menu_bar"]    = L"ファイル(F)    編集(E)    表示(V)    ヘルプ(H)";
     m["gui.fontsub.winui.preview.menu_item1"]  = L"新規作成(N)   Ctrl+N";
