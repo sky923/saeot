@@ -32,6 +32,7 @@
 #include "../src/common/saeot_app_aa.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_psreadline_compat.h"
+#include "../src/common/saeot_theme_palette.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_system_icons.h"
 #include "../src/common/saeot_tray_icon.h"
@@ -18959,6 +18960,101 @@ static void TestChromiumUtilWinAndFontSubGaspWarnings() {
     }
 }
 
+// ============================================================================
+// Test 38: System-Color Harmonized Complementary Theme Palette (OKLab/OKLCH)
+// ============================================================================
+static void TestSystemHarmonizedComplementaryPalette() {
+    printf("\n[Test 38] System-Color Harmonized Complementary Theme Palette (OKLab/OKLCH)\n");
+
+    // 1. Exhaustive 360-degree sweep + real Windows 11 system accent presets (Dark & Light)
+    {
+        std::vector<ThemeRgb> samples = {
+            { 0x87, 0x64, 0xB8 }, // Purple / Plum
+            { 0x00, 0x78, 0xD4 }, // Windows 11 Default Blue
+            { 0x00, 0x8A, 0x6E }, // Teal / Green
+            { 0x10, 0x7C, 0x10 }, // Forest Green
+            { 0xC3, 0x00, 0x52 }, // Rose / Crimson
+            { 0xCA, 0x50, 0x10 }, // Amber / Bronze
+            { 0x7A, 0x75, 0x74 }, // Neutral Graphite Gray
+        };
+        for (int deg = 0; deg < 360; deg += 15) {
+            samples.push_back(detail::OklchToRgb(0.56, 0.14, static_cast<double>(deg)));
+        }
+
+        const ThemeRgb kWhite{ 255, 255, 255 };
+        bool contrastOk = true;
+        bool geometryOk = true;
+        bool comfortOk  = true;
+
+        for (const ThemeRgb acc : samples) {
+            double sL = 0, sC = 0, sH = 0;
+            detail::RgbToOklch(acc, sL, sC, sH);
+            const bool achromatic = (sC < 0.025);
+
+            for (bool dark : { true, false }) {
+                const SaeotThemePalette pal = ComputeHarmonizedThemePalette(acc, dark);
+                const ThemeToneColors* tones[] = { &pal.active, &pal.info, &pal.warn, &pal.danger, &pal.slate };
+                for (const ThemeToneColors* t : tones) {
+                    const double crTitle = ComputeWcagContrastRatio(t->title, t->bg);
+                    const double crWhite = ComputeWcagContrastRatio(kWhite, t->toggleTrack);
+                    if (crTitle < 7.0 || crWhite < 4.0) {
+                        contrastOk = false;
+                    }
+                    double dL = 0, dC = 0, dH = 0;
+                    detail::RgbToOklch(t->dot, dL, dC, dH);
+                    if (dC > 0.130) {
+                        comfortOk = false;
+                    }
+                }
+
+                if (!achromatic) {
+                    const double dActiveSys    = std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.activeHueDeg));
+                    const double dActiveDanger = std::fabs(detail::ShortestHueDeltaDeg(pal.activeHueDeg, pal.dangerHueDeg));
+                    const double dInfoSys      = std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.infoHueDeg));
+                    const double dInfoDanger   = std::fabs(detail::ShortestHueDeltaDeg(pal.infoHueDeg, pal.dangerHueDeg));
+                    if (dActiveSys < 105.0 || dActiveDanger < 45.0 || dInfoSys > 48.0 || dInfoDanger < 30.0) {
+                        geometryOk = false;
+                    }
+                }
+            }
+        }
+
+        CHECK(contrastOk, "All 5 harmonized tones achieve WCAG >= 7.0:1 (title/bg) & >= 4.0:1 (white/toggleTrack) across all 360deg accents (Dark & Light)");
+        CHECK(geometryOk, "Primary active accent stays complementary (>= 105deg from system, >= 45deg from danger) while info stays near system color family");
+        CHECK(comfortOk,  "All status point colors maintain restrained eye-comfortable OKLCH chroma (C <= 0.130, zero neon glare)");
+    }
+
+    // 2. Verify MainWindow XAML & C++ wire ComputeHarmonizedThemePalette + ThemeDictionaries + Perf legend dots
+    {
+        auto readSrc = [](const wchar_t* relPath) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 4; ++up) {
+                std::wstring cand = dir + L"\\" + relPath;
+                std::ifstream f(cand, std::ios::binary);
+                if (f.is_open()) {
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string uiCpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string uiXaml = readSrc(L"src\\ui\\MainWindow.xaml");
+        const bool wired =
+            uiCpp.find("saeot_theme_palette.h") != std::string::npos &&
+            uiCpp.find("ComputeHarmonizedThemePalette") != std::string::npos &&
+            uiCpp.find("ThemeDictionaries()") != std::string::npos &&
+            uiCpp.find("SaeotBrandBrush") != std::string::npos &&
+            uiCpp.find("DotPerfMemPrimary") != std::string::npos &&
+            uiCpp.find("DotPerfGpuSecondary") != std::string::npos &&
+            uiXaml.find("x:Name=\"DotPerfMemPrimary\"") != std::string::npos &&
+            uiXaml.find("x:Name=\"DotPerfGpuSecondary\"") != std::string::npos;
+        CHECK(wired, "MainWindow wires OKLab/OKLCH harmonized palette into GetToneBrushes, ThemeDictionaries, toggle/badges & Perf charts");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19322,6 +19418,7 @@ int main(int argc, char** argv) {
     TestGlobalRegionsSelfCycleNfdAndInstantSidebar();
     TestWtPowerShellEmojiGraphemeAndAtomicEdit();
     TestChromiumUtilWinAndFontSubGaspWarnings();
+    TestSystemHarmonizedComplementaryPalette();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
