@@ -1218,14 +1218,16 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.snake.col.score"]               = L"獲得スコア";
     m["gui.snake.col.stage"]               = L"到達ステージ";
     m["gui.snake.col.date"]                = L"記録日時";
-    m["gui.snake.highscores.empty"]        = L"まだ記録がありません。[挑戦] を押して 500 ステージのスネークに挑戦してみましょう。";
+    m["gui.snake.highscores.empty"]        = L"まだ記録がありません。[挑戦] を押して 1,000 ステージのスネークに挑戦してみましょう。";
     m["gui.snake.page.title"]              = L"スネーク";
-    m["gui.snake.page.desc"]               = L"ライフ 1 つだけで 500 ステージに挑戦します。進むほどサブピクセル描画から滑らかな Saeot レンダリングへと変化します。";
+    m["gui.snake.page.desc"]               = L"ライフ 1 つだけでノンストップ 1,000 ステージに挑戦します。難易度が急上昇しグリッドも拡大、サブピクセル描画が滑らかな Saeot レンダリングへと進化します。";
     m["gui.snake.hud.stage"]               = L"ステージ %d / %d";
     m["gui.snake.hud.score"]               = L"スコア %d";
     m["gui.snake.hud.food"]                = L"目標 %d / %d";
+    m["gui.snake.hud.grid"]                = L"グリッド %d×%d";
     m["gui.snake.hud.lives"]               = L"ライフ %d";
     m["gui.snake.hud.style"]               = L"サブピクセル → Saeot %d%%";
+    m["gui.snake.banner.grid_up"]          = L"グリッド拡大 %d×%d";
     m["gui.snake.btn.start"]               = L"スタート";
     m["gui.snake.btn.pause"]               = L"一時停止";
     m["gui.snake.btn.resume"]              = L"再開";
@@ -1238,11 +1240,11 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.snake.overlay.clear_title"]     = L"ステージ %d クリア！";
     m["gui.snake.overlay.clear_sub"]       = L"次のステージへ進みます...";
     m["gui.snake.overlay.gameover_title"]  = L"ゲームオーバー";
-    m["gui.snake.overlay.gameover_sub"]    = L"最終スコア %d · 到達ステージ %d / 500";
-    m["gui.snake.overlay.victory_title"]   = L"全 500 ステージ完全制覇！";
+    m["gui.snake.overlay.gameover_sub"]    = L"最終スコア %d · 到達ステージ %d / 1000";
+    m["gui.snake.overlay.victory_title"]   = L"全 1,000 ステージ完全制覇！";
     m["gui.snake.overlay.victory_sub"]     = L"最終スコア %d · Saeot レンダリング達成！";
     m["gui.snake.overlay.new_record"]      = L"★ ハイスコア Top 10 に登録されました！";
-    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → または W A S D · 一時停止: Space / P · 公平なプレイのため 4:3 固定比率 (24×18) で表示されます。";
+    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → または W A S D · 一時停止: Space / P · 公平なプレイのため 4:3 固定比率 (20×15 → 48×36 動的グリッド) で表示されます。";
 }
 
 } // namespace saeot::i18n

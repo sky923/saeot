@@ -4708,7 +4708,7 @@
                 </ScrollViewer>
 
                 <!-- ================================================================ -->
-                <!-- HIDDEN PAGE: Snake 500-Stage Challenge (Fixed 4:3 Aspect Ratio)  -->
+                <!-- HIDDEN PAGE: Snake 1000-Stage Challenge (Fixed 4:3 Aspect Ratio) -->
                 <!-- ================================================================ -->
                 <Grid x:Name="PageSnake" Visibility="Collapsed" Padding="24,16,24,18" RowSpacing="12">
                     <Grid.RowDefinitions>
@@ -4754,6 +4754,10 @@
                                         Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}">
                                     <TextBlock x:Name="LblSnakeFood" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas" />
                                 </Border>
+                                <Border x:Name="BadgeSnakeGrid" CornerRadius="6" Padding="9,4" BorderThickness="1"
+                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}">
+                                    <TextBlock x:Name="LblSnakeGrid" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas" />
+                                </Border>
                                 <Border x:Name="BadgeSnakeLives" CornerRadius="6" Padding="9,4" BorderThickness="1"
                                         Background="{ThemeResource SaeotDangerSoftBg}" BorderBrush="{ThemeResource SaeotDangerSoftBorder}">
                                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -4785,7 +4789,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- Fixed 4:3 Aspect Ratio Fair Playfield Stage (identical 24x18 grid ratio on every window size!) -->
+                    <!-- Fixed 4:3 Aspect Ratio Fair Playfield Stage (dynamic 20x15..48x36 4:3 grid!) -->
                     <Border x:Name="SnakePlayfieldStage" Grid.Row="2" CornerRadius="12" Padding="12" BorderThickness="1"
                             Background="{ThemeResource SaeotSubtleSurface}"
                             BorderBrush="{ThemeResource SaeotCardBorder}"
@@ -4797,7 +4801,18 @@
                                     BorderBrush="{ThemeResource SaeotBrandSoftBorder}" Padding="0">
                                 <Grid x:Name="SnakePlayfieldCanvasHost" Width="720" Height="540">
                                     <Image x:Name="ImgSnakeCanvas" Width="720" Height="540" Stretch="Fill" />
-                                    <!-- Crisp State Overlay (Ready / Paused / Stage Clear / Game Over / Victory) -->
+                                    <!-- Non-Blocking Stage Clear Celebration Toast (game NEVER pauses!) -->
+                                    <Border x:Name="SnakeStageBanner" CornerRadius="999" Padding="16,6" BorderThickness="1"
+                                            Background="{ThemeResource SaeotBrandSoftBg}"
+                                            BorderBrush="{ThemeResource SaeotBrandSoftBorder}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Top"
+                                            Margin="0,14,0,0" IsHitTestVisible="False"
+                                            Visibility="Collapsed" Opacity="0">
+                                        <TextBlock x:Name="LblSnakeStageBanner" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource SaeotBrandTitle}"
+                                                   TextAlignment="Center" />
+                                    </Border>
+                                    <!-- Crisp State Overlay (Ready / Paused / Game Over / Victory) -->
                                     <Border x:Name="SnakeOverlayPanel" CornerRadius="12" Padding="24,18" BorderThickness="1"
                                             Background="{ThemeResource SaeotCardBackground}"
                                             BorderBrush="{ThemeResource SaeotBrandSoftBorder}"

@@ -1218,14 +1218,16 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.snake.col.score"]               = L"获得分数";
     m["gui.snake.col.stage"]               = L"到达关卡";
     m["gui.snake.col.date"]                = L"记录日期";
-    m["gui.snake.highscores.empty"]        = L"暂无记录。点击 [挑战] 按钮开始 500 关贪吃蛇挑战。";
+    m["gui.snake.highscores.empty"]        = L"暂无记录。点击 [挑战] 按钮开始 1,000 关贪吃蛇挑战。";
     m["gui.snake.page.title"]              = L"贪吃蛇";
-    m["gui.snake.page.desc"]               = L"仅凭 1 条生命挑战 500 个递进关卡。随着关卡推进，画面将从子像素风格逐渐演变为柔和的 Saeot 渲染风格。";
+    m["gui.snake.page.desc"]               = L"仅凭 1 条生命挑战不间断的 1,000 个激进递进关卡。网格规模随难度动态扩展，画面从子像素风格逐渐演变为柔和的 Saeot 渲染风格。";
     m["gui.snake.hud.stage"]               = L"关卡 %d / %d";
     m["gui.snake.hud.score"]               = L"分数 %d";
     m["gui.snake.hud.food"]                = L"目标 %d / %d";
+    m["gui.snake.hud.grid"]                = L"网格 %d×%d";
     m["gui.snake.hud.lives"]               = L"生命 %d";
     m["gui.snake.hud.style"]               = L"子像素 → Saeot %d%%";
+    m["gui.snake.banner.grid_up"]          = L"网格扩展 %d×%d";
     m["gui.snake.btn.start"]               = L"开始";
     m["gui.snake.btn.pause"]               = L"暂停";
     m["gui.snake.btn.resume"]              = L"继续";
@@ -1238,11 +1240,11 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.snake.overlay.clear_title"]     = L"第 %d 关通关！";
     m["gui.snake.overlay.clear_sub"]       = L"正在进入下一关...";
     m["gui.snake.overlay.gameover_title"]  = L"游戏结束";
-    m["gui.snake.overlay.gameover_sub"]    = L"最终分数 %d · 到达关卡 %d / 500";
-    m["gui.snake.overlay.victory_title"]   = L"全部 500 关完美通关！";
+    m["gui.snake.overlay.gameover_sub"]    = L"最终分数 %d · 到达关卡 %d / 1000";
+    m["gui.snake.overlay.victory_title"]   = L"全部 1,000 关完美通关！";
     m["gui.snake.overlay.victory_sub"]     = L"最终分数 %d · Saeot 渲染达成！";
     m["gui.snake.overlay.new_record"]      = L"★ 已载入贪吃蛇最高记录 Top 10！";
-    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → 或 W A S D · 暂停: Space / P · 为保证公平，采用固定 4:3 比例 (24×18) 显示。";
+    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → 或 W A S D · 暂停: Space / P · 为保证公平，采用固定 4:3 比例 (20×15 → 48×36 动态网格) 显示。";
 }
 
 } // namespace saeot::i18n
