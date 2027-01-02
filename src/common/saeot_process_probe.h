@@ -145,6 +145,17 @@ bool IsCurrentProcessWpfRuntime() noexcept;
 bool IsCurrentProcessGeckoBrowser() noexcept;
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
+// Pure decision helper for CIG Chromium browser classification (Chrome/Edge/Brave/Vivaldi/Opera/Whale/WebView2).
+// Strictly excludes Non-CIG CEF apps (libcef.dll: NVIDIA App, Steam, Spotify) that statically import chrome_elf.dll,
+// while preserving Chrome/Edge/etc. even when GPU overlays (nvspcap64.dll / rtsshooks64.dll) are injected!
+bool IsCigChromiumBrowserContext(
+    bool isSandboxed,
+    bool isGecko,
+    bool isWpf,
+    bool isInteractiveUiUtil,
+    bool hasLibcef,
+    bool isGpuOverlayOrCefUi,
+    bool hasCigBrowserMod) noexcept;
 bool IsCurrentProcessCigChromiumBrowser() noexcept;
 // Returns true when the current process is an interactive GPU companion/overlay or CEF UI host
 // (NVIDIA App/Overlay/Web Helper, AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, or any process
@@ -236,6 +247,30 @@ bool IsCurrentProcessInteractiveUiChromiumUtility() noexcept;
 // utility dialogs (chrome.mojom.UtilWin / chrome.mojom.ShellHandler) so their text stays hooked!
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsNonRenderingChromiumSubprocessPid(DWORD pid);
+// Returns true for Chromium/CEF renderer subprocess command lines (`--type=renderer`).
+bool IsChromiumRendererSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
+// Pure startup-settling policy for GPU companion / overlay / CEF UI processes (NVIDIA App, NVIDIA Overlay,
+// AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, CefViewWing, Wallpaper Engine, libcef.dll hosts):
+// - Renderer subprocess (`--type=renderer`): waits >= 1500ms so sandbox::TargetServices::LowerToken(),
+//   initial SPA/JS bootstrap, and GPU compositor IPC settle cleanly before hook attachment.
+// - Main UI/overlay process: waits >= 1500ms (past chrome_elf + CefInitialize + multi-plugin LoadLibraryExW storm)
+//   and, if a visible top-level window exists, verifies it responds to WM_NULL without hanging!
+bool EvaluateGpuOverlayCefStartupSettled(
+    uint64_t uptimeMs,
+    bool isRendererSubprocess,
+    bool hasVisibleWindow,
+    bool visibleWindowResponsive) noexcept;
+// Pure policy for passive cross-process UIA focus probing (used only when LeftAlt/RightAlt is the
+// macOS subword trigger to preserve browser Alt+Left/Right Back/Forward). Always returns false for
+// Windows 11 XAML Settings/Shell hosts and GPU companion/overlay/CEF hosts (e.g. NVIDIA App.exe,
+// which links OLEACC + UIAutomationCore) so passive UIA RPCs never stall startup even when unhooked!
+bool ShouldRunPassiveUiaNonEditProbe(
+    bool subwordEnabled,
+    bool isAltTrigger,
+    const std::wstring& procNameLower,
+    const std::wstring& fullExePath) noexcept;
+// Checks whether `pid` owns any visible top-level window and, if so, whether at least one responds to WM_NULL.
+bool HasResponsiveVisibleTopLevelWindowForPid(DWORD pid, bool& outHasVisibleWindow) noexcept;
 // Queries the full command line of another process via NtQueryInformationProcess(ProcessCommandLineInformation)
 // requiring only PROCESS_QUERY_LIMITED_INFORMATION (zero VM read).
 bool QueryProcessCommandLineW(DWORD pid, std::wstring& outCmdLine);

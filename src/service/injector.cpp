@@ -513,9 +513,19 @@ void TryInjectSinglePid(
             if (!IsProcessReadyForClickToRunInjection(pid)) {
                 return;
             }
-        } else if (!HasVisibleTopLevelWindowForPid(pid) &&
-                   !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
-            return;
+        } else {
+            std::wstring deferPath;
+            if (IsGpuOverlayOrCefUiProcessName(nameLower) ||
+                (GetProcessFullImagePath(pid, deferPath) && IsGpuOverlayOrCefUiImagePath(deferPath))) {
+                // Respect post-settle backoff for GPU companion / CEF suites (NVIDIA App, Overlay,
+                // CefViewWing, Wallpaper Engine, libcef.dll hosts) so rapid startup WinEvents never
+                // spam before plugin & CEF broker bootstrap completes.
+                return;
+            }
+            if (!HasVisibleTopLevelWindowForPid(pid) &&
+                !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
+                return;
+            }
         }
     }
 
@@ -619,6 +629,38 @@ void TryInjectSinglePid(
             }
         }
         if (!settled) {
+            markDeferred(/*maxDeferCount=*/30, /*fastClickToRun=*/false, /*neverSettle=*/true);
+            return;
+        }
+    }
+
+    // GPU companion / overlay / CEF suites (NVIDIA App, NVIDIA Overlay, AMD Adrenalin, RTSS, etc.):
+    // NVIDIA App loads libcef.dll + chrome_elf.dll + 19 concurrent plugins during t=0..800ms, while
+    // its --type=renderer executes sandbox::TargetServices::LowerToken() during t=0..200ms.
+    // Defer remote injection until bootstrap settles (main >= 1500ms & WM_NULL responsive if visible;
+    // renderer >= 450ms) so we NEVER race LdrpLoaderLock or mid-LowerToken lockdown!
+    if (!alreadyQueuedRemoteLoad &&
+        (IsGpuOverlayOrCefUiProcessName(nameLower) || IsGpuOverlayOrCefUiImagePath(targetPath)))
+    {
+        uint64_t uptimeMs = 0ULL;
+        if (liveCreateTime100ns != 0ULL) {
+            FILETIME ftNow{};
+            GetSystemTimeAsFileTime(&ftNow);
+            ULARGE_INTEGER uNow{};
+            uNow.LowPart  = ftNow.dwLowDateTime;
+            uNow.HighPart = ftNow.dwHighDateTime;
+            if (uNow.QuadPart >= liveCreateTime100ns) {
+                uptimeMs = (uNow.QuadPart - liveCreateTime100ns) / 10000ULL;
+            }
+        }
+        std::wstring procCmdLine;
+        const bool isRendererSub = QueryProcessCommandLineW(pid, procCmdLine) &&
+            IsChromiumRendererSubprocessCommandLine(procCmdLine);
+        bool hasVisWin = false;
+        const bool visResponsive = isRendererSub
+            ? false
+            : HasResponsiveVisibleTopLevelWindowForPid(pid, hasVisWin);
+        if (!EvaluateGpuOverlayCefStartupSettled(uptimeMs, isRendererSub, hasVisWin, visResponsive)) {
             markDeferred(/*maxDeferCount=*/30, /*fastClickToRun=*/false, /*neverSettle=*/true);
             return;
         }
@@ -1346,12 +1388,21 @@ void InjectGuiProcessByPid(
         TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
     }
 
-    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
-    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    // Throttle process-tree BFS / sibling snapshots per PID:
+    // 1. If `pid` itself is currently in startup deferral (e.g. NVIDIA App / CEF / Office C2R / mintty
+    //    waiting to settle with attempts==0 and now < nextRetryTick), skip sibling TH32CS_SNAPPROCESS +
+    //    TH32CS_SNAPMODULE storms completely (avoids remote LdrpLoaderLock probes on bootstrapping CEF
+    //    subprocesses across dozens of rapid startup WinEvents!).
+    // 2. If `pid` was ALREADY settled and scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
     {
         const ULONGLONG nowTick = GetTickCount64();
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
+        const bool isDeferredStartupBackoff =
+            (!st.settled && st.attempts == 0 && st.deferredCount > 0 && nowTick < st.nextRetryTick);
+        if (isDeferredStartupBackoff) {
+            return;
+        }
         if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
             nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
             return;
@@ -1522,6 +1573,11 @@ void InjectGuiProcessByPidEarly(
         // Defer Cygwin/MSYS2 terminals (mintty.exe) past /etc/profile + initial git.exe ConPTY DSR handshake;
         // ScanAndInjectNewGuiProcesses / WinEvent will inject cleanly once uptime >= 1500ms & window is visible!
         return;
+    } else if (IsGpuOverlayOrCefUiProcessName(nameLower) || IsGpuOverlayOrCefUiImagePath(fullPath)) {
+        // Defer GPU companion / overlay / CEF suites (NVIDIA App, NVIDIA Overlay, AMD Adrenalin, RTSS)
+        // past chrome_elf.dll + 19-plugin LoadLibraryExW storm and renderer LowerToken(); WinEvent / delta
+        // sweep injects cleanly once EvaluateGpuOverlayCefStartupSettled() passes!
+        return;
     } else {
         PeExecInfo pe{};
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
@@ -1563,12 +1619,21 @@ void InjectGuiProcessByPidEarly(
         TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
     }
 
-    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
-    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    // Throttle process-tree BFS / sibling snapshots per PID:
+    // 1. If `pid` itself is currently in startup deferral (e.g. NVIDIA App / CEF / Office C2R / mintty
+    //    waiting to settle with attempts==0 and now < nextRetryTick), skip sibling TH32CS_SNAPPROCESS +
+    //    TH32CS_SNAPMODULE storms completely (avoids remote LdrpLoaderLock probes on bootstrapping CEF
+    //    subprocesses across dozens of rapid startup WinEvents!).
+    // 2. If `pid` was ALREADY settled and scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
     {
         const ULONGLONG nowTick = GetTickCount64();
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
+        const bool isDeferredStartupBackoff =
+            (!st.settled && st.attempts == 0 && st.deferredCount > 0 && nowTick < st.nextRetryTick);
+        if (isDeferredStartupBackoff) {
+            return;
+        }
         if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
             nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
             return;

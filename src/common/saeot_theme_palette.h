@@ -2,17 +2,20 @@
 
 // ============================================================================
 // saeot_theme_palette.h
-// System-Color Harmonized, Eye-Comfortable Complementary Status Palette (OKLab/OKLCH)
+// Monochromatic Windows-System-Color-Family Palette (OKLab/OKLCH)
 //
 // Design goals:
-// 1. General UI surfaces, borders, subtle panels, muted text, neutral badges, and
-//    informational accents stay cohesively anchored within the Windows System Accent
-//    Color's hue family (subtle low-chroma OKLCH tinting — never jarring or detached).
-// 2. Status emphasis point colors (Active/ON, Warning/Attention, Danger/Error) are
-//    derived from eye-comfortable complementary / split-complementary harmonies of
-//    the Windows System Accent Color with restrained perceptual chroma (zero neon
-//    glare), OKLab linear surface harmonization on card/badge backgrounds & borders,
-//    and guaranteed WCAG AAA-grade text contrast (>= 7.0:1) in both Dark & Light modes.
+// 1. ALL UI surfaces, borders, subtle panels, status emphasis tones, badges,
+//    toggle switches, and performance monitor charts stay strictly inside the
+//    Windows System Accent Color's hue family (0 deg hue divergence).
+// 2. Semantic and visual distinction across roles (Active/Primary, Info/Mid,
+//    Notice/Highlight, Strong/Critical, Neutral/Slate, and dual-series charts)
+//    is achieved purely through perceptual lightness (luminance), brightness/
+//    chroma tiers, and crisp border/text highlights — never clashing rainbow hues.
+// 3. Guaranteed WCAG AAA-grade text contrast (>= 7.0:1 for title on bg) and
+//    crisp white-on-track legibility (>= 4.2:1 for toggle/InfoBadge fills)
+//    across all 360 deg Windows accent colors & achromatic gray themes in both
+//    Dark and Light modes.
 // ============================================================================
 
 #include <algorithm>
@@ -180,108 +183,139 @@ inline SaeotThemePalette ComputeHarmonizedThemePalette(ThemeRgb systemAccent, bo
     detail::RgbToOklch(systemAccent, sL, sC, sH);
     const bool achromatic = (sC < 0.025);
     const double anchorH  = achromatic ? 250.0 : sH;
-    const double compH    = detail::WrapHueDeg(anchorH + 180.0);
-    const double sysSurfC = achromatic ? 0.007 : std::clamp(sC * 0.15, 0.012, 0.022);
+    // Scale chroma smoothly with the user's Windows accent saturation:
+    // - Achromatic/gray Windows themes stay refined neutral monochrome (cScale = 0.18).
+    // - Chromatic Windows themes preserve their signature hue cleanly without neon glare.
+    const double cScale   = achromatic ? 0.18 : std::clamp(sC / 0.125, 0.72, 1.05);
+    const double sysSurfC = achromatic ? 0.005 : std::clamp(sC * 0.13, 0.010, 0.018);
 
-    // 1. Danger / Error ('danger'): soft muted rose-coral gently pulled toward system temperature
-    //    (stays unmistakably error/conflict without harsh neon red glare).
-    const double dangerShift = std::clamp(detail::ShortestHueDeltaDeg(20.0, anchorH) * 0.08, -7.0, 7.0);
-    const double dangerH     = detail::WrapHueDeg(20.0 + dangerShift);
-
-    // 2. Primary status emphasis ('active'): eye-comfortable split-complementary of system color.
-    //    Selects between the two split-complements (anchorH +/- 150 deg) to avoid Danger Red
-    //    and harsh olive-yellow (~102 deg), keeping clear complementary distinction (>= 112 deg
-    //    from anchorH) and clean separation (>= 48 deg) from Danger across all 360 deg.
-    double activeH = 160.0;
-    if (!achromatic) {
-        const double sc1 = detail::WrapHueDeg(anchorH + 150.0);
-        const double sc2 = detail::WrapHueDeg(anchorH - 150.0);
-        auto scoreCandidate = [dangerH](double h) noexcept -> double {
-            const double dRed = std::fabs(detail::ShortestHueDeltaDeg(h, dangerH));
-            const double dYel = std::fabs(detail::ShortestHueDeltaDeg(h, 102.0));
-            double p = 0.0;
-            if (dRed < 55.0) p += (55.0 - dRed) * 3.0;
-            if (dYel < 24.0) p += (24.0 - dYel) * 1.5;
-            p += std::fabs(detail::ShortestHueDeltaDeg(h, 165.0)) * 0.12;
-            return p;
-        };
-        activeH = (scoreCandidate(sc1) <= scoreCandidate(sc2)) ? sc1 : sc2;
-        // Ease muddy olive-yellow (92..126 deg) into warm honey (80 deg) or botanical sage (136 deg)
-        // while staying >= 112 deg complementary from anchorH.
-        if (activeH >= 92.0 && activeH < 126.0) {
-            activeH = (anchorH < 248.0) ? 80.0 : 136.0;
-        }
-        // Keep clear semantic separation from Danger even when system color is exact cyan (~200 deg).
-        if (std::fabs(detail::ShortestHueDeltaDeg(dangerH, activeH)) < 48.0) {
-            const double side = (detail::ShortestHueDeltaDeg(dangerH, activeH) >= 0.0) ? 1.0 : -1.0;
-            activeH = detail::WrapHueDeg(dangerH + side * 52.0);
-        }
-    }
-
-    // 3. Warning / Attention ('warn'): soft warm sand-honey gently steered toward system complement,
-    //    keeping warm readability for restart/update/gasp notices without glaring yellow-orange.
-    const double warnShift = std::clamp(detail::ShortestHueDeltaDeg(76.0, compH) * 0.12, -10.0, 10.0);
-    const double warnH     = detail::WrapHueDeg(76.0 + warnShift);
-
-    // 4. Info / General secondary accent ('info'): stays right inside the system color's analogous
-    //    neighborhood (max +/- 18 deg from anchorH) so the general UI never strays far from the
-    //    user's Windows system color, while nudging cleanly away from dangerH on warm red/orange themes.
-    double infoDelta = std::clamp(detail::ShortestHueDeltaDeg(anchorH, 245.0) * 0.18, -16.0, 16.0);
-    double infoH     = detail::WrapHueDeg(anchorH + infoDelta);
-    if (std::fabs(detail::ShortestHueDeltaDeg(infoH, dangerH)) < 32.0) {
-        const double awaySign = (detail::ShortestHueDeltaDeg(dangerH, anchorH) >= 0.0) ? 1.0 : -1.0;
-        infoH = detail::WrapHueDeg(dangerH + awaySign * 34.0);
-    }
-
+    // Every emphasis role stays strictly within the Windows System Accent Color family (anchorH).
     pal.anchorHueDeg = anchorH;
-    pal.activeHueDeg = activeH;
-    pal.infoHueDeg   = infoH;
-    pal.warnHueDeg   = warnH;
-    pal.dangerHueDeg = dangerH;
+    pal.activeHueDeg = anchorH;
+    pal.infoHueDeg   = anchorH;
+    pal.warnHueDeg   = anchorH;
+    pal.dangerHueDeg = anchorH;
 
-    const double sysRad = anchorH * (detail::kPi / 180.0);
-    const double sysA   = sysSurfC * std::cos(sysRad);
-    const double sysB   = sysSurfC * std::sin(sysRad);
+    const double rad = anchorH * (detail::kPi / 180.0);
+    const double ca  = std::cos(rad);
+    const double cb  = std::sin(rad);
+    constexpr ThemeRgb kWhite{ 255, 255, 255 };
 
-    auto buildTone = [&](double hDeg, double cBg, double cBd, double cTitle, double cDot, double bgSysMix) noexcept {
-        const double rad = hDeg * (detail::kPi / 180.0);
-        const double ca  = std::cos(rad);
-        const double cb  = std::sin(rad);
+    auto makeToneColor = [&](double L, double C) noexcept -> ThemeRgb {
+        const double effC = std::clamp(C, 0.0, 0.126);
+        return detail::OklabToRgbGamutSafe(L, effC * ca, effC * cb);
+    };
 
-        const double bgL  = isDark ? 0.262 : 0.962;
-        const double bdL  = isDark ? 0.395 : 0.840;
-        const double tiL  = isDark ? 0.848 : 0.362;
-        const double dotL = isDark ? 0.655 : 0.505;
-        const double togL = isDark ? 0.558 : 0.480;
-
-        // Linear OKLab mixing gently pulls card/badge fills & borders toward the system surface
-        // along a straight perceptual chord — unifying the UI inside the system color's atmosphere
-        // without ever introducing muddy intermediate hues.
-        const double effBgC = isDark ? cBg : (cBg * 0.82);
-        const double bgA    = effBgC * ca * (1.0 - bgSysMix) + sysA * bgSysMix;
-        const double bgB    = effBgC * cb * (1.0 - bgSysMix) + sysB * bgSysMix;
-
-        const double effBdC = isDark ? cBd : (cBd * 1.05);
-        const double bdMix  = bgSysMix * 0.65;
-        const double bdA    = effBdC * ca * (1.0 - bdMix) + sysA * bdMix;
-        const double bdB    = effBdC * cb * (1.0 - bdMix) + sysB * bdMix;
-
+    auto buildMonochromeTone = [&](double bgL, double bgC,
+                                   double bdL, double bdC,
+                                   double tiL, double tiC,
+                                   double dotL, double dotC,
+                                   double togL, double togC) noexcept -> ThemeToneColors {
         ThemeToneColors out{};
-        out.bg          = detail::OklabToRgbGamutSafe(bgL,  bgA, bgB);
-        out.border      = detail::OklabToRgbGamutSafe(bdL,  bdA, bdB);
-        out.title       = detail::OklabToRgbGamutSafe(tiL,  cTitle * ca, cTitle * cb);
-        out.dot         = detail::OklabToRgbGamutSafe(dotL, cDot * ca,   cDot * cb);
-        out.toggleTrack = detail::OklabToRgbGamutSafe(togL, cDot * ca,   cDot * cb);
+        out.bg     = makeToneColor(bgL,  bgC);
+        out.border = makeToneColor(bdL,  bdC);
+        out.title  = makeToneColor(tiL,  tiC);
+        out.dot    = makeToneColor(dotL, dotC);
+        out.toggleTrack = makeToneColor(togL, togC);
+
+        // Mathematically guarantee WCAG >= 7.0:1 for title on bg across all 360 deg hues (incl. yellow/lime).
+        double curTiL = tiL;
+        double curTiC = tiC;
+        for (int iter = 0; iter < 14 && ComputeWcagContrastRatio(out.title, out.bg) < 7.05; ++iter) {
+            curTiL = isDark ? std::min(0.992, curTiL + 0.025) : std::max(0.120, curTiL - 0.025);
+            curTiC *= 0.90;
+            out.title = makeToneColor(curTiL, curTiC);
+        }
+
+        // Mathematically guarantee crisp white glyphs/thumbs (>= 4.25:1) on toggle tracks & InfoBadges.
+        double curTogL = togL;
+        double curTogC = togC;
+        for (int iter = 0; iter < 14 && ComputeWcagContrastRatio(kWhite, out.toggleTrack) < 4.25; ++iter) {
+            curTogL = std::max(0.240, curTogL - 0.025);
+            curTogC *= 0.94;
+            out.toggleTrack = makeToneColor(curTogL, curTogC);
+        }
+
         return out;
     };
 
-    pal.active = buildTone(activeH, 0.030, 0.060, 0.088, 0.105, 0.30);
-    pal.info   = buildTone(infoH,   0.026, 0.054, 0.084, 0.098, 0.28);
-    pal.warn   = buildTone(warnH,   0.028, 0.058, 0.088, 0.104, 0.30);
-    pal.danger = buildTone(dangerH, 0.032, 0.066, 0.094, 0.112, 0.26);
-    pal.slate  = buildTone(anchorH, sysSurfC * 0.72, sysSurfC * 0.95, sysSurfC * 0.85, sysSurfC * 1.15, 0.50);
+    if (isDark) {
+        // Dark Mode Tonal Hierarchy (all strictly at anchorH, distinguished by luminance, brightness & highlight):
+        // - active (Primary / ON / 1st):  crisp vivid system accent surface & luminous highlight rim
+        // - info   (Secondary / 2nd):     calmer, softer recessed mid-tint
+        // - warn   (Notice / 3rd / '*'):  elevated bright frosted highlight fill & specular pale-accent border
+        // - danger (Strong / Critical):   deep high-contrast backdrop & peak-brightness highlight outline
+        // - slate  (Neutral / Off):       quiet low-chroma system-tinted neutral
+        pal.active = buildMonochromeTone(
+            0.275, 0.048 * cScale,
+            0.530, 0.098 * cScale,
+            0.895, 0.082 * cScale,
+            0.695, 0.120 * cScale,
+            0.545, 0.120 * cScale);
+        pal.info = buildMonochromeTone(
+            0.236, 0.022 * cScale,
+            0.405, 0.046 * cScale,
+            0.815, 0.048 * cScale,
+            0.585, 0.070 * cScale,
+            0.470, 0.070 * cScale);
+        pal.warn = buildMonochromeTone(
+            0.326, 0.036 * cScale,
+            0.665, 0.072 * cScale,
+            0.955, 0.034 * cScale,
+            0.825, 0.060 * cScale,
+            0.435, 0.088 * cScale);
+        pal.danger = buildMonochromeTone(
+            0.192, 0.052 * cScale,
+            0.735, 0.120 * cScale,
+            0.978, 0.020 * cScale,
+            0.890, 0.078 * cScale,
+            0.365, 0.112 * cScale);
+        pal.slate = buildMonochromeTone(
+            0.242, sysSurfC * 0.65,
+            0.355, sysSurfC * 0.90,
+            0.775, sysSurfC * 0.85,
+            0.540, sysSurfC * 1.05,
+            0.430, sysSurfC * 0.85);
+    } else {
+        // Light Mode Tonal Hierarchy (all strictly at anchorH, distinguished by luminance, brightness & highlight):
+        // - active (Primary / ON / 1st):  crisp vivid accent wash & clean primary highlight border
+        // - info   (Secondary / 2nd):     airy pale whisper-tint & gentle border
+        // - warn   (Notice / 3rd / '*'):  deeper frosted accent surface & bold luminous highlight rim
+        // - danger (Strong / Critical):   richest high-contrast surface & deepest outline & ink
+        // - slate  (Neutral / Off):       quiet low-chroma system-tinted neutral
+        pal.active = buildMonochromeTone(
+            0.935, 0.036 * cScale,
+            0.690, 0.095 * cScale,
+            0.355, 0.114 * cScale,
+            0.500, 0.120 * cScale,
+            0.480, 0.120 * cScale);
+        pal.info = buildMonochromeTone(
+            0.970, 0.014 * cScale,
+            0.840, 0.040 * cScale,
+            0.430, 0.064 * cScale,
+            0.610, 0.066 * cScale,
+            0.525, 0.066 * cScale);
+        pal.warn = buildMonochromeTone(
+            0.890, 0.046 * cScale,
+            0.580, 0.096 * cScale,
+            0.270, 0.096 * cScale,
+            0.415, 0.102 * cScale,
+            0.410, 0.088 * cScale);
+        pal.danger = buildMonochromeTone(
+            0.846, 0.060 * cScale,
+            0.435, 0.120 * cScale,
+            0.200, 0.070 * cScale,
+            0.335, 0.120 * cScale,
+            0.340, 0.114 * cScale);
+        pal.slate = buildMonochromeTone(
+            0.954, sysSurfC * 0.50,
+            0.845, sysSurfC * 0.85,
+            0.420, sysSurfC * 0.80,
+            0.555, sysSurfC * 0.95,
+            0.520, sysSurfC * 0.80);
+    }
 
-    // Subtle system-harmonized general UI surfaces (stays firmly in system color family!)
+    // Subtle system-harmonized general UI surfaces (strictly anchored to anchorH)
     const double sCBase = achromatic ? 0.004 : std::clamp(sC * 0.09, 0.007, 0.014);
     if (isDark) {
         pal.surface.cardBg        = detail::OklchToRgb(0.278, sCBase * 1.00, anchorH);
@@ -299,22 +333,28 @@ inline SaeotThemePalette ComputeHarmonizedThemePalette(ThemeRgb systemAccent, bo
         pal.surface.mutedText     = detail::OklchToRgb(0.545, sCBase * 1.20, anchorH);
     }
 
-    // Comment pill accent (uses harmonized system-analogous info tone)
+    // Comment pill accent (uses system-accent soft mid-tone)
     pal.commentBg     = pal.info.bg;
     pal.commentBorder = pal.info.border;
     pal.commentIcon   = pal.info.title;
 
-    // Performance monitor 6-series harmonized chart colors (clear pair separation, low glare)
-    const double chartL = isDark ? 0.685 : 0.505;
-    const double chartC = 0.104;
-    const double ioSecH = detail::WrapHueDeg(anchorH + 34.0);
-    const double cpuH   = detail::WrapHueDeg(infoH - 26.0);
-    pal.charts.memPrimary   = pal.info.dot;
-    pal.charts.memSecondary = pal.active.dot;
-    pal.charts.ioPrimary    = pal.warn.dot;
-    pal.charts.ioSecondary  = detail::OklchToRgb(chartL, chartC, ioSecH);
-    pal.charts.cpuPrimary   = detail::OklchToRgb(chartL, chartC, cpuH);
-    pal.charts.gpuSecondary = pal.danger.dot;
+    // Performance monitor 6-series monochromatic Windows-accent chart colors:
+    // Each chart pairs a vivid primary system accent with a sharply distinct bright/deep highlight shade (|dL| >= 0.18).
+    if (isDark) {
+        pal.charts.memPrimary   = makeToneColor(0.640, 0.120 * cScale);
+        pal.charts.memSecondary = makeToneColor(0.880, 0.042 * cScale);
+        pal.charts.ioPrimary    = makeToneColor(0.715, 0.104 * cScale);
+        pal.charts.ioSecondary  = makeToneColor(0.915, 0.030 * cScale);
+        pal.charts.cpuPrimary   = makeToneColor(0.640, 0.120 * cScale);
+        pal.charts.gpuSecondary = makeToneColor(0.865, 0.048 * cScale);
+    } else {
+        pal.charts.memPrimary   = makeToneColor(0.455, 0.120 * cScale);
+        pal.charts.memSecondary = makeToneColor(0.680, 0.070 * cScale);
+        pal.charts.ioPrimary    = makeToneColor(0.500, 0.110 * cScale);
+        pal.charts.ioSecondary  = makeToneColor(0.300, 0.086 * cScale);
+        pal.charts.cpuPrimary   = makeToneColor(0.460, 0.120 * cScale);
+        pal.charts.gpuSecondary = makeToneColor(0.270, 0.092 * cScale);
+    }
 
     return pal;
 }

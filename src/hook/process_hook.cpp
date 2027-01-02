@@ -209,6 +209,12 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     if (IsCygwinMsysTerminalProcessName(baseLower)) {
         return false;
     }
+    // Never pre-entry APC inject GPU companion / overlay / CEF suites (NVIDIA App, NVIDIA Overlay,
+    // AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner): their libcef.dll + chrome_elf.dll + multi-plugin
+    // loaders initialize CEF sandbox brokers before WinMain; defer cleanly to saeot_svc post-settle!
+    if (IsGpuOverlayOrCefUiProcessName(baseLower) || IsGpuOverlayOrCefUiImagePath(exePath)) {
+        return false;
+    }
     if (IsComSurrogateProcessName(baseLower) && !IsInteractiveUiComSurrogateCommandLine(cmdLine)) {
         return false;
     }

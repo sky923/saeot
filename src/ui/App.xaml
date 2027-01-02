@@ -16,19 +16,19 @@
                     <SolidColorBrush x:Key="SaeotSubtleSurface" Color="#F1F5F9" />
                     <SolidColorBrush x:Key="SaeotTabStripBg" Color="#E6ECF4" />
                     <SolidColorBrush x:Key="SaeotTabHoverBg" Color="#F0F4FA" />
-                    <SolidColorBrush x:Key="SaeotBrandBrush" Color="#059669" />
-                    <SolidColorBrush x:Key="SaeotBrandSoftBg" Color="#ECFDF5" />
-                    <SolidColorBrush x:Key="SaeotBrandSoftBorder" Color="#A7F3D0" />
-                    <SolidColorBrush x:Key="SaeotBrandTitle" Color="#065F46" />
-                    <SolidColorBrush x:Key="SaeotWarnSoftBg" Color="#FFFBEB" />
-                    <SolidColorBrush x:Key="SaeotWarnSoftBorder" Color="#FDE68A" />
-                    <SolidColorBrush x:Key="SaeotWarnTitle" Color="#92400E" />
-                    <SolidColorBrush x:Key="SaeotDangerSoftBg" Color="#FEF2F2" />
-                    <SolidColorBrush x:Key="SaeotDangerSoftBorder" Color="#FECACA" />
-                    <SolidColorBrush x:Key="SaeotDangerTitle" Color="#991B1B" />
-                    <SolidColorBrush x:Key="SaeotInfoSoftBg" Color="#EFF6FF" />
-                    <SolidColorBrush x:Key="SaeotInfoSoftBorder" Color="#BFDBFE" />
-                    <SolidColorBrush x:Key="SaeotInfoTitle" Color="#1E40AF" />
+                    <SolidColorBrush x:Key="SaeotBrandBrush" Color="#0078D4" />
+                    <SolidColorBrush x:Key="SaeotBrandSoftBg" Color="#E8F2FC" />
+                    <SolidColorBrush x:Key="SaeotBrandSoftBorder" Color="#7DB5E8" />
+                    <SolidColorBrush x:Key="SaeotBrandTitle" Color="#0B4C8C" />
+                    <SolidColorBrush x:Key="SaeotWarnSoftBg" Color="#D8E9FA" />
+                    <SolidColorBrush x:Key="SaeotWarnSoftBorder" Color="#4D94D6" />
+                    <SolidColorBrush x:Key="SaeotWarnTitle" Color="#09386B" />
+                    <SolidColorBrush x:Key="SaeotDangerSoftBg" Color="#C7E0F7" />
+                    <SolidColorBrush x:Key="SaeotDangerSoftBorder" Color="#1A65AE" />
+                    <SolidColorBrush x:Key="SaeotDangerTitle" Color="#07274D" />
+                    <SolidColorBrush x:Key="SaeotInfoSoftBg" Color="#F3F7FC" />
+                    <SolidColorBrush x:Key="SaeotInfoSoftBorder" Color="#BCD2E8" />
+                    <SolidColorBrush x:Key="SaeotInfoTitle" Color="#2C5A87" />
                     <SolidColorBrush x:Key="SaeotMutedText" Color="#64748B" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
@@ -37,19 +37,19 @@
                     <SolidColorBrush x:Key="SaeotSubtleSurface" Color="#1F2126" />
                     <SolidColorBrush x:Key="SaeotTabStripBg" Color="#181A1F" />
                     <SolidColorBrush x:Key="SaeotTabHoverBg" Color="#20232A" />
-                    <SolidColorBrush x:Key="SaeotBrandBrush" Color="#10B981" />
-                    <SolidColorBrush x:Key="SaeotBrandSoftBg" Color="#112A22" />
-                    <SolidColorBrush x:Key="SaeotBrandSoftBorder" Color="#1F5947" />
-                    <SolidColorBrush x:Key="SaeotBrandTitle" Color="#6EE7B7" />
-                    <SolidColorBrush x:Key="SaeotWarnSoftBg" Color="#2E2312" />
-                    <SolidColorBrush x:Key="SaeotWarnSoftBorder" Color="#6E4E1B" />
-                    <SolidColorBrush x:Key="SaeotWarnTitle" Color="#FCD34D" />
-                    <SolidColorBrush x:Key="SaeotDangerSoftBg" Color="#2E1618" />
-                    <SolidColorBrush x:Key="SaeotDangerSoftBorder" Color="#6E282E" />
-                    <SolidColorBrush x:Key="SaeotDangerTitle" Color="#FCA5A5" />
-                    <SolidColorBrush x:Key="SaeotInfoSoftBg" Color="#142238" />
-                    <SolidColorBrush x:Key="SaeotInfoSoftBorder" Color="#274775" />
-                    <SolidColorBrush x:Key="SaeotInfoTitle" Color="#93C5FD" />
+                    <SolidColorBrush x:Key="SaeotBrandBrush" Color="#60A5FA" />
+                    <SolidColorBrush x:Key="SaeotBrandSoftBg" Color="#1A293D" />
+                    <SolidColorBrush x:Key="SaeotBrandSoftBorder" Color="#427EC4" />
+                    <SolidColorBrush x:Key="SaeotBrandTitle" Color="#C2DFFF" />
+                    <SolidColorBrush x:Key="SaeotWarnSoftBg" Color="#26384F" />
+                    <SolidColorBrush x:Key="SaeotWarnSoftBorder" Color="#7BA9DE" />
+                    <SolidColorBrush x:Key="SaeotWarnTitle" Color="#E6F2FF" />
+                    <SolidColorBrush x:Key="SaeotDangerSoftBg" Color="#111E30" />
+                    <SolidColorBrush x:Key="SaeotDangerSoftBorder" Color="#79B4F6" />
+                    <SolidColorBrush x:Key="SaeotDangerTitle" Color="#F2F8FF" />
+                    <SolidColorBrush x:Key="SaeotInfoSoftBg" Color="#1B222E" />
+                    <SolidColorBrush x:Key="SaeotInfoSoftBorder" Color="#3B506B" />
+                    <SolidColorBrush x:Key="SaeotInfoTitle" Color="#B2C9E3" />
                     <SolidColorBrush x:Key="SaeotMutedText" Color="#94A3B8" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
