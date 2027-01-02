@@ -2879,8 +2879,8 @@ void MainWindow::SelectPage(UiNavPage page) {
         UpdateSnakeHudAndOverlayUi();
         RenderSnakeFrameToCanvas();
         if (m_snakeSessionActive && m_snakeTimer && !m_snakeTimer.IsEnabled()) {
-            m_snakeLastStepTick  = GetTickCount64();
-            m_snakeLastFrameTick = m_snakeLastStepTick;
+            m_snakeStepAccumMs   = 0;
+            m_snakeLastFrameTick = GetTickCount64();
             m_snakeTimer.Start();
         }
     }
@@ -14831,8 +14831,8 @@ void MainWindow::StartSnakeChallengeSession() {
     m_snakeSessionActive    = true;
     m_snakeLastRunMadeTop10 = false;
     m_snakeEngine.StartNewGame();
-    m_snakeLastStepTick  = GetTickCount64();
-    m_snakeLastFrameTick = m_snakeLastStepTick;
+    m_snakeStepAccumMs   = 0;
+    m_snakeLastFrameTick = GetTickCount64();
 
     if (NavItemSnake()) {
         NavItemSnake().Visibility(Visibility::Visible);
@@ -14881,11 +14881,13 @@ void MainWindow::OnSnakePauseClick(IInspectable const&, RoutedEventArgs const&) 
     if (!m_snakeSessionActive) return;
     if (m_snakeEngine.state() == SnakeGameState::Ready) {
         m_snakeEngine.StartOrResume();
-        m_snakeLastStepTick = GetTickCount64();
+        m_snakeStepAccumMs   = 0;
+        m_snakeLastFrameTick = GetTickCount64();
     } else {
         m_snakeEngine.TogglePause();
         if (m_snakeEngine.state() == SnakeGameState::Playing) {
-            m_snakeLastStepTick = GetTickCount64();
+            m_snakeStepAccumMs   = 0;
+            m_snakeLastFrameTick = GetTickCount64();
         }
     }
     UpdateSnakeHudAndOverlayUi();
@@ -14898,8 +14900,8 @@ void MainWindow::OnSnakeRestartClick(IInspectable const&, RoutedEventArgs const&
     m_snakeLastRunMadeTop10 = false;
     m_snakeEngine.StartNewGame();
     m_snakeEngine.StartOrResume();
-    m_snakeLastStepTick  = GetTickCount64();
-    m_snakeLastFrameTick = m_snakeLastStepTick;
+    m_snakeStepAccumMs   = 0;
+    m_snakeLastFrameTick = GetTickCount64();
     UpdateSnakeHudAndOverlayUi();
     RenderSnakeFrameToCanvas();
     if (m_snakeTimer && !m_snakeTimer.IsEnabled()) {
@@ -14918,7 +14920,8 @@ void MainWindow::OnSnakeOverlayPrimaryClick(IInspectable const&, RoutedEventArgs
         OnSnakeRestartClick(IInspectable{ nullptr }, RoutedEventArgs{ nullptr });
     } else {
         m_snakeEngine.StartOrResume();
-        m_snakeLastStepTick = GetTickCount64();
+        m_snakeStepAccumMs   = 0;
+        m_snakeLastFrameTick = GetTickCount64();
         UpdateSnakeHudAndOverlayUi();
         RenderSnakeFrameToCanvas();
     }
@@ -14955,12 +14958,14 @@ void MainWindow::OnRootGridPreviewKeyDown(IInspectable const&, KeyRoutedEventArg
         case VK::P:
             if (m_snakeEngine.state() == SnakeGameState::Ready) {
                 m_snakeEngine.StartOrResume();
-                m_snakeLastStepTick = GetTickCount64();
+                m_snakeStepAccumMs   = 0;
+                m_snakeLastFrameTick = GetTickCount64();
             } else if (m_snakeEngine.state() == SnakeGameState::Playing ||
                        m_snakeEngine.state() == SnakeGameState::Paused) {
                 m_snakeEngine.TogglePause();
                 if (m_snakeEngine.state() == SnakeGameState::Playing) {
-                    m_snakeLastStepTick = GetTickCount64();
+                    m_snakeStepAccumMs   = 0;
+                    m_snakeLastFrameTick = GetTickCount64();
                 }
             }
             handled = true;
@@ -14975,7 +14980,8 @@ void MainWindow::OnRootGridPreviewKeyDown(IInspectable const&, KeyRoutedEventArg
         case VK::R:
             if (m_snakeEngine.state() == SnakeGameState::Ready) {
                 m_snakeEngine.StartOrResume();
-                m_snakeLastStepTick = GetTickCount64();
+                m_snakeStepAccumMs   = 0;
+                m_snakeLastFrameTick = GetTickCount64();
                 handled = true;
             } else if (m_snakeEngine.state() == SnakeGameState::GameOver ||
                        m_snakeEngine.state() == SnakeGameState::Victory) {
@@ -14998,44 +15004,71 @@ void MainWindow::OnSnakeLoopTick() {
     if (!m_snakeSessionActive || m_currentPage != UiNavPage::Snake) return;
 
     const ULONGLONG now = GetTickCount64();
-    const int frameDeltaMs = static_cast<int>(std::min<ULONGLONG>(100ULL, now - m_snakeLastFrameTick));
+    const int frameDeltaMs = static_cast<int>(std::min<ULONGLONG>(80ULL, now - m_snakeLastFrameTick));
     m_snakeLastFrameTick = now;
 
     const auto st = m_snakeEngine.state();
-    if (st == SnakeGameState::StageClear) {
-        m_snakeEngine.advanceAnimFrame();
-        if (m_snakeEngine.AdvanceStageClearMs(frameDeltaMs)) {
-            m_snakeLastStepTick = now;
-            UpdateSnakeHudAndOverlayUi();
-        }
-        RenderSnakeFrameToCanvas();
-        return;
-    }
-
     if (st == SnakeGameState::Playing) {
         m_snakeEngine.advanceAnimFrame();
-        const ULONGLONG tickMs = static_cast<ULONGLONG>(m_snakeEngine.currentTickMs());
+        m_snakeEngine.AdvanceEffectsMs(frameDeltaMs);
+
+        m_snakeStepAccumMs += frameDeltaMs;
+        const int tickMs = m_snakeEngine.currentTickMs();
         bool stateChanged = false;
-        if (now - m_snakeLastStepTick >= tickMs) {
-            m_snakeLastStepTick = now;
+        // Sub-frame accumulator keeps blistering 32ms..50ms high-stage speeds rock-steady without teleporting
+        int stepsThisFrame = 0;
+        while (m_snakeStepAccumMs >= tickMs && stepsThisFrame < 2 &&
+               m_snakeEngine.state() == SnakeGameState::Playing) {
+            m_snakeStepAccumMs -= tickMs;
+            ++stepsThisFrame;
             const SnakeStepOutcome outcome = m_snakeEngine.StepTick();
             if (outcome != SnakeStepOutcome::None) {
                 stateChanged = true;
             }
-            if (outcome == SnakeStepOutcome::GameOver || outcome == SnakeStepOutcome::VictoryAll500) {
+            if (outcome == SnakeStepOutcome::GameOver || outcome == SnakeStepOutcome::VictoryAll1000) {
                 RecordSnakeScoreIfEligible();
+                break;
             }
+        }
+        if (m_snakeStepAccumMs > tickMs * 2) {
+            m_snakeStepAccumMs = 0;
         }
         if (stateChanged) {
             UpdateSnakeHudAndOverlayUi();
+        } else {
+            UpdateSnakeStageBannerUi();
         }
         RenderSnakeFrameToCanvas();
     } else if (st == SnakeGameState::Ready) {
-        // Gentle idle pulse on the food orb while waiting for first keystroke
         m_snakeEngine.advanceAnimFrame();
         if ((m_snakeEngine.animFrame() % 2u) == 0u) {
             RenderSnakeFrameToCanvas();
         }
+    }
+}
+
+void MainWindow::UpdateSnakeStageBannerUi() {
+    if (!SnakeStageBanner()) return;
+    if (m_snakeEngine.state() == SnakeGameState::Playing && m_snakeEngine.isStageClearFxActive()) {
+        const float p = m_snakeEngine.stageClearFxProgress();
+        // Fast pop-in (0..0.12), crisp hold (0.12..0.68), silky fade-out (0.68..1.0)
+        double alpha = 1.0;
+        if (p < 0.12f) {
+            alpha = static_cast<double>(p) / 0.12;
+        } else if (p > 0.68f) {
+            alpha = std::max(0.0, 1.0 - static_cast<double>(p - 0.68f) / 0.32);
+        }
+        std::wstring msg = L"\u2605 " + i18n::TrFmt("gui.snake.overlay.clear_title", m_snakeEngine.lastClearedStage());
+        if (m_snakeEngine.lastStageExpandedGrid()) {
+            msg += L"  \u00B7  " + i18n::TrFmt("gui.snake.banner.grid_up",
+                                               m_snakeEngine.gridCols(), m_snakeEngine.gridRows());
+        }
+        if (LblSnakeStageBanner()) LblSnakeStageBanner().Text(W2H(msg));
+        SnakeStageBanner().Visibility(Visibility::Visible);
+        SnakeStageBanner().Opacity(std::clamp(alpha, 0.0, 1.0));
+    } else {
+        SnakeStageBanner().Opacity(0.0);
+        SnakeStageBanner().Visibility(Visibility::Collapsed);
     }
 }
 
@@ -15049,6 +15082,9 @@ void MainWindow::UpdateSnakeHudAndOverlayUi() {
     if (LblSnakeFood()) {
         LblSnakeFood().Text(W2H(i18n::TrFmt("gui.snake.hud.food", m_snakeEngine.foodEatenInStage(), m_snakeEngine.stageTargetFood())));
     }
+    if (LblSnakeGrid()) {
+        LblSnakeGrid().Text(W2H(i18n::TrFmt("gui.snake.hud.grid", m_snakeEngine.gridCols(), m_snakeEngine.gridRows())));
+    }
     if (LblSnakeLives()) {
         LblSnakeLives().Text(W2H(i18n::TrFmt("gui.snake.hud.lives", m_snakeEngine.lives())));
     }
@@ -15059,6 +15095,8 @@ void MainWindow::UpdateSnakeHudAndOverlayUi() {
     if (ProgSnakeStyleBlend()) {
         ProgSnakeStyleBlend().Value(static_cast<double>(blendPct));
     }
+
+    UpdateSnakeStageBannerUi();
 
     const auto st = m_snakeEngine.state();
     if (BtnSnakePause()) {
@@ -15098,11 +15136,6 @@ void MainWindow::UpdateSnakeHudAndOverlayUi() {
             SetButtonLabel(BtnSnakeOverlayPrimary(), i18n::Tr("gui.snake.btn.resume"));
         }
         if (BtnSnakeOverlayQuit()) BtnSnakeOverlayQuit().Visibility(Visibility::Visible);
-    } else if (st == SnakeGameState::StageClear) {
-        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::TrFmt("gui.snake.overlay.clear_title", m_snakeEngine.stage())));
-        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::Tr("gui.snake.overlay.clear_sub")));
-        if (BtnSnakeOverlayPrimary()) BtnSnakeOverlayPrimary().Visibility(Visibility::Collapsed);
-        if (BtnSnakeOverlayQuit())    BtnSnakeOverlayQuit().Visibility(Visibility::Collapsed);
     } else if (st == SnakeGameState::GameOver) {
         if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::Tr("gui.snake.overlay.gameover_title")));
         if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::TrFmt("gui.snake.overlay.gameover_sub", m_snakeEngine.score(), m_snakeEngine.stage())));

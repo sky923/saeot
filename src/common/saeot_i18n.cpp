@@ -1286,14 +1286,16 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.snake.col.score"]               = L"획득한 점수";
     m["gui.snake.col.stage"]               = L"도달한 스테이지 수";
     m["gui.snake.col.date"]                = L"기록 날짜";
-    m["gui.snake.highscores.empty"]        = L"아직 기록이 없습니다. [도전] 버튼을 눌러 500스테이지 스네이크에 도전해 보세요.";
+    m["gui.snake.highscores.empty"]        = L"아직 기록이 없습니다. [도전] 버튼을 눌러 1,000스테이지 스네이크에 도전해 보세요.";
     m["gui.snake.page.title"]              = L"스네이크";
-    m["gui.snake.page.desc"]               = L"단 하나의 생명으로 500개 스테이지에 도전하세요. 스테이지가 진행될수록 서브픽셀 그래픽이 점차 새옷 렌더링 스타일로 변모합니다.";
+    m["gui.snake.page.desc"]               = L"단 하나의 생명으로 멈춤 없이 이어지는 1,000개 스테이지에 도전하세요. 난이도가 급격히 올라가며 그리드가 확장되고 서브픽셀 그래픽이 새옷 렌더링으로 변모합니다.";
     m["gui.snake.hud.stage"]               = L"스테이지 %d / %d";
     m["gui.snake.hud.score"]               = L"점수 %d";
     m["gui.snake.hud.food"]                = L"목표 %d / %d";
+    m["gui.snake.hud.grid"]                = L"격자 %d×%d";
     m["gui.snake.hud.lives"]               = L"생명 %d";
     m["gui.snake.hud.style"]               = L"서브픽셀 → 새옷 %d%%";
+    m["gui.snake.banner.grid_up"]          = L"그리드 확장 %d×%d";
     m["gui.snake.btn.start"]               = L"시작";
     m["gui.snake.btn.pause"]               = L"일시정지";
     m["gui.snake.btn.resume"]              = L"계속하기";
@@ -1306,11 +1308,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.snake.overlay.clear_title"]     = L"스테이지 %d 클리어!";
     m["gui.snake.overlay.clear_sub"]       = L"다음 스테이지로 이동합니다...";
     m["gui.snake.overlay.gameover_title"]  = L"게임 오버";
-    m["gui.snake.overlay.gameover_sub"]    = L"최종 점수 %d · 도달 스테이지 %d / 500";
-    m["gui.snake.overlay.victory_title"]   = L"전 500 스테이지 완전 정복!";
+    m["gui.snake.overlay.gameover_sub"]    = L"최종 점수 %d · 도달 스테이지 %d / 1000";
+    m["gui.snake.overlay.victory_title"]   = L"전 1,000 스테이지 완전 정복!";
     m["gui.snake.overlay.victory_sub"]     = L"최종 점수 %d · 새옷 렌더링 완성!";
     m["gui.snake.overlay.new_record"]      = L"★ 스네이크 최고 기록 Top 10에 등재되었습니다!";
-    m["gui.snake.controls_hint"]           = L"조작: ↑ ↓ ← → 또는 W A S D · 일시정지: Space / P · 공평한 플레이를 위해 4:3 고정 비율(24×18)로 표시됩니다.";
+    m["gui.snake.controls_hint"]           = L"조작: ↑ ↓ ← → 또는 W A S D · 일시정지: Space / P · 공평한 플레이를 위해 4:3 고정 비율(20×15 → 48×36 동적 그리드)로 표시됩니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -2519,21 +2521,23 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.msg_already_excluded"]     = L"'%s' is already in both saeot Rendering and macOS Shortcut exclusion lists.";
     m["gui.diag.msg_exclude_failed"]       = L"Failed to save exclusion lists. Please try again.";
 
-    // Snake Mini-Game (500 Stages, Single Life, Subpixel -> Saeot Graphics & Top-10 High Scores)
+    // Snake Mini-Game (1000 Continuous Stages, Dynamic 4:3 Grid, Single Life, Subpixel -> Saeot Graphics & Top-10 High Scores)
     m["gui.nav.snake"]                     = L"Snake";
     m["gui.snake.highscores.title"]        = L"Snake High Scores";
     m["gui.snake.btn.challenge"]           = L"Challenge";
     m["gui.snake.col.score"]               = L"Score";
     m["gui.snake.col.stage"]               = L"Stage Reached";
     m["gui.snake.col.date"]                = L"Date";
-    m["gui.snake.highscores.empty"]        = L"No records yet. Click [Challenge] to take on the 500-stage Snake challenge.";
+    m["gui.snake.highscores.empty"]        = L"No records yet. Click [Challenge] to take on the 1,000-stage Snake challenge.";
     m["gui.snake.page.title"]              = L"Snake";
-    m["gui.snake.page.desc"]               = L"Challenge 500 escalating stages with a single life. Graphics progressively evolve from Subpixel ClearType pixels into smooth Saeot macOS rendering.";
+    m["gui.snake.page.desc"]               = L"Challenge 1,000 non-stop escalating stages with a single life. Grid density expands and speed ramps steeply as Subpixel ClearType graphics evolve into smooth Saeot macOS rendering.";
     m["gui.snake.hud.stage"]               = L"Stage %d / %d";
     m["gui.snake.hud.score"]               = L"Score %d";
     m["gui.snake.hud.food"]                = L"Goal %d / %d";
+    m["gui.snake.hud.grid"]                = L"Grid %d×%d";
     m["gui.snake.hud.lives"]               = L"Life %d";
     m["gui.snake.hud.style"]               = L"Subpixel → Saeot %d%%";
+    m["gui.snake.banner.grid_up"]          = L"Grid Expanded %d×%d";
     m["gui.snake.btn.start"]               = L"Start";
     m["gui.snake.btn.pause"]               = L"Pause";
     m["gui.snake.btn.resume"]              = L"Resume";
@@ -2546,11 +2550,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.snake.overlay.clear_title"]     = L"Stage %d Clear!";
     m["gui.snake.overlay.clear_sub"]       = L"Advancing to the next stage...";
     m["gui.snake.overlay.gameover_title"]  = L"Game Over";
-    m["gui.snake.overlay.gameover_sub"]    = L"Final Score %d · Stage Reached %d / 500";
-    m["gui.snake.overlay.victory_title"]   = L"All 500 Stages Cleared!";
+    m["gui.snake.overlay.gameover_sub"]    = L"Final Score %d · Stage Reached %d / 1000";
+    m["gui.snake.overlay.victory_title"]   = L"All 1,000 Stages Cleared!";
     m["gui.snake.overlay.victory_sub"]     = L"Final Score %d · Saeot Rendering Mastered!";
     m["gui.snake.overlay.new_record"]      = L"★ Recorded in Snake Top 10 High Scores!";
-    m["gui.snake.controls_hint"]           = L"Controls: ↑ ↓ ← → or W A S D · Pause: Space / P · Fixed 4:3 aspect ratio (24×18) for fair play.";
+    m["gui.snake.controls_hint"]           = L"Controls: ↑ ↓ ← → or W A S D · Pause: Space / P · Fixed 4:3 aspect ratio (dynamic 20×15 → 48×36 grid) for fair play.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

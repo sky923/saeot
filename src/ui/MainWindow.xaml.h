@@ -887,13 +887,14 @@ private:
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_fontMarqueeTimer{ nullptr };
     std::vector<FontMarqueeEntry> m_fontMarquees;
 
-    // 500-Stage Snake Game & High Score Table helpers & state
+    // 1000-Stage Continuous Snake Game & High Score Table helpers & state
     void ReloadAndRenderSnakeHighScores();
     void RenderSnakeHighScoresListUi();
     void SetSnakeScoreSortColumn(saeot::SnakeScoreSortColumn col);
     void StartSnakeChallengeSession();
     void EndSnakeChallengeSession(bool navigateToGeneral);
     void UpdateSnakeHudAndOverlayUi();
+    void UpdateSnakeStageBannerUi();
     void RenderSnakeFrameToCanvas();
     void OnSnakeLoopTick();
     void RecordSnakeScoreIfEligible();
@@ -904,7 +905,7 @@ private:
     bool m_snakeSortDesc                        = true;
     bool m_snakeSessionActive                   = false;
     bool m_snakeLastRunMadeTop10                = false;
-    ULONGLONG m_snakeLastStepTick               = 0;
+    int m_snakeStepAccumMs                      = 0;
     ULONGLONG m_snakeLastFrameTick              = 0;
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_snakeTimer{ nullptr };
     winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_snakeBitmap{ nullptr };

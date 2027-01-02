@@ -19701,38 +19701,49 @@ static void TestSettingsWindowPlacementAndMenuPersistence() {
 }
 
 // ============================================================================
-// Test 43: 2-Tier Font Picker Marquee, General Rename & 500-Stage Snake Game
+// Test 43: 2-Tier Font Picker Marquee, General Rename & 1000-Stage Snake Game
 // ============================================================================
-static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
-    printf("\n[Test 43] 2-Tier Font Picker Marquee, General Rename & 500-Stage Snake Game\n");
+static void TestFontPickerTwoTierMarqueeAnd1000StageSnake() {
+    printf("\n[Test 43] 2-Tier Font Picker Marquee, General Rename & 1000-Stage Snake Game\n");
 
-    // 1. Exhaustive fairness & progression validation across ALL 500 Snake stages
+    // 1. Exhaustive fairness, dynamic 4:3 grid scaling & radical difficulty validation across ALL 1,000 stages
     {
         bool allFair = true;
-        bool spawnClear = true;
+        bool gridRatioOk = true;
+        bool gridMonotonic = true;
         bool blendMonotonic = true;
         bool speedMonotonic = true;
         bool foodMonotonic = true;
-        int minFree = 9999;
+        int prevCols = 0;
+        int prevRows = 0;
         float prevBlend = -1.0f;
         int prevTick = 9999;
         int prevFood = 0;
+        int stage2ObsCount = 0;
+        int stage1000ObsCount = 0;
 
         for (int st = 1; st <= kSnakeMaxStage; ++st) {
-            bool obs[kSnakeGridRows][kSnakeGridCols]{};
-            GenerateSnakeStageObstacles(st, obs);
+            bool obs[kSnakeMaxGridRows][kSnakeMaxGridCols]{};
+            int cols = 0, rows = 0;
+            GenerateSnakeStageObstacles(st, obs, &cols, &rows);
+            if (cols * 3 != rows * 4) gridRatioOk = false;
+            if (cols < prevCols || rows < prevRows) gridMonotonic = false;
+            prevCols = cols;
+            prevRows = rows;
+
             int freeCells = 0;
-            if (!ValidateSnakeStageFairness(obs, &freeCells) || freeCells < 120) {
+            if (!ValidateSnakeStageFairness(obs, cols, rows, &freeCells)) {
                 allFair = false;
-                printf("    [FAIL] Stage %d failed fairness check (freeCells=%d)\n", st, freeCells);
+                printf("    [FAIL] Stage %d (%dx%d) failed fairness check (freeCells=%d)\n", st, cols, rows, freeCells);
                 break;
             }
-            if (freeCells < minFree) minFree = freeCells;
-
-            for (int ry = 8; ry <= 10; ++ry) {
-                for (int rx = 3; rx <= 13; ++rx) {
-                    if (obs[ry][rx]) spawnClear = false;
-                }
+            if (st == 2 || st == kSnakeMaxStage) {
+                int cnt = 0;
+                for (int y = 0; y < rows; ++y)
+                    for (int x = 0; x < cols; ++x)
+                        if (obs[y][x]) ++cnt;
+                if (st == 2) stage2ObsCount = cnt;
+                else stage1000ObsCount = cnt;
             }
 
             const float b = ComputeSnakeSaeotBlend(st);
@@ -19746,22 +19757,34 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
             prevFood  = food;
         }
 
-        const bool curveEndpointsOk =
+        const SnakeGridSize g1    = ComputeSnakeGridSize(1);
+        const SnakeGridSize g1000 = ComputeSnakeGridSize(kSnakeMaxStage);
+        const bool radicalEscalationOk =
+            kSnakeMaxStage == 1000 &&
+            g1.cols == 20 && g1.rows == 15 &&
+            g1000.cols == 48 && g1000.rows == 36 &&
+            stage2ObsCount >= 4 &&
+            stage1000ObsCount > stage2ObsCount * 10 &&
             std::fabs(ComputeSnakeSaeotBlend(1) - 0.0f) < 1e-5f &&
             std::fabs(ComputeSnakeSaeotBlend(kSnakeMaxStage) - 1.0f) < 1e-5f &&
-            ComputeSnakeTickMs(1) > ComputeSnakeTickMs(250) &&
-            ComputeSnakeTickMs(250) > ComputeSnakeTickMs(kSnakeMaxStage) &&
-            ComputeSnakeStageTargetFood(1) < ComputeSnakeStageTargetFood(kSnakeMaxStage);
+            ComputeSnakeTickMs(1) == 145 &&
+            ComputeSnakeTickMs(20) <= 108 &&
+            ComputeSnakeTickMs(100) <= 74 &&
+            ComputeSnakeTickMs(500) <= 52 &&
+            ComputeSnakeTickMs(kSnakeMaxStage) == 32 &&
+            ComputeSnakeStageTargetFood(1) == 3 &&
+            ComputeSnakeStageTargetFood(kSnakeMaxStage) == 10;
 
-        CHECK(allFair && spawnClear && blendMonotonic && speedMonotonic && foodMonotonic && curveEndpointsOk,
-              "All 500 Snake stages are 100% connected with zero dead-ends, clear spawn runway, and monotonic difficulty/Subpixel->Saeot blend curves");
+        CHECK(allFair && gridRatioOk && gridMonotonic && blendMonotonic && speedMonotonic && foodMonotonic && radicalEscalationOk,
+              "All 1,000 Snake stages maintain exact 4:3 dynamic grids (20x15->48x36), 100% connectivity/0 dead-ends, and steep speed/obstacle/Subpixel->Saeot curves");
     }
 
-    // 2. Engine rules: strictly 1 life, pause/resume, stage clear progression & wall GameOver
+    // 2. Engine rules: strictly 1 life, pause/resume, NON-STOPPING stage clear FX, & live grid-expansion adjacency
     {
         SnakeGameEngine eng;
         eng.StartNewGame();
         const bool initOk = (eng.stage() == 1 && eng.lives() == 1 && eng.score() == 0 &&
+                             eng.gridCols() == 20 && eng.gridRows() == 15 &&
                              eng.state() == SnakeGameState::Ready);
 
         // Pause/Resume check
@@ -19787,66 +19810,118 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
              eng.state() == SnakeGameState::GameOver &&
              eng.lives() == 0);
 
-        // Stage 1 food eating -> StageClear -> Stage 2 transition check
+        // Helper: BFS pathfinder so test reliably eats apples even on obstacle-dense Stage 15!
+        auto driveToClearCurrentStage = [](SnakeGameEngine& e) -> bool {
+            const int startStage = e.stage();
+            for (int step = 0; step < 600 && e.stage() == startStage && e.state() == SnakeGameState::Playing; ++step) {
+                const int cols = e.gridCols();
+                const int rows = e.gridRows();
+                const SnakeCell h = e.body().front();
+                const SnakeCell f = e.food();
+                const SnakeDir cur = e.heading();
+
+                bool blocked[kSnakeMaxGridRows][kSnakeMaxGridCols]{};
+                for (int y = 0; y < rows; ++y)
+                    for (int x = 0; x < cols; ++x)
+                        if (!e.isObstacleWarmingUp() && e.hasObstacle(x, y)) blocked[y][x] = true;
+                for (size_t i = 0; i + 1 < e.body().size(); ++i)
+                    blocked[e.body()[i].y][e.body()[i].x] = true;
+
+                // BFS from head to food to pick safest first move
+                int firstDir[kSnakeMaxGridRows][kSnakeMaxGridCols];
+                std::memset(firstDir, -1, sizeof(firstDir));
+                int qx[kSnakeMaxGridCols * kSnakeMaxGridRows];
+                int qy[kSnakeMaxGridCols * kSnakeMaxGridRows];
+                int qh = 0, qt = 0;
+                static constexpr int kDx[4] = { 1, 0, -1, 0 };
+                static constexpr int kDy[4] = { 0, 1, 0, -1 };
+                auto isOpp = [](SnakeDir a, SnakeDir b) { return (static_cast<int>(a) ^ static_cast<int>(b)) == 2; };
+                for (int d = 0; d < 4; ++d) {
+                    const SnakeDir sd = static_cast<SnakeDir>(d);
+                    if (isOpp(cur, sd)) continue;
+                    const int nx = h.x + kDx[d];
+                    const int ny = h.y + kDy[d];
+                    if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && !blocked[ny][nx]) {
+                        firstDir[ny][nx] = d;
+                        qx[qt] = nx; qy[qt] = ny; ++qt;
+                    }
+                }
+                int chosen = -1;
+                while (qh < qt) {
+                    const int cx = qx[qh], cy = qy[qh]; ++qh;
+                    if (cx == f.x && cy == f.y) { chosen = firstDir[cy][cx]; break; }
+                    for (int d = 0; d < 4; ++d) {
+                        const int nx = cx + kDx[d], ny = cy + kDy[d];
+                        if (nx >= 0 && nx < cols && ny >= 0 && ny < rows &&
+                            !blocked[ny][nx] && firstDir[ny][nx] < 0) {
+                            firstDir[ny][nx] = firstDir[cy][cx];
+                            qx[qt] = nx; qy[qt] = ny; ++qt;
+                        }
+                    }
+                }
+                if (chosen < 0) {
+                    for (int d = 0; d < 4; ++d) {
+                        const SnakeDir sd = static_cast<SnakeDir>(d);
+                        if (isOpp(cur, sd)) continue;
+                        const int nx = h.x + kDx[d], ny = h.y + kDy[d];
+                        if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && !blocked[ny][nx]) {
+                            chosen = d; break;
+                        }
+                    }
+                }
+                if (chosen >= 0 && static_cast<SnakeDir>(chosen) != cur) {
+                    e.QueueDirection(static_cast<SnakeDir>(chosen));
+                }
+                const SnakeStepOutcome out = e.StepTick();
+                e.AdvanceEffectsMs(e.currentTickMs());
+                if (out == SnakeStepOutcome::StageCleared) return true;
+                if (out == SnakeStepOutcome::GameOver) return false;
+            }
+            return e.stage() > startStage;
+        };
+
+        // Stage 1 -> Stage 2 seamless non-stopping transition check
         eng.StartNewGame();
         eng.StartOrResume();
-        bool stageCleared = false;
-        for (int step = 0; step < 400 && !stageCleared; ++step) {
-            const SnakeCell h = eng.body().front();
-            const SnakeCell f = eng.food();
-            const SnakeDir cur = eng.heading();
-            // Pick a safe direction moving toward food (Stage 1 has zero obstacles)
-            SnakeDir prefs[4];
-            int pc = 0;
-            if (f.x > h.x) prefs[pc++] = SnakeDir::Right;
-            if (f.x < h.x) prefs[pc++] = SnakeDir::Left;
-            if (f.y > h.y) prefs[pc++] = SnakeDir::Down;
-            if (f.y < h.y) prefs[pc++] = SnakeDir::Up;
-            for (SnakeDir d : { SnakeDir::Right, SnakeDir::Down, SnakeDir::Left, SnakeDir::Up }) {
-                bool dup = false;
-                for (int i = 0; i < pc; ++i) if (prefs[i] == d) dup = true;
-                if (!dup) prefs[pc++] = d;
-            }
-            auto isOpp = [](SnakeDir a, SnakeDir b) {
-                return (static_cast<int>(a) ^ static_cast<int>(b)) == 2;
-            };
-            auto isSafe = [&](SnakeDir d) {
-                if (isOpp(cur, d)) return false;
-                int nx = h.x + (d == SnakeDir::Right ? 1 : (d == SnakeDir::Left ? -1 : 0));
-                int ny = h.y + (d == SnakeDir::Down ? 1 : (d == SnakeDir::Up ? -1 : 0));
-                if (nx < 0 || nx >= kSnakeGridCols || ny < 0 || ny >= kSnakeGridRows) return false;
-                if (eng.hasObstacle(nx, ny)) return false;
-                for (size_t i = 0; i + 1 < eng.body().size(); ++i) {
-                    if (eng.body()[i].x == nx && eng.body()[i].y == ny) return false;
-                }
-                return true;
-            };
-            for (int i = 0; i < pc; ++i) {
-                if (isSafe(prefs[i])) {
-                    if (prefs[i] != cur) eng.QueueDirection(prefs[i]);
-                    break;
-                }
-            }
-            const SnakeStepOutcome out = eng.StepTick();
-            if (out == SnakeStepOutcome::StageCleared) {
-                stageCleared = true;
-                break;
-            }
-            if (out == SnakeStepOutcome::GameOver) break;
-        }
-        const bool clearAndAdvanceOk =
-            stageCleared &&
-            eng.state() == SnakeGameState::StageClear &&
-            eng.score() > 0 &&
-            eng.AdvanceStageClearMs(2000) &&
+        const bool cleared1 = driveToClearCurrentStage(eng);
+        const bool seamlessStage2Ok =
+            cleared1 &&
             eng.stage() == 2 &&
-            eng.state() == SnakeGameState::Playing;
+            eng.state() == SnakeGameState::Playing && // NEVER stops or pauses!
+            eng.isStageClearFxActive() &&
+            eng.lastClearedStage() == 1 &&
+            eng.isObstacleWarmingUp() &&
+            eng.score() > 0;
 
-        CHECK(initOk && playingOk && pauseOk && resumeOk && singleLifeGameOverOk && clearAndAdvanceOk,
-              "SnakeGameEngine enforces 1 life, pause/resume, wall GameOver, and Stage 1->2 clear transition");
+        // Finish warmup and verify effects clear cleanly without telefragging the snake
+        eng.AdvanceEffectsMs(2000);
+        const bool fxDoneOk = (!eng.isStageClearFxActive() && !eng.isObstacleWarmingUp() &&
+                               eng.state() == SnakeGameState::Playing);
+
+        // Live grid expansion check: Stage 15 (20x15) -> Stage 16 (24x18) seamlessly while moving!
+        eng.BeginStage(15, /*keepScoreAndStartReady=*/false);
+        const bool beforeExpandOk = (eng.gridCols() == 20 && eng.gridRows() == 15);
+        const bool cleared15 = driveToClearCurrentStage(eng);
+        bool bodyConnectedAfterExpand = (eng.body().size() >= 3u);
+        for (size_t i = 0; i + 1 < eng.body().size(); ++i) {
+            const int md = std::abs(eng.body()[i].x - eng.body()[i + 1].x) +
+                           std::abs(eng.body()[i].y - eng.body()[i + 1].y);
+            if (md != 1) bodyConnectedAfterExpand = false;
+        }
+        const bool liveExpandOk =
+            beforeExpandOk && cleared15 &&
+            eng.stage() == 16 &&
+            eng.state() == SnakeGameState::Playing &&
+            eng.gridCols() == 24 && eng.gridRows() == 18 &&
+            eng.lastStageExpandedGrid() &&
+            bodyConnectedAfterExpand;
+
+        CHECK(initOk && playingOk && pauseOk && resumeOk && singleLifeGameOverOk &&
+              seamlessStage2Ok && fxDoneOk && liveExpandOk,
+              "SnakeGameEngine enforces 1 life, seamless non-stopping stage clear FX, obstacle warmup grace, and continuous live 20x15->24x18 grid expansion");
     }
 
-    // 3. Top-10 High Score INI persistence & 3-column sorting (Score, Stage, Date)
+    // 3. Top-10 High Score INI persistence & 3-column sorting (Score, Stage up to 1000, Date)
     {
         wchar_t tmpDir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, tmpDir);
@@ -19858,7 +19933,7 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
         for (int i = 1; i <= 12; ++i) {
             SnakeHighScoreEntry e;
             e.score        = i * 100;
-            e.stageReached = (i * 17) % 500 + 1;
+            e.stageReached = (i == 12) ? 1000 : ((i * 73) % 999 + 1);
             e.clearedAll   = (i == 12);
             e.dateIso      = L"2027-01-02 10:" + (i < 10 ? L"0" + std::to_wstring(i) : std::to_wstring(i));
             e.timestampSec = 1798850000LL + static_cast<int64_t>(i) * 60LL;
@@ -19870,7 +19945,7 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
         DeleteFileW(iniPath.c_str());
 
         bool persistOk = saved && loaded.size() == static_cast<size_t>(kSnakeMaxHighScores) &&
-                         loaded.front().score == 1200 && loaded.front().clearedAll &&
+                         loaded.front().score == 1200 && loaded.front().stageReached == 1000 && loaded.front().clearedAll &&
                          loaded.back().score == 300;
 
         SortSnakeHighScores(loaded, SnakeScoreSortColumn::Stage, /*descending=*/true);
@@ -19895,43 +19970,43 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
         }
 
         CHECK(persistOk && stageDescOk && stageAscOk && dateDescOk && dateAscOk,
-              "Snake high scores persist top-10 cap cleanly in INI and sort accurately by Score, Stage, and Date (asc/desc)");
+              "Snake high scores persist top-10 cap (up to Stage 1000) cleanly in INI and sort accurately by Score, Stage, and Date");
     }
 
-    // 4. Visual evolution: Stage 1 (Subpixel ClearType RGB fringe) vs Stage 500 (Saeot macOS smooth SDF)
+    // 4. Visual evolution: Stage 1 (20x15 Subpixel ClearType RGB fringe) vs Stage 1000 (48x36 Saeot macOS smooth SDF)
     {
         SnakeGameEngine eng1;
         eng1.BeginStage(1, true);
-        SnakeGameEngine eng500;
-        eng500.BeginStage(kSnakeMaxStage, true);
+        SnakeGameEngine eng1000;
+        eng1000.BeginStage(kSnakeMaxStage, true);
 
-        std::vector<uint8_t> buf1, buf500;
+        std::vector<uint8_t> buf1, buf1000;
         const ThemeRgb accent{ 0, 120, 212 };
         RenderSnakeGameBGRA(eng1, accent, /*darkMode=*/true, buf1);
-        RenderSnakeGameBGRA(eng500, accent, /*darkMode=*/true, buf500);
+        RenderSnakeGameBGRA(eng1000, accent, /*darkMode=*/true, buf1000);
 
         const size_t expectedBytes = static_cast<size_t>(kSnakeCanvasW) * static_cast<size_t>(kSnakeCanvasH) * 4u;
-        bool sizesOk = (buf1.size() == expectedBytes && buf500.size() == expectedBytes);
+        bool sizesOk = (buf1.size() == expectedBytes && buf1000.size() == expectedBytes);
         int strongChromaEdge1 = 0;
         int diffPixels = 0;
         bool alphaOpaque = true;
         if (sizesOk) {
             for (size_t i = 0; i < expectedBytes; i += 4u) {
-                if (buf1[i + 3] != 255 || buf500[i + 3] != 255) alphaOpaque = false;
+                if (buf1[i + 3] != 255 || buf1000[i + 3] != 255) alphaOpaque = false;
                 const int rbDiff1 = std::abs(static_cast<int>(buf1[i + 2]) - static_cast<int>(buf1[i + 0]));
                 if (rbDiff1 >= 80) ++strongChromaEdge1;
-                if (std::abs(static_cast<int>(buf1[i + 0]) - static_cast<int>(buf500[i + 0])) +
-                    std::abs(static_cast<int>(buf1[i + 1]) - static_cast<int>(buf500[i + 1])) +
-                    std::abs(static_cast<int>(buf1[i + 2]) - static_cast<int>(buf500[i + 2])) > 20) {
+                if (std::abs(static_cast<int>(buf1[i + 0]) - static_cast<int>(buf1000[i + 0])) +
+                    std::abs(static_cast<int>(buf1[i + 1]) - static_cast<int>(buf1000[i + 1])) +
+                    std::abs(static_cast<int>(buf1[i + 2]) - static_cast<int>(buf1000[i + 2])) > 20) {
                     ++diffPixels;
                 }
             }
         }
-        CHECK(sizesOk && alphaOpaque && strongChromaEdge1 > 200 && diffPixels > 25000,
-              "RenderSnakeGameBGRA renders fixed 720x540 (4:3) BGRA frames evolving from Stage 1 Subpixel RGB fringe to Stage 500 Saeot smooth rendering");
+        CHECK(sizesOk && alphaOpaque && strongChromaEdge1 > 200 && diffPixels > 35000,
+              "RenderSnakeGameBGRA renders fixed 720x540 (4:3) BGRA frames evolving from Stage 1 (20x15 Subpixel) to Stage 1000 (48x36 Saeot smooth SDF)");
     }
 
-    // 5. 5-language localization check (renamed gui.sec.appearance & all gui.snake.* keys)
+    // 5. 5-language localization check (renamed gui.sec.appearance & all 1000-stage gui.snake.* keys)
     {
         const std::wstring savedLang = i18n::GetLanguagePreference();
         static const wchar_t* kLangs[] = {
@@ -19943,7 +20018,8 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
             "gui.snake.col.score", "gui.snake.col.stage", "gui.snake.col.date",
             "gui.snake.page.title", "gui.snake.page.desc",
             "gui.snake.hud.stage", "gui.snake.hud.score", "gui.snake.hud.food",
-            "gui.snake.hud.lives", "gui.snake.hud.style",
+            "gui.snake.hud.grid", "gui.snake.hud.lives", "gui.snake.hud.style",
+            "gui.snake.banner.grid_up",
             "gui.snake.btn.start", "gui.snake.btn.pause", "gui.snake.btn.resume",
             "gui.snake.btn.restart", "gui.snake.btn.quit",
             "gui.snake.overlay.ready_title", "gui.snake.overlay.paused_title",
@@ -19959,6 +20035,12 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
                 appHdr.find(L"자체 렌더링") != std::wstring::npos) {
                 allLocalized = false;
             }
+            const std::wstring goSub = i18n::Tr("gui.snake.overlay.gameover_sub");
+            const std::wstring vicTitle = i18n::Tr("gui.snake.overlay.victory_title");
+            if (goSub.find(L"1000") == std::wstring::npos ||
+                (vicTitle.find(L"1,000") == std::wstring::npos && vicTitle.find(L"1000") == std::wstring::npos)) {
+                allLocalized = false;
+            }
             for (const char* k : kSnakeKeys) {
                 const std::wstring v = i18n::Tr(k);
                 if (v.empty() || v == std::wstring(k, k + std::strlen(k))) {
@@ -19967,10 +20049,10 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
             }
         }
         i18n::SetLanguage(savedLang);
-        CHECK(allLocalized, "gui.sec.appearance renamed to Language & Theme and all gui.snake.* keys localized across all 5 languages");
+        CHECK(allLocalized, "gui.sec.appearance & all 1,000-stage gui.snake.* keys (incl. dynamic grid HUD & banner) localized across all 5 languages");
     }
 
-    // 6. XAML & C++ UI wiring verification (2-tier font marquee + tooltip, hidden NavItemSnake above General, fixed 4:3 Snake page)
+    // 6. XAML & C++ UI wiring verification (2-tier font marquee + tooltip, hidden NavItemSnake above General, fixed 4:3 dynamic Snake + non-blocking banner)
     {
         auto readSrc = [](const wchar_t* relPath) -> std::string {
             std::wstring dir = GetExecutableDirectory();
@@ -20006,6 +20088,8 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
             xaml.find("x:Name=\"BtnSnakeSortScore\"") != std::string::npos &&
             xaml.find("x:Name=\"BtnSnakeSortStage\"") != std::string::npos &&
             xaml.find("x:Name=\"BtnSnakeSortDate\"") != std::string::npos &&
+            xaml.find("x:Name=\"BadgeSnakeGrid\"") != std::string::npos &&
+            xaml.find("x:Name=\"SnakeStageBanner\"") != std::string::npos &&
             xaml.find("x:Name=\"SnakePlayfieldViewbox\" Stretch=\"Uniform\"") != std::string::npos &&
             xaml.find("Width=\"720\" Height=\"540\"") != std::string::npos;
 
@@ -20013,11 +20097,14 @@ static void TestFontPickerTwoTierMarqueeAnd500StageSnake() {
             uiCpp.find("TickFontSuggestionMarquees") != std::string::npos &&
             uiCpp.find("StartSnakeChallengeSession") != std::string::npos &&
             uiCpp.find("EndSnakeChallengeSession(/*navigateToGeneral=*/true)") != std::string::npos &&
+            uiCpp.find("UpdateSnakeStageBannerUi") != std::string::npos &&
+            uiCpp.find("AdvanceEffectsMs") != std::string::npos &&
+            uiCpp.find("VictoryAll1000") != std::string::npos &&
             uiCpp.find("OnRootGridPreviewKeyDown") != std::string::npos &&
             uiCpp.find("RenderSnakeGameBGRA") != std::string::npos;
 
         CHECK(xamlWired && cppWired,
-              "MainWindow.xaml & MainWindow.xaml.cpp wire 2-tier font marquee+tooltip, General Snake top-10 card, hidden NavItemSnake above General, and fixed 4:3 Viewbox");
+              "MainWindow.xaml & MainWindow.xaml.cpp wire 2-tier font marquee+tooltip, General Snake top-10 card, hidden NavItemSnake, dynamic grid HUD & non-blocking stage banner");
     }
 }
 
@@ -20389,7 +20476,7 @@ int main(int argc, char** argv) {
     Test2027CopyrightCoverage();
     TestNvidiaAppAndCefSafeAttachHardening();
     TestSettingsWindowPlacementAndMenuPersistence();
-    TestFontPickerTwoTierMarqueeAnd500StageSnake();
+    TestFontPickerTwoTierMarqueeAnd1000StageSnake();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
