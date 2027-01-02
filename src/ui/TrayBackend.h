@@ -36,7 +36,8 @@ enum class UiNavPage : int {
     EbdtMirrors = 4,
     Diagnostics = 5,
     Updates = 6,
-    General = 7
+    General = 7,
+    Snake = 8
 };
 
 enum TrayVisualState {

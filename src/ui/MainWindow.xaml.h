@@ -4,6 +4,7 @@
 #include "TrayBackend.h"
 #include "../common/saeot_app_aa.h"
 #include "../common/saeot_perf_monitor.h"
+#include "../common/saeot_snake_game.h"
 
 #include <atomic>
 #include <functional>
@@ -30,6 +31,32 @@ struct MainWindow : MainWindowT<MainWindow> {
     // Responsive resize & Navigation events
     void OnRootGridSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnRootGridPreviewKeyDown(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnFontSuggestionItemLoaded(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSuggestionItemUnloaded(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSuggestionItemSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                         winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnGenSnakeChevronClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenSnakeChallengeClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeSortScoreClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeSortStageClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeSortDateClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakePauseClick(winrt::Windows::Foundation::IInspectable const&,
+                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeRestartClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeQuitClick(winrt::Windows::Foundation::IInspectable const&,
+                          winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSnakeOverlayPrimaryClick(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnTitleBarInteractiveSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                           winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnContentHostSizeChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -845,6 +872,43 @@ private:
     uint64_t m_compatSyncedRev     = 0;
     bool     m_compatBuiltInBuilt  = false;
     std::vector<CompatBuiltInRowUi> m_compatBuiltInRows;
+
+    // 2-tier Font Suggestion Marquee auto-scroll state (0% CPU when no font dropdown is open)
+    struct FontMarqueeEntry {
+        winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::Grid>             viewport;
+        winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::TextBlock>        textBlock;
+        winrt::weak_ref<winrt::Microsoft::UI::Xaml::Media::TranslateTransform>  xform;
+        std::wstring lastText;
+        double       lastClipW = -1.0;
+        ULONGLONG    startTick = 0;
+    };
+    void RegisterOrUpdateFontMarquee(winrt::Windows::Foundation::IInspectable const& sender);
+    void TickFontSuggestionMarquees();
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_fontMarqueeTimer{ nullptr };
+    std::vector<FontMarqueeEntry> m_fontMarquees;
+
+    // 500-Stage Snake Game & High Score Table helpers & state
+    void ReloadAndRenderSnakeHighScores();
+    void RenderSnakeHighScoresListUi();
+    void SetSnakeScoreSortColumn(saeot::SnakeScoreSortColumn col);
+    void StartSnakeChallengeSession();
+    void EndSnakeChallengeSession(bool navigateToGeneral);
+    void UpdateSnakeHudAndOverlayUi();
+    void RenderSnakeFrameToCanvas();
+    void OnSnakeLoopTick();
+    void RecordSnakeScoreIfEligible();
+
+    saeot::SnakeGameEngine m_snakeEngine{};
+    std::vector<saeot::SnakeHighScoreEntry> m_snakeHighScores;
+    saeot::SnakeScoreSortColumn m_snakeSortCol  = saeot::SnakeScoreSortColumn::Score;
+    bool m_snakeSortDesc                        = true;
+    bool m_snakeSessionActive                   = false;
+    bool m_snakeLastRunMadeTop10                = false;
+    ULONGLONG m_snakeLastStepTick               = 0;
+    ULONGLONG m_snakeLastFrameTick              = 0;
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_snakeTimer{ nullptr };
+    winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_snakeBitmap{ nullptr };
+    std::vector<uint8_t> m_snakeBgra;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

@@ -538,8 +538,25 @@ MainWindow::MainWindow() {
         FlushPendingWindowStateSave();
     });
 
+    // Shared 30 FPS marquee timer for 2-tier font suggestion dropdowns (auto-stops when closed -> 0% idle CPU)
+    m_fontMarqueeTimer = DispatcherTimer();
+    m_fontMarqueeTimer.Interval(std::chrono::milliseconds(33));
+    m_fontMarqueeTimer.Tick([this](auto&&, auto&&) {
+        TickFontSuggestionMarquees();
+    });
+
+    // 60 FPS Snake game animation & step timer (active strictly while a Snake session is open)
+    m_snakeTimer = DispatcherTimer();
+    m_snakeTimer.Interval(std::chrono::milliseconds(16));
+    m_snakeTimer.Tick([this](auto&&, auto&&) {
+        OnSnakeLoopTick();
+    });
+
     // Hide instead of closing when user clicks 'X', keeping tray resident!
     AppWindow().Closing([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowClosingEventArgs const& args) {
+        if (m_snakeSessionActive) {
+            EndSnakeChallengeSession(/*navigateToGeneral=*/true);
+        }
         if (AppWindow().IsVisible()) {
             RecordCurrentNormalWindowBounds();
             m_pendingMaximizeOnShow = m_trackedWinState.maximized;
@@ -758,6 +775,12 @@ MainWindow::~MainWindow() {
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
     if (m_winStateSaveTimer) m_winStateSaveTimer.Stop();
+    if (m_fontMarqueeTimer) m_fontMarqueeTimer.Stop();
+    if (m_snakeTimer) m_snakeTimer.Stop();
+    if (m_snakeSessionActive) {
+        RecordSnakeScoreIfEligible();
+        m_snakeSessionActive = false;
+    }
     FlushPendingWindowStateSave();
     if (m_perfTimer) m_perfTimer.Stop();
     if (m_perfWorker.joinable()) m_perfWorker.join();
@@ -1163,8 +1186,8 @@ void MainWindow::DisableNavFooterScrollbars() {
         sv.HorizontalScrollMode(ScrollMode::Disabled);
     };
     try {
-        // 1. Walk UP from NavItemGeneral & NavVersionFooterBorder to disable their enclosing ScrollViewer directly
-        for (DependencyObject start : { DependencyObject(NavItemGeneral()), DependencyObject(NavVersionFooterBorder()) }) {
+        // 1. Walk UP from NavItemSnake, NavItemGeneral & NavVersionFooterBorder to disable their enclosing ScrollViewer directly
+        for (DependencyObject start : { DependencyObject(NavItemSnake()), DependencyObject(NavItemGeneral()), DependencyObject(NavVersionFooterBorder()) }) {
             DependencyObject cur = start;
             for (int depth = 0; cur && depth < 12; ++depth) {
                 if (auto sv = cur.try_as<ScrollViewer>()) {
@@ -1389,6 +1412,7 @@ void MainWindow::RegisterCollapsibleCards() {
 
     // Page 5: General
     reg(BtnCollapseGenAppearance(),   ChevronGenAppearance(),   GridGenLangTheme(),        true);
+    reg(BtnCollapseGenSnake(),        ChevronGenSnake(),        BodyGenSnake(),            true);
     reg(BtnCollapseUpdHero(),         ChevronUpdHero(),         BodyUpdHero(),             true);
     reg(BtnCollapseUpdChannel(),      ChevronUpdChannel(),      GridUpdChannelRow(),       true);
     reg(BtnCollapseGenDevInfo(),      ChevronGenDevInfo(),      BodyGenDevInfo(),          true);
@@ -2225,13 +2249,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (tier >= 3) {
             ColGenTopRight().Width(starLen);
             GridGenTopCards().ColumnSpacing(14);
-            Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
-            Grid::SetRow(PanelGenUpdates(),   0); Grid::SetColumn(PanelGenUpdates(),   1);
+            Grid::SetRow(PanelGenLeftCol(), 0); Grid::SetColumn(PanelGenLeftCol(), 0);
+            Grid::SetRow(PanelGenUpdates(), 0); Grid::SetColumn(PanelGenUpdates(), 1);
         } else {
             ColGenTopRight().Width(zeroLen);
             GridGenTopCards().ColumnSpacing(0);
-            Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
-            Grid::SetRow(PanelGenUpdates(),   1); Grid::SetColumn(PanelGenUpdates(),   0);
+            Grid::SetRow(PanelGenLeftCol(), 0); Grid::SetColumn(PanelGenLeftCol(), 0);
+            Grid::SetRow(PanelGenUpdates(), 1); Grid::SetColumn(PanelGenUpdates(), 0);
         }
     }
     if (ColUpdChannelRight() && GridUpdChannelRow() && ComboUpdateChannel()) {
@@ -2670,6 +2694,10 @@ void MainWindow::InstallDropdownDismissGuards() {
         m_windowActive = isActive;
         if (!isActive) {
             DismissAllOpenDropdowns();
+            if (m_snakeSessionActive && m_snakeEngine.state() == SnakeGameState::Playing) {
+                m_snakeEngine.Pause();
+                UpdateSnakeHudAndOverlayUi();
+            }
         }
         UpdateWindowBorderColor(m_lastViewportBorder);
     });
@@ -2693,6 +2721,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         case UiNavPage::SystemSettings:   NavView().SelectedItem(NavItemSystem());    break;
         case UiNavPage::Diagnostics:      NavView().SelectedItem(NavItemDiag());      break;
         case UiNavPage::General:          NavView().SelectedItem(NavItemGeneral());   break;
+        case UiNavPage::Snake:            NavView().SelectedItem(NavItemSnake());     break;
         default:                          NavView().SelectedItem(NavItemRendering()); break;
     }
     m_syncingUi = false;
@@ -2707,12 +2736,21 @@ void MainWindow::SelectPage(UiNavPage page) {
         StopPerfMonitorTimer();
     }
 
+    if (page != UiNavPage::Snake && m_snakeSessionActive &&
+        m_snakeEngine.state() == SnakeGameState::Playing) {
+        m_snakeEngine.Pause();
+        UpdateSnakeHudAndOverlayUi();
+    }
+
     PageRendering().Visibility(page == UiNavPage::Rendering        ? Visibility::Visible : Visibility::Collapsed);
     PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
     PageMacInput().Visibility (page == UiNavPage::MacInput         ? Visibility::Visible : Visibility::Collapsed);
     PageSystem().Visibility   (page == UiNavPage::SystemSettings   ? Visibility::Visible : Visibility::Collapsed);
     PageDiag().Visibility     (page == UiNavPage::Diagnostics      ? Visibility::Visible : Visibility::Collapsed);
     PageGeneral().Visibility  (page == UiNavPage::General          ? Visibility::Visible : Visibility::Collapsed);
+    if (PageSnake()) {
+        PageSnake().Visibility(page == UiNavPage::Snake            ? Visibility::Visible : Visibility::Collapsed);
+    }
 
     if (page == UiNavPage::Rendering) {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
@@ -2824,6 +2862,7 @@ void MainWindow::SelectPage(UiNavPage page) {
             PopulateGenericCacheTab(kind);
         }
     } else if (page == UiNavPage::General) {
+        ReloadAndRenderSnakeHighScores();
         RefreshTermsAndAbout();
         SyncCachedUpdateFromBackend();
         bool bgInFlight = false;
@@ -2835,6 +2874,14 @@ void MainWindow::SelectPage(UiNavPage page) {
             StartUpdateCheck(/*isInitial=*/true);
         } else {
             SyncUpdatePageUi();
+        }
+    } else if (page == UiNavPage::Snake) {
+        UpdateSnakeHudAndOverlayUi();
+        RenderSnakeFrameToCanvas();
+        if (m_snakeSessionActive && m_snakeTimer && !m_snakeTimer.IsEnabled()) {
+            m_snakeLastStepTick  = GetTickCount64();
+            m_snakeLastFrameTick = m_snakeLastStepTick;
+            m_snakeTimer.Start();
         }
     }
     ScheduleScrollDepthShadowUpdate();
@@ -2851,6 +2898,7 @@ void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSele
     else if (tag == L"system")    SelectPage(UiNavPage::SystemSettings);
     else if (tag == L"diag")      SelectPage(UiNavPage::Diagnostics);
     else if (tag == L"general")   SelectPage(UiNavPage::General);
+    else if (tag == L"snake")     SelectPage(UiNavPage::Snake);
 }
 
 void MainWindow::ApplyTheme(bool isDark) {
@@ -2979,8 +3027,13 @@ void MainWindow::ApplyTheme(bool isDark) {
         }
     }
     if (m_currentPage == UiNavPage::General) {
+        RenderSnakeHighScoresListUi();
         RefreshTermsAndAbout();
         SyncUpdatePageUi();
+    }
+    if (m_currentPage == UiNavPage::Snake || m_snakeSessionActive) {
+        UpdateSnakeHudAndOverlayUi();
+        RenderSnakeFrameToCanvas();
     }
     UpdateNavPaneFooterAndBadges();
 }
@@ -3969,6 +4022,20 @@ void MainWindow::RefreshLocalization() {
     LblLang().Text            (W2H(i18n::Tr("gui.lbl.language")));
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
+
+    if (LblNavSnake())           LblNavSnake().Text(W2H(i18n::Tr("gui.nav.snake")));
+    if (LblGenSnakeTitle())      LblGenSnakeTitle().Text(W2H(i18n::Tr("gui.snake.highscores.title")));
+    if (BtnGenSnakeChallenge())  SetButtonLabel(BtnGenSnakeChallenge(), i18n::Tr("gui.snake.btn.challenge"));
+    if (LblGenSnakeEmpty())      LblGenSnakeEmpty().Text(W2H(i18n::Tr("gui.snake.highscores.empty")));
+    if (LblSnakePageTitle())     LblSnakePageTitle().Text(W2H(i18n::Tr("gui.snake.page.title")));
+    if (LblSnakePageDesc())      LblSnakePageDesc().Text(W2H(i18n::Tr("gui.snake.page.desc")));
+    if (LblSnakeControlsHint())  LblSnakeControlsHint().Text(W2H(i18n::Tr("gui.snake.controls_hint")));
+    if (BtnSnakeRestart())       SetButtonLabel(BtnSnakeRestart(), i18n::Tr("gui.snake.btn.restart"));
+    if (BtnSnakeQuit())          SetButtonLabel(BtnSnakeQuit(), i18n::Tr("gui.snake.btn.quit"));
+    if (BtnSnakeOverlayQuit())   SetButtonLabel(BtnSnakeOverlayQuit(), i18n::Tr("gui.snake.btn.quit"));
+    if (LblSnakeOverlayRecord()) LblSnakeOverlayRecord().Text(W2H(i18n::Tr("gui.snake.overlay.new_record")));
+    RenderSnakeHighScoresListUi();
+    UpdateSnakeHudAndOverlayUi();
 
     if (LblGenDevTitle())        LblGenDevTitle().Text       (W2H(i18n::Tr("gui.gen.dev.title")));
     if (LblGenDevSubtitle())     LblGenDevSubtitle().Text    (W2H(i18n::Tr("gui.gen.dev.subtitle")));
@@ -14440,6 +14507,640 @@ void MainWindow::OnCompatSearchChanged(IInspectable const&, TextChangedEventArgs
     if (m_syncingUi) return;
     RebuildCompatUserList();
     ApplyCompatSearchFilter();
+}
+
+// ============================================================================
+// 2-Tier Font Picker List: Full Readable Name + Smooth Auto-Scroll Marquee
+// ============================================================================
+void MainWindow::RegisterOrUpdateFontMarquee(IInspectable const& sender) {
+    auto sp = sender.try_as<StackPanel>();
+    if (!sp) return;
+
+    // Ensure the hosting ListViewItem stretches across the entire AutoSuggestBox dropdown width
+    // so narrow symbol font previews (e.g. "□□□") still get full width for the readable font name below.
+    try {
+        DependencyObject cur = VisualTreeHelper::GetParent(sp);
+        for (int depth = 0; cur && depth < 6; ++depth) {
+            if (auto lvi = cur.try_as<ListViewItem>()) {
+                lvi.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+                break;
+            }
+            cur = VisualTreeHelper::GetParent(cur);
+        }
+    } catch (...) {}
+
+    if (sp.Children().Size() < 2u) return;
+    auto viewport = sp.Children().GetAt(1).try_as<Grid>();
+    if (!viewport || viewport.Children().Size() < 1u) return;
+    auto canvas = viewport.Children().GetAt(0).try_as<Canvas>();
+    if (!canvas || canvas.Children().Size() < 1u) return;
+    auto subText = canvas.Children().GetAt(0).try_as<TextBlock>();
+    if (!subText) return;
+    auto xform = subText.RenderTransform().try_as<TranslateTransform>();
+    if (!xform) {
+        xform = TranslateTransform();
+        subText.RenderTransform(xform);
+    }
+
+    const double vw = viewport.ActualWidth();
+    const double vh = viewport.ActualHeight();
+    if (vw > 4.0 && vh > 2.0) {
+        RectangleGeometry clip;
+        clip.Rect({ 0.0f, 0.0f, static_cast<float>(vw), static_cast<float>(vh) });
+        viewport.Clip(clip);
+    }
+
+    const ULONGLONG now = GetTickCount64();
+    const std::wstring curStr(subText.Text().c_str());
+    for (auto& e : m_fontMarquees) {
+        if (auto vp = e.viewport.get()) {
+            if (vp == viewport) {
+                if (e.lastText != curStr) {
+                    e.lastText  = curStr;
+                    e.startTick = now;
+                    xform.X(0.0);
+                }
+                e.lastClipW = (vw > 4.0) ? vw : -1.0;
+                if (m_fontMarqueeTimer && !m_fontMarqueeTimer.IsEnabled()) {
+                    m_fontMarqueeTimer.Start();
+                }
+                return;
+            }
+        }
+    }
+
+    FontMarqueeEntry entry{};
+    entry.viewport  = winrt::make_weak(viewport);
+    entry.textBlock = winrt::make_weak(subText);
+    entry.xform     = winrt::make_weak(xform);
+    entry.lastText  = curStr;
+    entry.lastClipW = (vw > 4.0) ? vw : -1.0;
+    entry.startTick = now;
+    m_fontMarquees.push_back(std::move(entry));
+
+    if (m_fontMarqueeTimer && !m_fontMarqueeTimer.IsEnabled()) {
+        m_fontMarqueeTimer.Start();
+    }
+}
+
+void MainWindow::OnFontSuggestionItemLoaded(IInspectable const& sender, RoutedEventArgs const&) {
+    RegisterOrUpdateFontMarquee(sender);
+}
+
+void MainWindow::OnFontSuggestionItemSizeChanged(IInspectable const& sender, SizeChangedEventArgs const&) {
+    RegisterOrUpdateFontMarquee(sender);
+}
+
+void MainWindow::OnFontSuggestionItemUnloaded(IInspectable const& sender, RoutedEventArgs const&) {
+    auto sp = sender.try_as<StackPanel>();
+    Grid targetVp{ nullptr };
+    if (sp && sp.Children().Size() >= 2u) {
+        targetVp = sp.Children().GetAt(1).try_as<Grid>();
+    }
+    m_fontMarquees.erase(
+        std::remove_if(m_fontMarquees.begin(), m_fontMarquees.end(), [&](const FontMarqueeEntry& e) {
+            auto vp = e.viewport.get();
+            return !vp || (targetVp && vp == targetVp) || !vp.IsLoaded();
+        }),
+        m_fontMarquees.end());
+    if (m_fontMarquees.empty() && m_fontMarqueeTimer) {
+        m_fontMarqueeTimer.Stop();
+    }
+}
+
+void MainWindow::TickFontSuggestionMarquees() {
+    if (m_fontMarquees.empty()) {
+        if (m_fontMarqueeTimer) m_fontMarqueeTimer.Stop();
+        return;
+    }
+
+    const ULONGLONG now = GetTickCount64();
+    size_t writeIdx = 0;
+    for (size_t i = 0; i < m_fontMarquees.size(); ++i) {
+        auto& e = m_fontMarquees[i];
+        auto vp = e.viewport.get();
+        auto tb = e.textBlock.get();
+        auto xf = e.xform.get();
+        if (!vp || !tb || !xf || !vp.IsLoaded()) {
+            continue;
+        }
+
+        const double viewW = vp.ActualWidth();
+        const double viewH = vp.ActualHeight();
+        if (viewW > 8.0 && viewH > 4.0) {
+            if (std::fabs(viewW - e.lastClipW) > 0.5) {
+                RectangleGeometry clip;
+                clip.Rect({ 0.0f, 0.0f, static_cast<float>(viewW), static_cast<float>(viewH) });
+                vp.Clip(clip);
+                e.lastClipW = viewW;
+            }
+
+            const std::wstring curStr(tb.Text().c_str());
+            if (curStr != e.lastText) {
+                e.lastText  = curStr;
+                e.startTick = now;
+                xf.X(0.0);
+            }
+
+            double textW = tb.ActualWidth();
+            if (textW < 1.0) {
+                tb.Measure({ 10000.0f, static_cast<float>(viewH) });
+                textW = tb.DesiredSize().Width;
+            }
+
+            const double overflow = textW - viewW + 6.0;
+            if (overflow <= 4.0) {
+                if (std::fabs(xf.X()) > 0.1) xf.X(0.0);
+            } else {
+                const double elapsedSec = static_cast<double>(now - e.startTick) / 1000.0;
+                constexpr double kStartPause = 0.70;
+                const double panSec          = std::clamp(overflow / 36.0, 1.0, 6.0);
+                constexpr double kEndPause   = 0.90;
+                const double returnSec       = std::clamp(overflow / 90.0, 0.35, 1.2);
+                constexpr double kResetPause = 0.35;
+                const double cycle = kStartPause + panSec + kEndPause + returnSec + kResetPause;
+                const double t = std::fmod(elapsedSec, cycle);
+
+                double offsetX = 0.0;
+                if (t < kStartPause) {
+                    offsetX = 0.0;
+                } else if (t < kStartPause + panSec) {
+                    const double p = (t - kStartPause) / panSec;
+                    offsetX = -overflow * p;
+                } else if (t < kStartPause + panSec + kEndPause) {
+                    offsetX = -overflow;
+                } else if (t < kStartPause + panSec + kEndPause + returnSec) {
+                    const double p = (t - kStartPause - panSec - kEndPause) / returnSec;
+                    offsetX = -overflow * (1.0 - p);
+                } else {
+                    offsetX = 0.0;
+                }
+                xf.X(offsetX);
+            }
+        }
+
+        if (writeIdx != i) {
+            m_fontMarquees[writeIdx] = std::move(e);
+        }
+        ++writeIdx;
+    }
+    m_fontMarquees.resize(writeIdx);
+    if (m_fontMarquees.empty() && m_fontMarqueeTimer) {
+        m_fontMarqueeTimer.Stop();
+    }
+}
+
+// ============================================================================
+// 500-Stage Snake Game & Top-10 Sortable High Scores (General Tab + Hidden Nav)
+// ============================================================================
+void MainWindow::OnGenSnakeChevronClick(IInspectable const&, RoutedEventArgs const&) {
+    OnCardCollapseClick(BtnCollapseGenSnake(), RoutedEventArgs{ nullptr });
+}
+
+void MainWindow::ReloadAndRenderSnakeHighScores() {
+    m_snakeHighScores = LoadSnakeHighScores();
+    RenderSnakeHighScoresListUi();
+}
+
+void MainWindow::SetSnakeScoreSortColumn(SnakeScoreSortColumn col) {
+    if (m_snakeSortCol == col) {
+        m_snakeSortDesc = !m_snakeSortDesc;
+    } else {
+        m_snakeSortCol  = col;
+        m_snakeSortDesc = true;
+    }
+    RenderSnakeHighScoresListUi();
+}
+
+void MainWindow::OnSnakeSortScoreClick(IInspectable const&, RoutedEventArgs const&) {
+    SetSnakeScoreSortColumn(SnakeScoreSortColumn::Score);
+}
+
+void MainWindow::OnSnakeSortStageClick(IInspectable const&, RoutedEventArgs const&) {
+    SetSnakeScoreSortColumn(SnakeScoreSortColumn::Stage);
+}
+
+void MainWindow::OnSnakeSortDateClick(IInspectable const&, RoutedEventArgs const&) {
+    SetSnakeScoreSortColumn(SnakeScoreSortColumn::Date);
+}
+
+void MainWindow::RenderSnakeHighScoresListUi() {
+    const bool dark = Backend().uiDarkMode;
+    const auto& pal = GetCurrentThemePalette(dark);
+    const ToneBrushes activeTb = GetToneBrushes(L"Emerald", dark);
+    const SolidColorBrush mutedBr = MakeBrushRgb(pal.surface.mutedText);
+    const SolidColorBrush normalFg = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
+    const SolidColorBrush rowBg    = MakeBrushRgb(pal.surface.subtleSurface);
+    const SolidColorBrush rowBd    = MakeBrushRgb(pal.surface.cardBorder);
+
+    const std::wstring arrow = m_snakeSortDesc ? L" \u25BC" : L" \u25B2";
+    auto setColHdr = [&](TextBlock const& lbl, const char* key, SnakeScoreSortColumn col) {
+        if (!lbl) return;
+        const bool isActive = (m_snakeSortCol == col);
+        lbl.Text(W2H(i18n::Tr(key) + (isActive ? arrow : L"")));
+        lbl.Foreground(isActive ? activeTb.title : mutedBr);
+    };
+    setColHdr(LblSnakeSortScore(), "gui.snake.col.score", SnakeScoreSortColumn::Score);
+    setColHdr(LblSnakeSortStage(), "gui.snake.col.stage", SnakeScoreSortColumn::Stage);
+    setColHdr(LblSnakeSortDate(),  "gui.snake.col.date",  SnakeScoreSortColumn::Date);
+
+    if (!ListGenSnakeScores()) return;
+    ListGenSnakeScores().Children().Clear();
+
+    if (m_snakeHighScores.empty()) {
+        if (LblGenSnakeEmpty()) LblGenSnakeEmpty().Visibility(Visibility::Visible);
+        return;
+    }
+    if (LblGenSnakeEmpty()) LblGenSnakeEmpty().Visibility(Visibility::Collapsed);
+
+    std::vector<SnakeHighScoreEntry> sorted = m_snakeHighScores;
+    SortSnakeHighScores(sorted, m_snakeSortCol, m_snakeSortDesc);
+    const size_t limit = std::min<size_t>(sorted.size(), static_cast<size_t>(kSnakeMaxHighScores));
+
+    for (size_t i = 0; i < limit; ++i) {
+        const auto& e = sorted[i];
+        Border row;
+        row.CornerRadius({ 6, 6, 6, 6 });
+        row.Padding({ 10, 6, 10, 6 });
+        row.BorderThickness({ 1, 1, 1, 1 });
+        row.Background((i == 0) ? activeTb.bg : rowBg);
+        row.BorderBrush((i == 0) ? activeTb.border : rowBd);
+
+        Grid g;
+        g.ColumnSpacing(8.0);
+        ColumnDefinition c0; c0.Width({ 32.0, GridUnitType::Pixel });
+        ColumnDefinition c1; c1.Width({ 1.0,  GridUnitType::Star  });
+        ColumnDefinition c2; c2.Width({ 1.1,  GridUnitType::Star  });
+        ColumnDefinition c3; c3.Width({ 1.2,  GridUnitType::Star  });
+        g.ColumnDefinitions().Append(c0);
+        g.ColumnDefinitions().Append(c1);
+        g.ColumnDefinitions().Append(c2);
+        g.ColumnDefinitions().Append(c3);
+
+        TextBlock tbRank;
+        tbRank.Text(W2H(std::to_wstring(i + 1)));
+        tbRank.FontSize(12.0);
+        tbRank.FontWeight((i == 0) ? winrt::Windows::UI::Text::FontWeights::SemiBold()
+                                   : winrt::Windows::UI::Text::FontWeights::Normal());
+        tbRank.Foreground((i == 0) ? activeTb.title : mutedBr);
+        tbRank.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(tbRank, 0);
+
+        TextBlock tbScore;
+        tbScore.Text(W2H(std::to_wstring(e.score)));
+        tbScore.FontSize(12.5);
+        tbScore.FontFamily(FontFamily(L"Consolas"));
+        tbScore.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        tbScore.Foreground((i == 0) ? activeTb.title : normalFg);
+        tbScore.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(tbScore, 1);
+
+        TextBlock tbStage;
+        std::wstring stageStr = std::to_wstring(e.stageReached) + L" / " + std::to_wstring(kSnakeMaxStage);
+        if (e.clearedAll) stageStr += L" \u2605";
+        tbStage.Text(W2H(stageStr));
+        tbStage.FontSize(12.0);
+        tbStage.FontFamily(FontFamily(L"Consolas"));
+        tbStage.Foreground(e.clearedAll ? activeTb.title : normalFg);
+        tbStage.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(tbStage, 2);
+
+        TextBlock tbDate;
+        tbDate.Text(W2H(e.dateIso));
+        tbDate.FontSize(11.5);
+        tbDate.FontFamily(FontFamily(L"Consolas"));
+        tbDate.Foreground(mutedBr);
+        tbDate.HorizontalAlignment(HorizontalAlignment::Right);
+        tbDate.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(tbDate, 3);
+
+        g.Children().Append(tbRank);
+        g.Children().Append(tbScore);
+        g.Children().Append(tbStage);
+        g.Children().Append(tbDate);
+        row.Child(g);
+        ListGenSnakeScores().Children().Append(row);
+    }
+}
+
+void MainWindow::OnGenSnakeChallengeClick(IInspectable const&, RoutedEventArgs const&) {
+    StartSnakeChallengeSession();
+}
+
+void MainWindow::StartSnakeChallengeSession() {
+    m_snakeSessionActive    = true;
+    m_snakeLastRunMadeTop10 = false;
+    m_snakeEngine.StartNewGame();
+    m_snakeLastStepTick  = GetTickCount64();
+    m_snakeLastFrameTick = m_snakeLastStepTick;
+
+    if (NavItemSnake()) {
+        NavItemSnake().Visibility(Visibility::Visible);
+    }
+    SelectPage(UiNavPage::Snake);
+    UpdateSnakeHudAndOverlayUi();
+    RenderSnakeFrameToCanvas();
+    if (m_snakeTimer && !m_snakeTimer.IsEnabled()) {
+        m_snakeTimer.Start();
+    }
+}
+
+void MainWindow::RecordSnakeScoreIfEligible() {
+    if (m_snakeEngine.scoreRecorded() || m_snakeEngine.score() <= 0) return;
+    m_snakeEngine.markScoreRecorded();
+    bool madeTop10 = false;
+    std::vector<SnakeHighScoreEntry> updated;
+    const bool clearedAll = (m_snakeEngine.state() == SnakeGameState::Victory);
+    RecordSnakeHighScore(
+        m_snakeEngine.score(),
+        m_snakeEngine.stage(),
+        clearedAll,
+        &updated,
+        &madeTop10);
+    m_snakeLastRunMadeTop10 = madeTop10;
+    m_snakeHighScores = std::move(updated);
+    RenderSnakeHighScoresListUi();
+}
+
+void MainWindow::EndSnakeChallengeSession(bool navigateToGeneral) {
+    if (m_snakeTimer) m_snakeTimer.Stop();
+    RecordSnakeScoreIfEligible();
+    m_snakeSessionActive = false;
+
+    if (NavItemSnake()) {
+        NavItemSnake().Visibility(Visibility::Collapsed);
+    }
+    if (navigateToGeneral && m_currentPage == UiNavPage::Snake) {
+        SelectPage(UiNavPage::General);
+    } else if (m_currentPage == UiNavPage::General) {
+        ReloadAndRenderSnakeHighScores();
+    }
+}
+
+void MainWindow::OnSnakePauseClick(IInspectable const&, RoutedEventArgs const&) {
+    if (!m_snakeSessionActive) return;
+    if (m_snakeEngine.state() == SnakeGameState::Ready) {
+        m_snakeEngine.StartOrResume();
+        m_snakeLastStepTick = GetTickCount64();
+    } else {
+        m_snakeEngine.TogglePause();
+        if (m_snakeEngine.state() == SnakeGameState::Playing) {
+            m_snakeLastStepTick = GetTickCount64();
+        }
+    }
+    UpdateSnakeHudAndOverlayUi();
+    RenderSnakeFrameToCanvas();
+}
+
+void MainWindow::OnSnakeRestartClick(IInspectable const&, RoutedEventArgs const&) {
+    if (!m_snakeSessionActive) return;
+    RecordSnakeScoreIfEligible();
+    m_snakeLastRunMadeTop10 = false;
+    m_snakeEngine.StartNewGame();
+    m_snakeEngine.StartOrResume();
+    m_snakeLastStepTick  = GetTickCount64();
+    m_snakeLastFrameTick = m_snakeLastStepTick;
+    UpdateSnakeHudAndOverlayUi();
+    RenderSnakeFrameToCanvas();
+    if (m_snakeTimer && !m_snakeTimer.IsEnabled()) {
+        m_snakeTimer.Start();
+    }
+}
+
+void MainWindow::OnSnakeQuitClick(IInspectable const&, RoutedEventArgs const&) {
+    EndSnakeChallengeSession(/*navigateToGeneral=*/true);
+}
+
+void MainWindow::OnSnakeOverlayPrimaryClick(IInspectable const&, RoutedEventArgs const&) {
+    if (!m_snakeSessionActive) return;
+    const auto st = m_snakeEngine.state();
+    if (st == SnakeGameState::GameOver || st == SnakeGameState::Victory) {
+        OnSnakeRestartClick(IInspectable{ nullptr }, RoutedEventArgs{ nullptr });
+    } else {
+        m_snakeEngine.StartOrResume();
+        m_snakeLastStepTick = GetTickCount64();
+        UpdateSnakeHudAndOverlayUi();
+        RenderSnakeFrameToCanvas();
+    }
+}
+
+void MainWindow::OnRootGridPreviewKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (!m_snakeSessionActive || m_currentPage != UiNavPage::Snake) return;
+
+    using VK = winrt::Windows::System::VirtualKey;
+    const VK key = e.Key();
+    bool handled = false;
+    switch (key) {
+        case VK::Up:
+        case VK::W:
+            m_snakeEngine.QueueDirection(SnakeDir::Up);
+            handled = true;
+            break;
+        case VK::Down:
+        case VK::S:
+            m_snakeEngine.QueueDirection(SnakeDir::Down);
+            handled = true;
+            break;
+        case VK::Left:
+        case VK::A:
+            m_snakeEngine.QueueDirection(SnakeDir::Left);
+            handled = true;
+            break;
+        case VK::Right:
+        case VK::D:
+            m_snakeEngine.QueueDirection(SnakeDir::Right);
+            handled = true;
+            break;
+        case VK::Space:
+        case VK::P:
+            if (m_snakeEngine.state() == SnakeGameState::Ready) {
+                m_snakeEngine.StartOrResume();
+                m_snakeLastStepTick = GetTickCount64();
+            } else if (m_snakeEngine.state() == SnakeGameState::Playing ||
+                       m_snakeEngine.state() == SnakeGameState::Paused) {
+                m_snakeEngine.TogglePause();
+                if (m_snakeEngine.state() == SnakeGameState::Playing) {
+                    m_snakeLastStepTick = GetTickCount64();
+                }
+            }
+            handled = true;
+            break;
+        case VK::Escape:
+            if (m_snakeEngine.state() == SnakeGameState::Playing) {
+                m_snakeEngine.Pause();
+                handled = true;
+            }
+            break;
+        case VK::Enter:
+        case VK::R:
+            if (m_snakeEngine.state() == SnakeGameState::Ready) {
+                m_snakeEngine.StartOrResume();
+                m_snakeLastStepTick = GetTickCount64();
+                handled = true;
+            } else if (m_snakeEngine.state() == SnakeGameState::GameOver ||
+                       m_snakeEngine.state() == SnakeGameState::Victory) {
+                OnSnakeRestartClick(IInspectable{ nullptr }, RoutedEventArgs{ nullptr });
+                handled = true;
+            }
+            break;
+        default:
+            break;
+    }
+
+    if (handled) {
+        e.Handled(true);
+        UpdateSnakeHudAndOverlayUi();
+        RenderSnakeFrameToCanvas();
+    }
+}
+
+void MainWindow::OnSnakeLoopTick() {
+    if (!m_snakeSessionActive || m_currentPage != UiNavPage::Snake) return;
+
+    const ULONGLONG now = GetTickCount64();
+    const int frameDeltaMs = static_cast<int>(std::min<ULONGLONG>(100ULL, now - m_snakeLastFrameTick));
+    m_snakeLastFrameTick = now;
+
+    const auto st = m_snakeEngine.state();
+    if (st == SnakeGameState::StageClear) {
+        m_snakeEngine.advanceAnimFrame();
+        if (m_snakeEngine.AdvanceStageClearMs(frameDeltaMs)) {
+            m_snakeLastStepTick = now;
+            UpdateSnakeHudAndOverlayUi();
+        }
+        RenderSnakeFrameToCanvas();
+        return;
+    }
+
+    if (st == SnakeGameState::Playing) {
+        m_snakeEngine.advanceAnimFrame();
+        const ULONGLONG tickMs = static_cast<ULONGLONG>(m_snakeEngine.currentTickMs());
+        bool stateChanged = false;
+        if (now - m_snakeLastStepTick >= tickMs) {
+            m_snakeLastStepTick = now;
+            const SnakeStepOutcome outcome = m_snakeEngine.StepTick();
+            if (outcome != SnakeStepOutcome::None) {
+                stateChanged = true;
+            }
+            if (outcome == SnakeStepOutcome::GameOver || outcome == SnakeStepOutcome::VictoryAll500) {
+                RecordSnakeScoreIfEligible();
+            }
+        }
+        if (stateChanged) {
+            UpdateSnakeHudAndOverlayUi();
+        }
+        RenderSnakeFrameToCanvas();
+    } else if (st == SnakeGameState::Ready) {
+        // Gentle idle pulse on the food orb while waiting for first keystroke
+        m_snakeEngine.advanceAnimFrame();
+        if ((m_snakeEngine.animFrame() % 2u) == 0u) {
+            RenderSnakeFrameToCanvas();
+        }
+    }
+}
+
+void MainWindow::UpdateSnakeHudAndOverlayUi() {
+    if (LblSnakeStage()) {
+        LblSnakeStage().Text(W2H(i18n::TrFmt("gui.snake.hud.stage", m_snakeEngine.stage(), kSnakeMaxStage)));
+    }
+    if (LblSnakeScore()) {
+        LblSnakeScore().Text(W2H(i18n::TrFmt("gui.snake.hud.score", m_snakeEngine.score())));
+    }
+    if (LblSnakeFood()) {
+        LblSnakeFood().Text(W2H(i18n::TrFmt("gui.snake.hud.food", m_snakeEngine.foodEatenInStage(), m_snakeEngine.stageTargetFood())));
+    }
+    if (LblSnakeLives()) {
+        LblSnakeLives().Text(W2H(i18n::TrFmt("gui.snake.hud.lives", m_snakeEngine.lives())));
+    }
+    const int blendPct = std::clamp(static_cast<int>(std::lround(m_snakeEngine.saeotVisualBlend() * 100.0f)), 0, 100);
+    if (LblSnakeStyleBlend()) {
+        LblSnakeStyleBlend().Text(W2H(i18n::TrFmt("gui.snake.hud.style", blendPct)));
+    }
+    if (ProgSnakeStyleBlend()) {
+        ProgSnakeStyleBlend().Value(static_cast<double>(blendPct));
+    }
+
+    const auto st = m_snakeEngine.state();
+    if (BtnSnakePause()) {
+        const bool canPauseToggle = (st == SnakeGameState::Ready || st == SnakeGameState::Playing || st == SnakeGameState::Paused);
+        BtnSnakePause().IsEnabled(canPauseToggle);
+        SetButtonLabel(BtnSnakePause(),
+            (st == SnakeGameState::Paused) ? i18n::Tr("gui.snake.btn.resume")
+                                           : (st == SnakeGameState::Ready ? i18n::Tr("gui.snake.btn.start")
+                                                                          : i18n::Tr("gui.snake.btn.pause")));
+    }
+
+    if (!SnakeOverlayPanel()) return;
+    if (st == SnakeGameState::Playing) {
+        SnakeOverlayPanel().Visibility(Visibility::Collapsed);
+        return;
+    }
+
+    SnakeOverlayPanel().Visibility(Visibility::Visible);
+    const bool showRecord = (m_snakeLastRunMadeTop10 && (st == SnakeGameState::GameOver || st == SnakeGameState::Victory));
+    if (BadgeSnakeOverlayRecord()) {
+        BadgeSnakeOverlayRecord().Visibility(showRecord ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    if (st == SnakeGameState::Ready) {
+        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::Tr("gui.snake.overlay.ready_title")));
+        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::Tr("gui.snake.overlay.ready_sub")));
+        if (BtnSnakeOverlayPrimary()) {
+            BtnSnakeOverlayPrimary().Visibility(Visibility::Visible);
+            SetButtonLabel(BtnSnakeOverlayPrimary(), i18n::Tr("gui.snake.btn.start"));
+        }
+        if (BtnSnakeOverlayQuit()) BtnSnakeOverlayQuit().Visibility(Visibility::Visible);
+    } else if (st == SnakeGameState::Paused) {
+        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::Tr("gui.snake.overlay.paused_title")));
+        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::Tr("gui.snake.overlay.paused_sub")));
+        if (BtnSnakeOverlayPrimary()) {
+            BtnSnakeOverlayPrimary().Visibility(Visibility::Visible);
+            SetButtonLabel(BtnSnakeOverlayPrimary(), i18n::Tr("gui.snake.btn.resume"));
+        }
+        if (BtnSnakeOverlayQuit()) BtnSnakeOverlayQuit().Visibility(Visibility::Visible);
+    } else if (st == SnakeGameState::StageClear) {
+        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::TrFmt("gui.snake.overlay.clear_title", m_snakeEngine.stage())));
+        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::Tr("gui.snake.overlay.clear_sub")));
+        if (BtnSnakeOverlayPrimary()) BtnSnakeOverlayPrimary().Visibility(Visibility::Collapsed);
+        if (BtnSnakeOverlayQuit())    BtnSnakeOverlayQuit().Visibility(Visibility::Collapsed);
+    } else if (st == SnakeGameState::GameOver) {
+        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::Tr("gui.snake.overlay.gameover_title")));
+        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::TrFmt("gui.snake.overlay.gameover_sub", m_snakeEngine.score(), m_snakeEngine.stage())));
+        if (BtnSnakeOverlayPrimary()) {
+            BtnSnakeOverlayPrimary().Visibility(Visibility::Visible);
+            SetButtonLabel(BtnSnakeOverlayPrimary(), i18n::Tr("gui.snake.btn.restart"));
+        }
+        if (BtnSnakeOverlayQuit()) BtnSnakeOverlayQuit().Visibility(Visibility::Visible);
+    } else if (st == SnakeGameState::Victory) {
+        if (LblSnakeOverlayTitle()) LblSnakeOverlayTitle().Text(W2H(i18n::Tr("gui.snake.overlay.victory_title")));
+        if (LblSnakeOverlaySub())   LblSnakeOverlaySub().Text(W2H(i18n::TrFmt("gui.snake.overlay.victory_sub", m_snakeEngine.score())));
+        if (BtnSnakeOverlayPrimary()) {
+            BtnSnakeOverlayPrimary().Visibility(Visibility::Visible);
+            SetButtonLabel(BtnSnakeOverlayPrimary(), i18n::Tr("gui.snake.btn.restart"));
+        }
+        if (BtnSnakeOverlayQuit()) BtnSnakeOverlayQuit().Visibility(Visibility::Visible);
+    }
+}
+
+void MainWindow::RenderSnakeFrameToCanvas() {
+    if (!ImgSnakeCanvas()) return;
+    const Color acc = QueryWindowsSystemAccentColor();
+    const ThemeRgb rgb{ acc.R, acc.G, acc.B };
+    RenderSnakeGameBGRA(m_snakeEngine, rgb, Backend().uiDarkMode, m_snakeBgra);
+
+    if (!m_snakeBitmap) {
+        m_snakeBitmap = WriteableBitmap(kSnakeCanvasW, kSnakeCanvasH);
+        ImgSnakeCanvas().Source(m_snakeBitmap);
+    }
+    auto pixelBuf = m_snakeBitmap.PixelBuffer();
+    if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+        uint8_t* dst = nullptr;
+        if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+            m_snakeBgra.size() == static_cast<size_t>(kSnakeCanvasW) * static_cast<size_t>(kSnakeCanvasH) * 4u) {
+            std::memcpy(dst, m_snakeBgra.data(), m_snakeBgra.size());
+        }
+    }
+    m_snakeBitmap.Invalidate();
 }
 
 } // namespace winrt::SaeotWinUI::implementation
