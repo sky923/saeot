@@ -175,6 +175,8 @@ add_library(saeot_updater STATIC
     src/common/saeot_updater.cpp
     src/common/saeot_perf_monitor.h
     src/common/saeot_perf_monitor.cpp
+    src/common/saeot_snake_game.h
+    src/common/saeot_snake_game.cpp
     src/common/saeot_task_broker.h
     src/common/saeot_task_broker.cpp
 )

@@ -397,7 +397,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.app_aa.fb_err"]           = L"⚠ 設定の変更に失敗しました: %s";
     m["gui.app_aa.footnote"]         = L"※ Windows Terminal・Sublime Text は即時反映され、JetBrains IDE・Firefox などはアプリ再起動後に反映されます。（JetBrains IDE は終了時に設定を上書きすることがあるため、終了後の適用を推奨します。）";
     m["gui.sec.features"]       = L"絵文字・ビットマップフォント・レガシー DPI オプション";
-    m["gui.sec.appearance"]     = L"言語・テーマ・自身の UI への適用";
+    m["gui.sec.appearance"]     = L"言語とテーマ";
     m["gui.status.active_short"]  = L"動作中";
     m["gui.status.paused_short"]  = L"一時停止";
     m["gui.status.stopped_short"] = L"停止中";
@@ -1210,6 +1210,39 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.diag.msg_excluded_both"]        = L"「%s」を saeot レンダリング除外と macOS ショートカット除外の両リストに追加し、即時適用しました。";
     m["gui.diag.msg_already_excluded"]     = L"「%s」はすでに両方の除外リストに登録されています。";
     m["gui.diag.msg_exclude_failed"]       = L"除外リストの保存に失敗しました。もう一度お試しください。";
+
+    // Snake Mini-Game
+    m["gui.nav.snake"]                     = L"スネーク";
+    m["gui.snake.highscores.title"]        = L"スネーク ハイスコア";
+    m["gui.snake.btn.challenge"]           = L"挑戦";
+    m["gui.snake.col.score"]               = L"獲得スコア";
+    m["gui.snake.col.stage"]               = L"到達ステージ";
+    m["gui.snake.col.date"]                = L"記録日時";
+    m["gui.snake.highscores.empty"]        = L"まだ記録がありません。[挑戦] を押して 500 ステージのスネークに挑戦してみましょう。";
+    m["gui.snake.page.title"]              = L"スネーク";
+    m["gui.snake.page.desc"]               = L"ライフ 1 つだけで 500 ステージに挑戦します。進むほどサブピクセル描画から滑らかな Saeot レンダリングへと変化します。";
+    m["gui.snake.hud.stage"]               = L"ステージ %d / %d";
+    m["gui.snake.hud.score"]               = L"スコア %d";
+    m["gui.snake.hud.food"]                = L"目標 %d / %d";
+    m["gui.snake.hud.lives"]               = L"ライフ %d";
+    m["gui.snake.hud.style"]               = L"サブピクセル → Saeot %d%%";
+    m["gui.snake.btn.start"]               = L"スタート";
+    m["gui.snake.btn.pause"]               = L"一時停止";
+    m["gui.snake.btn.resume"]              = L"再開";
+    m["gui.snake.btn.restart"]             = L"リスタート";
+    m["gui.snake.btn.quit"]                = L"ゲーム終了";
+    m["gui.snake.overlay.ready_title"]     = L"挑戦準備完了";
+    m["gui.snake.overlay.ready_sub"]       = L"矢印キー(↑↓←→) または WASD で開始 · Space / P で一時停止 · ライフは 1 つのみ。";
+    m["gui.snake.overlay.paused_title"]    = L"一時停止中";
+    m["gui.snake.overlay.paused_sub"]      = L"Space または [再開] を押してプレイを続けてください。";
+    m["gui.snake.overlay.clear_title"]     = L"ステージ %d クリア！";
+    m["gui.snake.overlay.clear_sub"]       = L"次のステージへ進みます...";
+    m["gui.snake.overlay.gameover_title"]  = L"ゲームオーバー";
+    m["gui.snake.overlay.gameover_sub"]    = L"最終スコア %d · 到達ステージ %d / 500";
+    m["gui.snake.overlay.victory_title"]   = L"全 500 ステージ完全制覇！";
+    m["gui.snake.overlay.victory_sub"]     = L"最終スコア %d · Saeot レンダリング達成！";
+    m["gui.snake.overlay.new_record"]      = L"★ ハイスコア Top 10 に登録されました！";
+    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → または W A S D · 一時停止: Space / P · 公平なプレイのため 4:3 固定比率 (24×18) で表示されます。";
 }
 
 } // namespace saeot::i18n

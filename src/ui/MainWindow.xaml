@@ -5,16 +5,38 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SaeotWinUI">
 
-    <Grid x:Name="RootGrid" SizeChanged="OnRootGridSizeChanged">
+    <Grid x:Name="RootGrid" SizeChanged="OnRootGridSizeChanged" PreviewKeyDown="OnRootGridPreviewKeyDown">
         <Grid.Resources>
             <DataTemplate x:Key="FontSuggestionItemTemplate" x:DataType="local:FontSuggestionItem">
-                <TextBlock Text="{x:Bind Name}"
-                           FontFamily="{x:Bind PreviewFont}"
-                           FontSize="15"
-                           TextTrimming="CharacterEllipsis"
-                           Padding="0,3"
-                           VerticalAlignment="Center"
-                           ToolTipService.ToolTip="{x:Bind Name}" />
+                <StackPanel Spacing="1" Padding="0,4,0,4"
+                            HorizontalAlignment="Stretch"
+                            ToolTipService.ToolTip="{x:Bind Name}"
+                            Loaded="OnFontSuggestionItemLoaded"
+                            Unloaded="OnFontSuggestionItemUnloaded"
+                            SizeChanged="OnFontSuggestionItemSizeChanged">
+                    <!-- Top tier: Live font-family visual preview -->
+                    <TextBlock Text="{x:Bind Name}"
+                               FontFamily="{x:Bind PreviewFont}"
+                               FontSize="14.5"
+                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="NoWrap"
+                               VerticalAlignment="Center" />
+                    <!-- Bottom tier: Full readable UI-font name (auto-scrolls smoothly when wider than viewport) -->
+                    <Grid Height="16" HorizontalAlignment="Stretch" Background="Transparent">
+                        <Canvas Height="16" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind Name}"
+                                       FontFamily="Segoe UI"
+                                       FontSize="11"
+                                       TextWrapping="NoWrap"
+                                       Foreground="{ThemeResource SaeotMutedText}"
+                                       Canvas.Left="0" Canvas.Top="0">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform />
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </Canvas>
+                    </Grid>
+                </StackPanel>
             </DataTemplate>
         </Grid.Resources>
         <Grid.RowDefinitions>
@@ -111,6 +133,15 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
+                <!-- Hidden Snake Challenge Tab (appears directly above General while a Snake run is active) -->
+                <NavigationViewItem x:Name="NavItemSnake" Tag="snake" Visibility="Collapsed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE7FC;" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <TextBlock x:Name="LblNavSnake" Text="스네이크" VerticalAlignment="Center" />
+                    </NavigationViewItem.Content>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemGeneral" Tag="general">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" />
@@ -4295,8 +4326,11 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
+                        <!-- Left Column: Language & Theme + Snake High Scores directly beneath it -->
+                        <StackPanel x:Name="PanelGenLeftCol" Grid.Row="0" Grid.Column="0" Spacing="14">
+
                         <!-- Language & Theme Card (Collapsible) -->
-                        <Border x:Name="CardGenAppearance" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
+                        <Border x:Name="CardGenAppearance" Style="{StaticResource SaeotCardStyle}">
                             <StackPanel Spacing="12">
                                 <Button x:Name="BtnCollapseGenAppearance" Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="OnCardCollapseClick">
@@ -4331,6 +4365,82 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
+
+                        <!-- Snake High Scores Card (Collapsible, Top 10 Sortable by Score / Stage / Date + Challenge Button) -->
+                        <Border x:Name="CardGenSnakeScores" Style="{StaticResource SaeotCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnCollapseGenSnake" Grid.Column="0" Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                            VerticalAlignment="Center" Click="OnCardCollapseClick">
+                                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE7FC;" FontSize="14" VerticalAlignment="Center"
+                                                      Foreground="{ThemeResource SaeotBrandBrush}" />
+                                            <TextBlock x:Name="LblGenSnakeTitle" Text="스네이크 최고 기록" FontSize="14"
+                                                       FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnGenSnakeChallenge" Grid.Column="1" Padding="11,4"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            VerticalAlignment="Center" Click="OnGenSnakeChallengeClick" />
+                                    <Button x:Name="BtnCollapseGenSnakeTrail" Grid.Column="2" Grid.ColumnSpan="2"
+                                            Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Right"
+                                            VerticalAlignment="Center" Click="OnGenSnakeChevronClick">
+                                        <FontIcon x:Name="ChevronGenSnake" Glyph="&#xE70E;"
+                                                  FontSize="12" Foreground="{ThemeResource SaeotMutedText}" VerticalAlignment="Center" />
+                                    </Button>
+                                </Grid>
+
+                                <StackPanel x:Name="BodyGenSnake" Spacing="6">
+                                    <!-- Clickable Sortable Column Headers (Score | Stage Reached | Date) -->
+                                    <Border CornerRadius="6" Padding="10,6" BorderThickness="1"
+                                            Background="{ThemeResource SaeotSubtleSurface}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="32" />
+                                                <ColumnDefinition Width="1.0*" />
+                                                <ColumnDefinition Width="1.1*" />
+                                                <ColumnDefinition Width="1.2*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="#" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource SaeotMutedText}" VerticalAlignment="Center" />
+                                            <Button x:Name="BtnSnakeSortScore" Grid.Column="1"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" Click="OnSnakeSortScoreClick">
+                                                <TextBlock x:Name="LblSnakeSortScore" FontSize="11.5" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button x:Name="BtnSnakeSortStage" Grid.Column="2"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" Click="OnSnakeSortStageClick">
+                                                <TextBlock x:Name="LblSnakeSortStage" FontSize="11.5" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button x:Name="BtnSnakeSortDate" Grid.Column="3"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Right"
+                                                    Click="OnSnakeSortDateClick">
+                                                <TextBlock x:Name="LblSnakeSortDate" FontSize="11.5" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel x:Name="ListGenSnakeScores" Spacing="4" />
+                                    <TextBlock x:Name="LblGenSnakeEmpty" FontSize="12" TextWrapping="Wrap"
+                                               Padding="4,8,4,4" HorizontalAlignment="Center" TextAlignment="Center"
+                                               Foreground="{ThemeResource SaeotMutedText}" Visibility="Visible" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        </StackPanel>
 
                         <!-- Update Check, Channel & One-Click Upgrade (replaces removed Stop-All card) -->
                         <StackPanel x:Name="PanelGenUpdates" Grid.Row="1" Grid.Column="0" Spacing="14">
@@ -4596,6 +4706,135 @@
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
+
+                <!-- ================================================================ -->
+                <!-- HIDDEN PAGE: Snake 500-Stage Challenge (Fixed 4:3 Aspect Ratio)  -->
+                <!-- ================================================================ -->
+                <Grid x:Name="PageSnake" Visibility="Collapsed" Padding="24,16,24,18" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Unified Page Header -->
+                    <StackPanel Grid.Row="0" Spacing="4">
+                        <TextBlock x:Name="LblSnakePageTitle" Text="스네이크"
+                                   FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LblSnakePageDesc" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource SaeotMutedText}" />
+                    </StackPanel>
+
+                    <!-- HUD & Controls Card -->
+                    <Border x:Name="CardSnakeHud" Grid.Row="1" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
+                        <Grid ColumnSpacing="14" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Live Stats Pills -->
+                            <local:WrapPanel Grid.Row="0" Grid.Column="0" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
+                                <Border x:Name="BadgeSnakeStage" CornerRadius="6" Padding="9,4" BorderThickness="1"
+                                        Background="{ThemeResource SaeotBrandSoftBg}" BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
+                                    <TextBlock x:Name="LblSnakeStage" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas"
+                                               Foreground="{ThemeResource SaeotBrandTitle}" />
+                                </Border>
+                                <Border x:Name="BadgeSnakeScore" CornerRadius="6" Padding="9,4" BorderThickness="1"
+                                        Background="{ThemeResource SaeotInfoSoftBg}" BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                    <TextBlock x:Name="LblSnakeScore" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas"
+                                               Foreground="{ThemeResource SaeotInfoTitle}" />
+                                </Border>
+                                <Border x:Name="BadgeSnakeFood" CornerRadius="6" Padding="9,4" BorderThickness="1"
+                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}">
+                                    <TextBlock x:Name="LblSnakeFood" FontSize="12" FontWeight="SemiBold" FontFamily="Consolas" />
+                                </Border>
+                                <Border x:Name="BadgeSnakeLives" CornerRadius="6" Padding="9,4" BorderThickness="1"
+                                        Background="{ThemeResource SaeotDangerSoftBg}" BorderBrush="{ThemeResource SaeotDangerSoftBorder}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xEB52;" FontSize="11" Foreground="{ThemeResource SaeotDangerTitle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="LblSnakeLives" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource SaeotDangerTitle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </local:WrapPanel>
+
+                            <!-- Game Controls (Pause / Restart / End Game) -->
+                            <local:WrapPanel Grid.Row="0" Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
+                                <Button x:Name="BtnSnakePause" Padding="12,5" Click="OnSnakePauseClick" />
+                                <Button x:Name="BtnSnakeRestart" Padding="12,5" Click="OnSnakeRestartClick" />
+                                <Button x:Name="BtnSnakeQuit" Padding="12,5" Click="OnSnakeQuitClick" />
+                            </local:WrapPanel>
+
+                            <!-- Live Subpixel -> Saeot Graphics Transition Meter -->
+                            <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblSnakeStyleBlend" Grid.Column="0" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource SaeotMutedText}" VerticalAlignment="Center" />
+                                <ProgressBar x:Name="ProgSnakeStyleBlend" Grid.Column="1" Minimum="0" Maximum="100" Value="0"
+                                             Height="6" VerticalAlignment="Center" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Fixed 4:3 Aspect Ratio Fair Playfield Stage (identical 24x18 grid ratio on every window size!) -->
+                    <Border x:Name="SnakePlayfieldStage" Grid.Row="2" CornerRadius="12" Padding="12" BorderThickness="1"
+                            Background="{ThemeResource SaeotSubtleSurface}"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                        <Viewbox x:Name="SnakePlayfieldViewbox" Stretch="Uniform" StretchDirection="Both"
+                                 MaxWidth="720" MaxHeight="540"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Border x:Name="SnakePlayfieldFrame" Width="720" Height="540" CornerRadius="8" BorderThickness="1.5"
+                                    BorderBrush="{ThemeResource SaeotBrandSoftBorder}" Padding="0">
+                                <Grid x:Name="SnakePlayfieldCanvasHost" Width="720" Height="540">
+                                    <Image x:Name="ImgSnakeCanvas" Width="720" Height="540" Stretch="Fill" />
+                                    <!-- Crisp State Overlay (Ready / Paused / Stage Clear / Game Over / Victory) -->
+                                    <Border x:Name="SnakeOverlayPanel" CornerRadius="12" Padding="24,18" BorderThickness="1"
+                                            Background="{ThemeResource SaeotCardBackground}"
+                                            BorderBrush="{ThemeResource SaeotBrandSoftBorder}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            MaxWidth="460" Visibility="Visible">
+                                        <StackPanel Spacing="10" HorizontalAlignment="Center">
+                                            <TextBlock x:Name="LblSnakeOverlayTitle" FontSize="18" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="LblSnakeOverlaySub" FontSize="12.5"
+                                                       Foreground="{ThemeResource SaeotMutedText}"
+                                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                                            <Border x:Name="BadgeSnakeOverlayRecord" CornerRadius="6" Padding="10,4" BorderThickness="1"
+                                                    Background="{ThemeResource SaeotBrandSoftBg}"
+                                                    BorderBrush="{ThemeResource SaeotBrandSoftBorder}"
+                                                    HorizontalAlignment="Center" Visibility="Collapsed">
+                                                <TextBlock x:Name="LblSnakeOverlayRecord" FontSize="12" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource SaeotBrandTitle}" TextAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                                <Button x:Name="BtnSnakeOverlayPrimary" Padding="16,6"
+                                                        Style="{StaticResource AccentButtonStyle}"
+                                                        Click="OnSnakeOverlayPrimaryClick" />
+                                                <Button x:Name="BtnSnakeOverlayQuit" Padding="14,6"
+                                                        Click="OnSnakeQuitClick" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </Viewbox>
+                    </Border>
+
+                    <!-- Controls & Fairness Note -->
+                    <TextBlock x:Name="LblSnakeControlsHint" Grid.Row="3" FontSize="11.5" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" TextAlignment="Center"
+                               Foreground="{ThemeResource SaeotMutedText}" />
+                </Grid>
 
                 <!-- Antigravity-Style Uniform Always-On Edge Depth Overlays (no duplicate stacking on scroll) -->
                 <!-- Single Top Edge Depth Shadow separating TitleBar from recessed content viewport -->

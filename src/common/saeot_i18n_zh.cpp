@@ -397,7 +397,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.app_aa.fb_err"]           = L"⚠ 更新设置失败: %s";
     m["gui.app_aa.footnote"]         = L"※ Windows Terminal 和 Sublime Text 即时生效；JetBrains IDE、Firefox 等需重启应用后生效。（建议关闭正在运行的 JetBrains IDE 后再应用，以免退出时覆盖 ui.lnf.xml。）";
     m["gui.sec.features"]       = L"Emoji · 点阵字体 · 旧版 DPI 选项";
-    m["gui.sec.appearance"]     = L"语言 · 主题 · 自身界面渲染";
+    m["gui.sec.appearance"]     = L"语言与主题";
     m["gui.status.active_short"]  = L"运行中";
     m["gui.status.paused_short"]  = L"已暂停";
     m["gui.status.stopped_short"] = L"已停止";
@@ -1210,6 +1210,39 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.diag.msg_excluded_both"]        = L"已将“%s”同时添加到 saeot 渲染与 macOS 快捷键排除列表并立即生效。";
     m["gui.diag.msg_already_excluded"]     = L"“%s”已同时存在于两个排除列表中。";
     m["gui.diag.msg_exclude_failed"]       = L"保存排除列表失败，请稍后重试。";
+
+    // Snake Mini-Game
+    m["gui.nav.snake"]                     = L"贪吃蛇";
+    m["gui.snake.highscores.title"]        = L"贪吃蛇最高记录";
+    m["gui.snake.btn.challenge"]           = L"挑战";
+    m["gui.snake.col.score"]               = L"获得分数";
+    m["gui.snake.col.stage"]               = L"到达关卡";
+    m["gui.snake.col.date"]                = L"记录日期";
+    m["gui.snake.highscores.empty"]        = L"暂无记录。点击 [挑战] 按钮开始 500 关贪吃蛇挑战。";
+    m["gui.snake.page.title"]              = L"贪吃蛇";
+    m["gui.snake.page.desc"]               = L"仅凭 1 条生命挑战 500 个递进关卡。随着关卡推进，画面将从子像素风格逐渐演变为柔和的 Saeot 渲染风格。";
+    m["gui.snake.hud.stage"]               = L"关卡 %d / %d";
+    m["gui.snake.hud.score"]               = L"分数 %d";
+    m["gui.snake.hud.food"]                = L"目标 %d / %d";
+    m["gui.snake.hud.lives"]               = L"生命 %d";
+    m["gui.snake.hud.style"]               = L"子像素 → Saeot %d%%";
+    m["gui.snake.btn.start"]               = L"开始";
+    m["gui.snake.btn.pause"]               = L"暂停";
+    m["gui.snake.btn.resume"]              = L"继续";
+    m["gui.snake.btn.restart"]             = L"重新开始";
+    m["gui.snake.btn.quit"]                = L"结束游戏";
+    m["gui.snake.overlay.ready_title"]     = L"准备就绪";
+    m["gui.snake.overlay.ready_sub"]       = L"按方向键(↑↓←→) 或 WASD 开始 · Space / P 暂停 · 仅 1 条生命。";
+    m["gui.snake.overlay.paused_title"]    = L"已暂停";
+    m["gui.snake.overlay.paused_sub"]      = L"按 Space 或点击 [继续] 恢复游戏。";
+    m["gui.snake.overlay.clear_title"]     = L"第 %d 关通关！";
+    m["gui.snake.overlay.clear_sub"]       = L"正在进入下一关...";
+    m["gui.snake.overlay.gameover_title"]  = L"游戏结束";
+    m["gui.snake.overlay.gameover_sub"]    = L"最终分数 %d · 到达关卡 %d / 500";
+    m["gui.snake.overlay.victory_title"]   = L"全部 500 关完美通关！";
+    m["gui.snake.overlay.victory_sub"]     = L"最终分数 %d · Saeot 渲染达成！";
+    m["gui.snake.overlay.new_record"]      = L"★ 已载入贪吃蛇最高记录 Top 10！";
+    m["gui.snake.controls_hint"]           = L"操作: ↑ ↓ ← → 或 W A S D · 暂停: Space / P · 为保证公平，采用固定 4:3 比例 (24×18) 显示。";
 }
 
 } // namespace saeot::i18n

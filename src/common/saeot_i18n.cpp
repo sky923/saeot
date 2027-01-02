@@ -465,7 +465,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.app_aa.fb_err"]           = L"⚠ 설정 변경 실패: %s";
     m["gui.app_aa.footnote"]         = L"※ Windows Terminal·Sublime Text는 즉시 반영되며, JetBrains IDE·Firefox 등은 해당 앱을 재시작하면 반영됩니다. (JetBrains IDE가 실행 중이면 종료 후 적용하는 것이 안전합니다.)";
     m["gui.sec.features"]       = L"이모지 · 비트맵 폰트 · 레거시 DPI 옵션";
-    m["gui.sec.appearance"]     = L"언어 · 테마 · 자체 UI 적용";
+    m["gui.sec.appearance"]     = L"언어 및 테마";
     m["gui.status.active_short"]  = L"동작 중";
     m["gui.status.paused_short"]  = L"일시 중지";
     m["gui.status.stopped_short"] = L"중지됨";
@@ -1278,6 +1278,39 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.diag.msg_excluded_both"]        = L"'%s'을(를) 새옷 렌더링 예외 및 macOS식 단축키 예외 리스트에 모두 추가하고 즉시 적용했습니다.";
     m["gui.diag.msg_already_excluded"]     = L"'%s'은(는) 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 모두 등록되어 있습니다.";
     m["gui.diag.msg_exclude_failed"]       = L"예외 리스트 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+
+    // Snake Mini-Game (500 Stages, Single Life, Subpixel -> Saeot Graphics & Top-10 High Scores)
+    m["gui.nav.snake"]                     = L"스네이크";
+    m["gui.snake.highscores.title"]        = L"스네이크 최고 기록";
+    m["gui.snake.btn.challenge"]           = L"도전";
+    m["gui.snake.col.score"]               = L"획득한 점수";
+    m["gui.snake.col.stage"]               = L"도달한 스테이지 수";
+    m["gui.snake.col.date"]                = L"기록 날짜";
+    m["gui.snake.highscores.empty"]        = L"아직 기록이 없습니다. [도전] 버튼을 눌러 500스테이지 스네이크에 도전해 보세요.";
+    m["gui.snake.page.title"]              = L"스네이크";
+    m["gui.snake.page.desc"]               = L"단 하나의 생명으로 500개 스테이지에 도전하세요. 스테이지가 진행될수록 서브픽셀 그래픽이 점차 새옷 렌더링 스타일로 변모합니다.";
+    m["gui.snake.hud.stage"]               = L"스테이지 %d / %d";
+    m["gui.snake.hud.score"]               = L"점수 %d";
+    m["gui.snake.hud.food"]                = L"목표 %d / %d";
+    m["gui.snake.hud.lives"]               = L"생명 %d";
+    m["gui.snake.hud.style"]               = L"서브픽셀 → 새옷 %d%%";
+    m["gui.snake.btn.start"]               = L"시작";
+    m["gui.snake.btn.pause"]               = L"일시정지";
+    m["gui.snake.btn.resume"]              = L"계속하기";
+    m["gui.snake.btn.restart"]             = L"다시 시작";
+    m["gui.snake.btn.quit"]                = L"게임 종료";
+    m["gui.snake.overlay.ready_title"]     = L"도전 준비 완료";
+    m["gui.snake.overlay.ready_sub"]       = L"방향키(↑↓←→) 또는 WASD로 시작 · Space / P 일시정지 · 생명은 단 1개입니다.";
+    m["gui.snake.overlay.paused_title"]    = L"일시정지됨";
+    m["gui.snake.overlay.paused_sub"]      = L"Space 또는 [계속하기]를 눌러 이어서 플레이하세요.";
+    m["gui.snake.overlay.clear_title"]     = L"스테이지 %d 클리어!";
+    m["gui.snake.overlay.clear_sub"]       = L"다음 스테이지로 이동합니다...";
+    m["gui.snake.overlay.gameover_title"]  = L"게임 오버";
+    m["gui.snake.overlay.gameover_sub"]    = L"최종 점수 %d · 도달 스테이지 %d / 500";
+    m["gui.snake.overlay.victory_title"]   = L"전 500 스테이지 완전 정복!";
+    m["gui.snake.overlay.victory_sub"]     = L"최종 점수 %d · 새옷 렌더링 완성!";
+    m["gui.snake.overlay.new_record"]      = L"★ 스네이크 최고 기록 Top 10에 등재되었습니다!";
+    m["gui.snake.controls_hint"]           = L"조작: ↑ ↓ ← → 또는 W A S D · 일시정지: Space / P · 공평한 플레이를 위해 4:3 고정 비율(24×18)로 표시됩니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1672,7 +1705,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.app_aa.fb_err"]           = L"⚠ Failed updating setting: %s";
     m["gui.app_aa.footnote"]         = L"※ Windows Terminal and Sublime Text apply immediately; JetBrains IDEs, Firefox, Thunderbird, and PuTTY apply after restarting the app. (Close running JetBrains IDEs before applying so they don't overwrite ui.lnf.xml on exit.)";
     m["gui.sec.features"]       = L"Emoji, Bitmap Fonts & Legacy DPI";
-    m["gui.sec.appearance"]     = L"Language, Theme & Self-Rendering";
+    m["gui.sec.appearance"]     = L"Language & Theme";
     m["gui.status.active_short"]  = L"Active";
     m["gui.status.paused_short"]  = L"Paused";
     m["gui.status.stopped_short"] = L"Stopped";
@@ -2485,6 +2518,39 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.msg_excluded_both"]        = L"Added '%s' to both saeot Rendering and macOS Shortcut exclusion lists and applied immediately.";
     m["gui.diag.msg_already_excluded"]     = L"'%s' is already in both saeot Rendering and macOS Shortcut exclusion lists.";
     m["gui.diag.msg_exclude_failed"]       = L"Failed to save exclusion lists. Please try again.";
+
+    // Snake Mini-Game (500 Stages, Single Life, Subpixel -> Saeot Graphics & Top-10 High Scores)
+    m["gui.nav.snake"]                     = L"Snake";
+    m["gui.snake.highscores.title"]        = L"Snake High Scores";
+    m["gui.snake.btn.challenge"]           = L"Challenge";
+    m["gui.snake.col.score"]               = L"Score";
+    m["gui.snake.col.stage"]               = L"Stage Reached";
+    m["gui.snake.col.date"]                = L"Date";
+    m["gui.snake.highscores.empty"]        = L"No records yet. Click [Challenge] to take on the 500-stage Snake challenge.";
+    m["gui.snake.page.title"]              = L"Snake";
+    m["gui.snake.page.desc"]               = L"Challenge 500 escalating stages with a single life. Graphics progressively evolve from Subpixel ClearType pixels into smooth Saeot macOS rendering.";
+    m["gui.snake.hud.stage"]               = L"Stage %d / %d";
+    m["gui.snake.hud.score"]               = L"Score %d";
+    m["gui.snake.hud.food"]                = L"Goal %d / %d";
+    m["gui.snake.hud.lives"]               = L"Life %d";
+    m["gui.snake.hud.style"]               = L"Subpixel → Saeot %d%%";
+    m["gui.snake.btn.start"]               = L"Start";
+    m["gui.snake.btn.pause"]               = L"Pause";
+    m["gui.snake.btn.resume"]              = L"Resume";
+    m["gui.snake.btn.restart"]             = L"Restart";
+    m["gui.snake.btn.quit"]                = L"End Game";
+    m["gui.snake.overlay.ready_title"]     = L"Ready to Challenge";
+    m["gui.snake.overlay.ready_sub"]       = L"Press Arrow keys (↑↓←→) or WASD to start · Space / P to pause · Strictly 1 life.";
+    m["gui.snake.overlay.paused_title"]    = L"Paused";
+    m["gui.snake.overlay.paused_sub"]      = L"Press Space or click [Resume] to continue playing.";
+    m["gui.snake.overlay.clear_title"]     = L"Stage %d Clear!";
+    m["gui.snake.overlay.clear_sub"]       = L"Advancing to the next stage...";
+    m["gui.snake.overlay.gameover_title"]  = L"Game Over";
+    m["gui.snake.overlay.gameover_sub"]    = L"Final Score %d · Stage Reached %d / 500";
+    m["gui.snake.overlay.victory_title"]   = L"All 500 Stages Cleared!";
+    m["gui.snake.overlay.victory_sub"]     = L"Final Score %d · Saeot Rendering Mastered!";
+    m["gui.snake.overlay.new_record"]      = L"★ Recorded in Snake Top 10 High Scores!";
+    m["gui.snake.controls_hint"]           = L"Controls: ↑ ↓ ← → or W A S D · Pause: Space / P · Fixed 4:3 aspect ratio (24×18) for fair play.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {
