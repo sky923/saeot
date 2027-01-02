@@ -111,6 +111,21 @@ static bool WriteIniUInt(const wchar_t* section, const wchar_t* key, uint32_t va
     return WritePrivateProfileStringW(section, key, buf, path.c_str()) != FALSE;
 }
 
+static int32_t ReadIniInt(const wchar_t* section, const wchar_t* key, int32_t defVal, const std::wstring& path) {
+    wchar_t buf[64] = {};
+    DWORD n = GetPrivateProfileStringW(section, key, L"", buf, 64, path.c_str());
+    if (n == 0) return defVal;
+    wchar_t* end = nullptr;
+    long v = wcstol(buf, &end, 10);
+    return (end != buf) ? static_cast<int32_t>(v) : defVal;
+}
+
+static bool WriteIniInt(const wchar_t* section, const wchar_t* key, int32_t val, const std::wstring& path) {
+    wchar_t buf[32] = {};
+    swprintf_s(buf, L"%d", static_cast<int>(val));
+    return WritePrivateProfileStringW(section, key, buf, path.c_str()) != FALSE;
+}
+
 static void FlushWin32IniCache(const std::wstring& iniPath) {
     if (!iniPath.empty()) {
         WritePrivateProfileStringW(nullptr, nullptr, nullptr, iniPath.c_str());
@@ -356,6 +371,16 @@ static bool WriteConfigSingleFile(
             ok &= WriteIniFloat(L"General", L"DiagDetailRatio",
                 static_cast<float>(NormalizeDiagDetailRatio(general->diagDetailRatio)), targetPath);
             ok &= WriteIniUInt(L"General", L"DiagSideBySide", general->diagSideBySide ? 1u : 0u, targetPath);
+            ok &= WriteIniUInt(L"General", L"SettingsWinNavPaneOpen", general->settingsWin.navPaneOpen ? 1u : 0u, targetPath);
+            ok &= WriteIniUInt(L"General", L"SettingsWinHasGeometry", general->settingsWin.hasGeometry ? 1u : 0u, targetPath);
+            if (general->settingsWin.hasGeometry) {
+                ok &= WriteIniInt(L"General", L"SettingsWinX", general->settingsWin.x, targetPath);
+                ok &= WriteIniInt(L"General", L"SettingsWinY", general->settingsWin.y, targetPath);
+                ok &= WriteIniInt(L"General", L"SettingsWinW", general->settingsWin.width, targetPath);
+                ok &= WriteIniInt(L"General", L"SettingsWinH", general->settingsWin.height, targetPath);
+                ok &= WriteIniUInt(L"General", L"SettingsWinDpi", detail::SanitizeWindowDpi(general->settingsWin.dpi), targetPath);
+                ok &= WriteIniUInt(L"General", L"SettingsWinMaximized", general->settingsWin.maximized ? 1u : 0u, targetPath);
+            }
             std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
                 boostKey.c_str(), targetPath.c_str()) != FALSE);
@@ -438,6 +463,7 @@ bool LoadConfigFromIni(
         outGeneral->clipboardNfdMode  = kClipboardNfdNotify;
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
         outGeneral->diagSideBySide    = false;
+        outGeneral->settingsWin       = SettingsWindowSavedState{};
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -466,6 +492,20 @@ bool LoadConfigFromIni(
         outGeneral->diagDetailRatio = static_cast<float>(NormalizeDiagDetailRatio(
             ReadIniFloat(L"General", L"DiagDetailRatio", static_cast<float>(kDiagDefaultDetailRatio), iniPath)));
         outGeneral->diagSideBySide = (GetPrivateProfileIntW(L"General", L"DiagSideBySide", 0, iniPath.c_str()) != 0);
+        outGeneral->settingsWin.navPaneOpen = (GetPrivateProfileIntW(L"General", L"SettingsWinNavPaneOpen", 1, iniPath.c_str()) != 0);
+        outGeneral->settingsWin.hasGeometry = (GetPrivateProfileIntW(L"General", L"SettingsWinHasGeometry", 0, iniPath.c_str()) != 0);
+        if (outGeneral->settingsWin.hasGeometry) {
+            outGeneral->settingsWin.x         = ReadIniInt(L"General", L"SettingsWinX", 0, iniPath);
+            outGeneral->settingsWin.y         = ReadIniInt(L"General", L"SettingsWinY", 0, iniPath);
+            outGeneral->settingsWin.width     = ReadIniInt(L"General", L"SettingsWinW", 0, iniPath);
+            outGeneral->settingsWin.height    = ReadIniInt(L"General", L"SettingsWinH", 0, iniPath);
+            outGeneral->settingsWin.dpi       = detail::SanitizeWindowDpi(
+                GetPrivateProfileIntW(L"General", L"SettingsWinDpi", 96, iniPath.c_str()));
+            outGeneral->settingsWin.maximized = (GetPrivateProfileIntW(L"General", L"SettingsWinMaximized", 0, iniPath.c_str()) != 0);
+            if (outGeneral->settingsWin.width <= 0 || outGeneral->settingsWin.height <= 0) {
+                outGeneral->settingsWin.hasGeometry = false;
+            }
+        }
         wchar_t boostBuf[64]{};
         GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"off", boostBuf, 64, iniPath.c_str());
         SaeotChromiumBoostMode parsedBoost = kChromiumBoostOff;
@@ -752,6 +792,29 @@ bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
                WriteIniUInt(L"General", L"DiagSideBySide", sideBySide ? 1u : 0u, sysPath);
     FlushWin32IniCache(userPath);
     FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+bool SaveSettingsWindowStateToIni(const SettingsWindowSavedState& state) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    auto writeOne = [&](const std::wstring& path) -> bool {
+        bool ok = WriteIniUInt(L"General", L"SettingsWinNavPaneOpen", state.navPaneOpen ? 1u : 0u, path);
+        ok &= WriteIniUInt(L"General", L"SettingsWinHasGeometry", state.hasGeometry ? 1u : 0u, path);
+        if (state.hasGeometry) {
+            ok &= WriteIniInt(L"General", L"SettingsWinX", state.x, path);
+            ok &= WriteIniInt(L"General", L"SettingsWinY", state.y, path);
+            ok &= WriteIniInt(L"General", L"SettingsWinW", state.width, path);
+            ok &= WriteIniInt(L"General", L"SettingsWinH", state.height, path);
+            ok &= WriteIniUInt(L"General", L"SettingsWinDpi", detail::SanitizeWindowDpi(state.dpi), path);
+            ok &= WriteIniUInt(L"General", L"SettingsWinMaximized", state.maximized ? 1u : 0u, path);
+        }
+        FlushWin32IniCache(path);
+        return ok;
+    };
+    const bool ok1 = writeOne(userPath);
+    const bool ok2 = writeOne(sysPath);
     return ok1 || ok2;
 }
 

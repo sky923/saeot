@@ -2707,6 +2707,11 @@ void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide) {
     SaveDiagPaneLayoutToIni(detailRatio, sideBySide);
 }
 
+void ActionSaveSettingsWindowState(const SettingsWindowSavedState& state) {
+    g_be.generalSettings.settingsWin = state;
+    SaveSettingsWindowStateToIni(state);
+}
+
 void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck) {
     g_be.generalSettings.updateChannel = channel;
     SaveUpdateChannelToIni(channel);

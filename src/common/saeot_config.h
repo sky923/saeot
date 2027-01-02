@@ -1,6 +1,7 @@
 #pragma once
 
 #include "saeot_shared.h"
+#include "saeot_window_placement.h"
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@ struct SaeotGeneralSettings {
     SaeotClipboardNfdMode  clipboardNfdMode  = kClipboardNfdNotify;   // Clipboard NFD detection/conversion: off | notify (default) | auto
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
+    SettingsWindowSavedState settingsWin{};                           // Persisted Settings window geometry, maximized state & sidebar collapse state
 };
 
 struct UserExclusionEntry {
@@ -94,6 +96,7 @@ std::wstring ClipboardNfdModeToName(SaeotClipboardNfdMode mode);
 bool SaveClipboardNfdModeToIni(SaeotClipboardNfdMode mode);
 SaeotClipboardNfdMode LoadClipboardNfdModeFromIni();
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
+bool SaveSettingsWindowStateToIni(const SettingsWindowSavedState& state);
 bool SaveErrorNotificationsToIni(bool enabled);
 bool LoadErrorNotificationsFromIni();
 

@@ -19485,6 +19485,220 @@ static void TestNvidiaAppAndCefSafeAttachHardening() {
     CHECK(wiringOk, "dllmain, process_hook, injector (post-settle + deferred tree throttle), service/main (dedicated shutdown thread) & mac_input_engine (UIA guard) wired");
 }
 
+// ============================================================================
+// Test 42: Settings Window Placement, Display-Change Fallback & Menu Persistence
+// ============================================================================
+static void TestSettingsWindowPlacementAndMenuPersistence() {
+    printf("\n[Test 42] Settings Window Placement, Display-Change Fallback & Menu Persistence\n");
+
+    const DisplayWorkAreaInfo mon1080{ 0, 0, 1920, 1040, 96, true };
+    const DisplayWorkAreaInfo mon4kRight{ 1920, 0, 5760, 2112, 144, false };
+    const DisplayWorkAreaInfo monLeftNeg{ -1920, 0, 0, 1040, 96, false };
+    const DisplayWorkAreaInfo monSmall{ 0, 0, 1280, 680, 96, true };
+    const std::vector<DisplayWorkAreaInfo> dualMonitors = { mon1080, mon4kRight };
+    const std::vector<DisplayWorkAreaInfo> negDualMonitors = { monLeftNeg, mon1080 };
+    const std::vector<DisplayWorkAreaInfo> single1080 = { mon1080 };
+    const std::vector<DisplayWorkAreaInfo> singleSmall = { monSmall };
+
+    // 1. First-run default placement + exact multi-monitor restoration (including negative left-monitor coordinates)
+    {
+        SettingsWindowSavedState firstRun{};
+        firstRun.hasGeometry = false;
+        firstRun.navPaneOpen = false;
+        const ResolvedWindowPlacement r0 = ResolveSettingsWindowPlacement(firstRun, single1080);
+        const bool firstRunOk =
+            !r0.restoredExact && !r0.usedSafeFallback && !r0.maximized &&
+            !r0.navPaneOpen &&
+            r0.width == 1060 && r0.height == 840 &&
+            r0.x == (1920 - 1060) / 2 && r0.y == (1040 - 840) / 2;
+
+        SettingsWindowSavedState exactNeg{};
+        exactNeg.hasGeometry = true;
+        exactNeg.x           = -1640;
+        exactNeg.y           = 90;
+        exactNeg.width       = 1220;
+        exactNeg.height      = 880;
+        exactNeg.dpi         = 96;
+        exactNeg.maximized   = false;
+        exactNeg.navPaneOpen = false;
+        const ResolvedWindowPlacement rNeg = ResolveSettingsWindowPlacement(exactNeg, negDualMonitors);
+        const bool exactNegOk =
+            rNeg.restoredExact && !rNeg.usedSafeFallback && !rNeg.maximized &&
+            !rNeg.navPaneOpen &&
+            rNeg.x == -1640 && rNeg.y == 90 && rNeg.width == 1220 && rNeg.height == 880;
+
+        SettingsWindowSavedState exactMax{};
+        exactMax.hasGeometry = true;
+        exactMax.x           = 2100;
+        exactMax.y           = 120;
+        exactMax.width       = 1700;
+        exactMax.height      = 1200;
+        exactMax.dpi         = 144;
+        exactMax.maximized   = true;
+        exactMax.navPaneOpen = true;
+        const ResolvedWindowPlacement rMax = ResolveSettingsWindowPlacement(exactMax, dualMonitors);
+        const bool exactMaxOk =
+            rMax.restoredExact && !rMax.usedSafeFallback && rMax.maximized && rMax.navPaneOpen &&
+            rMax.x == 2100 && rMax.y == 120 && rMax.width == 1700 && rMax.height == 1200;
+
+        CHECK(firstRunOk && exactNegOk && exactMaxOk,
+              "First-run centering & exact multi-monitor restoration (incl. negative X & maximized state) preserve geometry and navPaneOpen");
+    }
+
+    // 2. Display-changed fallback cases MUST preserve navPaneOpen while keeping window comfortably on-screen
+    {
+        // A. Secondary monitor unplugged -> window saved at x=2400 is completely off-screen
+        SettingsWindowSavedState unplugged{};
+        unplugged.hasGeometry = true;
+        unplugged.x           = 2400;
+        unplugged.y           = 160;
+        unplugged.width       = 1800;
+        unplugged.height      = 1260;
+        unplugged.dpi         = 144;
+        unplugged.maximized   = true;
+        unplugged.navPaneOpen = false;
+        const ResolvedWindowPlacement rUnplugged = ResolveSettingsWindowPlacement(unplugged, single1080);
+        const bool unpluggedOk =
+            !rUnplugged.restoredExact && rUnplugged.usedSafeFallback && !rUnplugged.maximized &&
+            !rUnplugged.navPaneOpen &&
+            rUnplugged.x >= 0 && rUnplugged.y >= 0 &&
+            rUnplugged.x + rUnplugged.width <= mon1080.right &&
+            rUnplugged.y + rUnplugged.height <= mon1080.bottom &&
+            rUnplugged.width == 1060 && rUnplugged.height == 840;
+
+        // B. Resolution shrank (e.g. 4K -> 1280x720) so saved 1600x1000 overflows work area
+        SettingsWindowSavedState shrunk{};
+        shrunk.hasGeometry = true;
+        shrunk.x           = 100;
+        shrunk.y           = 80;
+        shrunk.width       = 1600;
+        shrunk.height      = 1000;
+        shrunk.dpi         = 96;
+        shrunk.maximized   = false;
+        shrunk.navPaneOpen = false;
+        const ResolvedWindowPlacement rShrunk = ResolveSettingsWindowPlacement(shrunk, singleSmall);
+        const bool shrunkOk =
+            !rShrunk.restoredExact && rShrunk.usedSafeFallback &&
+            !rShrunk.navPaneOpen &&
+            rShrunk.x >= 0 && rShrunk.y >= 0 &&
+            rShrunk.x + rShrunk.width <= monSmall.right &&
+            rShrunk.y + rShrunk.height <= monSmall.bottom &&
+            rShrunk.width >= 460 && rShrunk.height >= 420;
+
+        // C. Monitor DPI scaling changed (150% -> 100%): logical size rescaled cleanly without overflow
+        SettingsWindowSavedState dpiChanged{};
+        dpiChanged.hasGeometry = true;
+        dpiChanged.x           = 120;
+        dpiChanged.y           = 80;
+        dpiChanged.width       = 1590; // 1060dp @ 144 DPI
+        dpiChanged.height      = 1260; // 840dp @ 144 DPI
+        dpiChanged.dpi         = 144;
+        dpiChanged.maximized   = false;
+        dpiChanged.navPaneOpen = false;
+        const ResolvedWindowPlacement rDpi = ResolveSettingsWindowPlacement(dpiChanged, single1080);
+        const bool dpiOk =
+            !rDpi.restoredExact && rDpi.usedSafeFallback &&
+            !rDpi.navPaneOpen &&
+            rDpi.width == 1060 && rDpi.height == 840 &&
+            rDpi.x >= 0 && rDpi.y >= 0 &&
+            rDpi.x + rDpi.width <= mon1080.right &&
+            rDpi.y + rDpi.height <= mon1080.bottom;
+
+        // D. Titlebar pushed off top edge after vertical monitor shift -> slid cleanly into work area
+        SettingsWindowSavedState clippedTop{};
+        clippedTop.hasGeometry = true;
+        clippedTop.x           = 200;
+        clippedTop.y           = -140;
+        clippedTop.width       = 1060;
+        clippedTop.height      = 840;
+        clippedTop.dpi         = 96;
+        clippedTop.maximized   = false;
+        clippedTop.navPaneOpen = false;
+        const ResolvedWindowPlacement rClip = ResolveSettingsWindowPlacement(clippedTop, single1080);
+        const bool clipOk =
+            !rClip.restoredExact && rClip.usedSafeFallback &&
+            !rClip.navPaneOpen &&
+            rClip.y >= mon1080.top &&
+            rClip.x >= mon1080.left &&
+            rClip.x + rClip.width <= mon1080.right &&
+            rClip.y + rClip.height <= mon1080.bottom;
+
+        CHECK(unpluggedOk && shrunkOk && dpiOk && clipOk,
+              "Display changes (unplugged monitor, shrunk resolution, DPI change, clipped titlebar) preserve navPaneOpen and fit window safely");
+    }
+
+    // 3. INI round-trip persistence (including negative coordinates, DPI, maximized & collapsed navPaneOpen)
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring iniPath = std::wstring(tmpDir) + L"saeot_test_winstate_" +
+                                     std::to_wstring(GetCurrentProcessId()) + L".ini";
+        DeleteFileW(iniPath.c_str());
+
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        SaeotGeneralSettings genOut{};
+        genOut.settingsWin.hasGeometry = true;
+        genOut.settingsWin.x           = -1540;
+        genOut.settingsWin.y           = -64;
+        genOut.settingsWin.width       = 1180;
+        genOut.settingsWin.height      = 860;
+        genOut.settingsWin.dpi         = 144;
+        genOut.settingsWin.maximized   = true;
+        genOut.settingsWin.navPaneOpen = false;
+
+        const bool savedOk = SaveConfigToIni(iniPath, cfg, {}, &genOut);
+        SaeotConfig cfgIn{};
+        SaeotGeneralSettings genIn{};
+        const bool loadedOk = LoadConfigFromIni(iniPath, cfgIn, nullptr, &genIn);
+        DeleteFileW(iniPath.c_str());
+
+        const bool rtOk = savedOk && loadedOk &&
+            genIn.settingsWin.hasGeometry &&
+            genIn.settingsWin.x == -1540 &&
+            genIn.settingsWin.y == -64 &&
+            genIn.settingsWin.width == 1180 &&
+            genIn.settingsWin.height == 860 &&
+            genIn.settingsWin.dpi == 144 &&
+            genIn.settingsWin.maximized &&
+            !genIn.settingsWin.navPaneOpen;
+        CHECK(rtOk, "SaveConfigToIni/LoadConfigFromIni round-trips negative coordinates, size, DPI, maximized & navPaneOpen accurately");
+    }
+
+    // 4. Verify MainWindow, TrayBackend & saeot_config wiring
+    {
+        auto readSrc = [](const wchar_t* relPath) -> std::string {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 4; ++up) {
+                std::wstring cand = dir + L"\\" + relPath;
+                std::ifstream f(cand, std::ios::binary);
+                if (f.is_open()) {
+                    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                }
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash == std::wstring::npos) break;
+                dir.resize(slash);
+            }
+            return {};
+        };
+        const std::string uiCpp   = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string trayCpp = readSrc(L"src\\ui\\TrayBackend.cpp");
+        const std::string cfgCpp  = readSrc(L"src\\common\\saeot_config.cpp");
+        const bool wired =
+            uiCpp.find("EnumCurrentDisplayWorkAreas()") != std::string::npos &&
+            uiCpp.find("ResolveSettingsWindowPlacement(m_trackedWinState, monitors)") != std::string::npos &&
+            uiCpp.find("ApplyResolvedWindowGeometry(") != std::string::npos &&
+            uiCpp.find("ApplyRestoredNavPaneState()") != std::string::npos &&
+            uiCpp.find("EnsureWindowVisibleOnCurrentDisplays()") != std::string::npos &&
+            uiCpp.find("RecordCurrentNormalWindowBounds()") != std::string::npos &&
+            uiCpp.find("FlushPendingWindowStateSave()") != std::string::npos &&
+            uiCpp.find("ActionSaveSettingsWindowState(m_trackedWinState)") != std::string::npos &&
+            trayCpp.find("SaveSettingsWindowStateToIni(state)") != std::string::npos &&
+            cfgCpp.find("SettingsWinNavPaneOpen") != std::string::npos &&
+            cfgCpp.find("SettingsWinHasGeometry") != std::string::npos;
+        CHECK(wired, "MainWindow, TrayBackend & saeot_config wire window placement/menu persistence & display-change validation");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Direct2D 1.2 / 1.4 vtable regression probe for Test 32 (wt.exe 0xC0000002 fix)
     if (argc >= 2 && std::strcmp(argv[1], "--test-d2d12-compat") == 0) {
@@ -19852,6 +20066,7 @@ int main(int argc, char** argv) {
     TestAuthenticWinUiPreviewAndClickToFocus();
     Test2027CopyrightCoverage();
     TestNvidiaAppAndCefSafeAttachHardening();
+    TestSettingsWindowPlacementAndMenuPersistence();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
