@@ -1659,20 +1659,20 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (GridFontSubChromeTabs()) GridFontSubChromeTabs().Margin({ 4, 6, 4, 0 });
         if (FontSubConnectedPageFrame()) FontSubConnectedPageFrame().Padding({ 12, 14, 12, 14 });
         for (auto const& inner : { InnerTabRules(), InnerTabWinUi(), InnerTabCommon() }) {
-            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+            if (inner) { inner.Padding({ 5, 8, 5, 8 }); inner.ColumnSpacing(4); }
         }
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
             if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
         for (auto const& inner : { InnerTabMacChars(), InnerTabMacSubword(), InnerTabMacCompat() }) {
-            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+            if (inner) { inner.Padding({ 5, 8, 5, 8 }); inner.ColumnSpacing(4); }
         }
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
             if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
         for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt(),
                                    InnerTabDiagUnhint(), InnerTabDiagSymbols(), InnerTabDiagOtherCache() }) {
-            if (inner) { inner.Padding({ 4, 6, 4, 8 }); inner.ColumnSpacing(3); }
+            if (inner) { inner.Padding({ 4, 8, 4, 8 }); inner.ColumnSpacing(3); }
         }
         for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt(),
                                  LblDiagTabUnhint(), LblDiagTabSymbols(), LblDiagTabOtherCache() }) {
@@ -1788,20 +1788,20 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (GridFontSubChromeTabs()) GridFontSubChromeTabs().Margin({ 8, 8, 8, 0 });
         if (FontSubConnectedPageFrame()) FontSubConnectedPageFrame().Padding({ 18, 16, 18, 18 });
         for (auto const& inner : { InnerTabRules(), InnerTabWinUi(), InnerTabCommon() }) {
-            if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
+            if (inner) { inner.Padding({ 10, 9, 10, 9 }); inner.ColumnSpacing(7); }
         }
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
         for (auto const& inner : { InnerTabMacChars(), InnerTabMacSubword(), InnerTabMacCompat() }) {
-            if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
+            if (inner) { inner.Padding({ 10, 9, 10, 9 }); inner.ColumnSpacing(7); }
         }
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
         for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt(),
                                    InnerTabDiagUnhint(), InnerTabDiagSymbols(), InnerTabDiagOtherCache() }) {
-            if (inner) { inner.Padding({ 6, 7, 6, 9 }); inner.ColumnSpacing(4); }
+            if (inner) { inner.Padding({ 6, 9, 6, 9 }); inner.ColumnSpacing(4); }
         }
         for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt(),
                                  LblDiagTabUnhint(), LblDiagTabSymbols(), LblDiagTabOtherCache() }) {
@@ -2712,7 +2712,7 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
         syncThemeDict(L"Light", lightPal);
     } catch (...) {}
 
-    // Keep Performance Monitor legend dots in lockstep with RedrawPerfCharts() harmonized series colors
+    // Keep Performance Monitor legend dots in lockstep with RedrawPerfCharts() Windows-accent series colors
     if (DotPerfMemPrimary())   DotPerfMemPrimary().Fill(MakeBrushRgb(activePal.charts.memPrimary));
     if (DotPerfMemSecondary()) DotPerfMemSecondary().Fill(MakeBrushRgb(activePal.charts.memSecondary));
     if (DotPerfIoPrimary())    DotPerfIoPrimary().Fill(MakeBrushRgb(activePal.charts.ioPrimary));
@@ -2721,6 +2721,21 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
     if (DotPerfGpuTop())       DotPerfGpuTop().Fill(MakeBrushRgb(activePal.charts.gpuSecondary));
     if (DotPerfCpuPrimary())   DotPerfCpuPrimary().Fill(MakeBrushRgb(activePal.charts.cpuPrimary));
     if (DotPerfGpuSecondary()) DotPerfGpuSecondary().Fill(MakeBrushRgb(activePal.charts.gpuSecondary));
+
+    // Unify NavigationView collapsed-pane InfoBadges into the Windows System Accent luminance hierarchy
+    const SolidColorBrush navBadgeFg(winrt::Microsoft::UI::Colors::White());
+    if (NavFontSubRebootBadge()) {
+        NavFontSubRebootBadge().Background(MakeBrushRgb(activePal.warn.toggleTrack));
+        NavFontSubRebootBadge().Foreground(navBadgeFg);
+    }
+    if (NavDiagBadge()) {
+        NavDiagBadge().Background(MakeBrushRgb(activePal.danger.toggleTrack));
+        NavDiagBadge().Foreground(navBadgeFg);
+    }
+    if (NavGeneralUpdateBadge()) {
+        NavGeneralUpdateBadge().Background(MakeBrushRgb(activePal.active.toggleTrack));
+        NavGeneralUpdateBadge().Foreground(navBadgeFg);
+    }
 
     Color shellBg{}, viewportBg{}, viewportBorder{}, footerBg{};
     if (isDark) {
@@ -3209,7 +3224,11 @@ void MainWindow::RefreshLocalization() {
     LblWinUiPreviewTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.title")));
     LblWinUiPreviewDesc().Text (W2H(i18n::Tr("gui.fontsub.winui.preview.desc")));
     if (LblWinUiPreviewHint()) {
-        LblWinUiPreviewHint().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.click_hint")));
+        const winrt::hstring hintStr = W2H(i18n::Tr("gui.fontsub.winui.preview.click_hint"));
+        LblWinUiPreviewHint().Text(hintStr);
+        if (GridWinUiPreviewStatusBar()) {
+            ToolTipService::SetToolTip(GridWinUiPreviewStatusBar(), box_value(hintStr));
+        }
     }
     PreviewWinUiCaption().Text   (W2H(i18n::Tr("gui.fontsub.winui.preview.caption")));
     PreviewWinUiMenuBar().Text   (W2H(i18n::Tr("gui.fontsub.winui.preview.menu_bar")));
@@ -5315,7 +5334,7 @@ void MainWindow::UpdateDiagTabChrome() {
         DiagConnectedPageFrame().BorderBrush(pageBorder);
     }
 
-    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
+    auto styleTab = [&](Border const& tab, FontIcon const& icon,
                         TextBlock const& lbl, int idx, const ToneBrushes& tone) {
         if (!tab) return;
         const bool active  = (m_diagActiveTab == idx);
@@ -5326,10 +5345,6 @@ void MainWindow::UpdateDiagTabChrome() {
             tab.CornerRadius({ 9, 9, 0, 0 });
             tab.Margin({ 0, 0, 0, 0 });
             Canvas::SetZIndex(tab, 3);
-            if (accent) {
-                accent.Background(tone.dot);
-                accent.Opacity(1.0);
-            }
             if (icon) icon.Foreground(tone.title);
             if (lbl) {
                 lbl.Foreground(activeFg);
@@ -5341,10 +5356,6 @@ void MainWindow::UpdateDiagTabChrome() {
             tab.CornerRadius({ 8, 8, 0, 0 });
             tab.Margin({ 2, 3, 2, 1 });
             Canvas::SetZIndex(tab, 0);
-            if (accent) {
-                accent.Background(transparentBr);
-                accent.Opacity(0.0);
-            }
             if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
             if (lbl) {
                 lbl.Foreground(hovered ? hoverFg : mutedFg);
@@ -5353,12 +5364,12 @@ void MainWindow::UpdateDiagTabChrome() {
         }
     };
 
-    styleTab(TabDiagLogs(),       AccentTabDiagLogs(),       IconTabDiagLogs(),       LblDiagTabLogs(),       0, blueTb);
-    styleTab(TabDiagPerf(),       AccentTabDiagPerf(),       IconTabDiagPerf(),       LblDiagTabPerf(),       1, emeraldTb);
-    styleTab(TabDiagEbdt(),       AccentTabDiagEbdt(),       IconTabDiagEbdt(),       LblDiagTabEbdt(),       2, amberTb);
-    styleTab(TabDiagUnhint(),     AccentTabDiagUnhint(),     IconTabDiagUnhint(),     LblDiagTabUnhint(),     3, blueTb);
-    styleTab(TabDiagSymbols(),    AccentTabDiagSymbols(),    IconTabDiagSymbols(),    LblDiagTabSymbols(),    4, emeraldTb);
-    styleTab(TabDiagOtherCache(), AccentTabDiagOtherCache(), IconTabDiagOtherCache(), LblDiagTabOtherCache(), 5, slateTb);
+    styleTab(TabDiagLogs(),       IconTabDiagLogs(),       LblDiagTabLogs(),       0, blueTb);
+    styleTab(TabDiagPerf(),       IconTabDiagPerf(),       LblDiagTabPerf(),       1, emeraldTb);
+    styleTab(TabDiagEbdt(),       IconTabDiagEbdt(),       LblDiagTabEbdt(),       2, amberTb);
+    styleTab(TabDiagUnhint(),     IconTabDiagUnhint(),     LblDiagTabUnhint(),     3, blueTb);
+    styleTab(TabDiagSymbols(),    IconTabDiagSymbols(),    LblDiagTabSymbols(),    4, emeraldTb);
+    styleTab(TabDiagOtherCache(), IconTabDiagOtherCache(), LblDiagTabOtherCache(), 5, slateTb);
 
     auto styleSep = [&](Border const& sep, int leftIdx, int rightIdx) {
         if (!sep) return;
@@ -6970,7 +6981,6 @@ void MainWindow::UpdateFontSubTabChrome() {
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
     const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
-    const SolidColorBrush offAccent     = MakeBrushRgb(pal.slate.dot);
     const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
@@ -7005,9 +7015,9 @@ void MainWindow::UpdateFontSubTabChrome() {
         FontSubConnectedPageFrame().BorderBrush(pageBorder);
     }
 
-    auto styleChromeTab = [&](Border const& tab, Border const& accent, TextBlock const& lbl,
-                              int idx, bool tierEnabled, bool hasCycleWarn,
-                              const std::wstring& baseTitle, const ToneBrushes& activeTone)
+    auto styleChromeTab = [&](Border const& tab, TextBlock const& lbl,
+                              int idx, bool hasCycleWarn,
+                              const std::wstring& baseTitle)
     {
         if (!tab) return;
         const bool active  = (m_fontSubActiveTab == idx);
@@ -7021,10 +7031,6 @@ void MainWindow::UpdateFontSubTabChrome() {
             tab.CornerRadius({ 9, 9, 0, 0 });
             tab.Margin({ 0, 0, 0, 0 }); // Covers TabStripBottomHairline directly for a 0px seamless Chrome weld!
             Canvas::SetZIndex(tab, 3);
-            if (accent) {
-                accent.Background(hasCycleWarn ? redTb.dot : (tierEnabled ? activeTone.dot : offAccent));
-                accent.Opacity(1.0);
-            }
             if (lbl) {
                 lbl.Foreground(hasCycleWarn ? redTb.title : activeFg);
                 lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
@@ -7035,10 +7041,6 @@ void MainWindow::UpdateFontSubTabChrome() {
             tab.CornerRadius({ 8, 8, 0, 0 });
             tab.Margin({ 2, 3, 2, 1 });
             Canvas::SetZIndex(tab, 0);
-            if (accent) {
-                accent.Background(hasCycleWarn ? redTb.dot : transparentBr);
-                accent.Opacity(hasCycleWarn ? 0.9 : 0.0);
-            }
             if (lbl) {
                 lbl.Foreground(hasCycleWarn ? redTb.title : (hovered ? hoverFg : mutedFg));
                 lbl.FontWeight(hasCycleWarn ? winrt::Windows::UI::Text::FontWeights::SemiBold()
@@ -7047,13 +7049,9 @@ void MainWindow::UpdateFontSubTabChrome() {
         }
     };
 
-    const bool rulesOn  = ChkRulesFontEnable()   ? ChkRulesFontEnable().IsChecked().Value()   : m_fontSubDraft.rulesEnabled;
-    const bool winUiOn  = ChkWinUiFontEnable()   ? ChkWinUiFontEnable().IsChecked().Value()   : m_fontSubDraft.winUi.enabled;
-    const bool commonOn = ChkCommonStyleEnable() ? ChkCommonStyleEnable().IsChecked().Value() : m_fontSubDraft.commonStyleEnabled;
-
-    styleChromeTab(TabFontSubRules(),  AccentTabRules(),  LblFontSubTabRules(),  0, rulesOn,  rulesHasCycle,  i18n::Tr("gui.fontsub.tab.rules"),  emeraldTb);
-    styleChromeTab(TabFontSubWinUi(),  AccentTabWinUi(),  LblFontSubTabWinUi(),  1, winUiOn,  winUiHasCycle,  i18n::Tr("gui.fontsub.tab.winui"),  blueTb);
-    styleChromeTab(TabFontSubCommon(), AccentTabCommon(), LblFontSubTabCommon(), 2, commonOn, commonHasCycle, i18n::Tr("gui.fontsub.tab.common"), amberTb);
+    styleChromeTab(TabFontSubRules(),  LblFontSubTabRules(),  0, rulesHasCycle,  i18n::Tr("gui.fontsub.tab.rules"));
+    styleChromeTab(TabFontSubWinUi(),  LblFontSubTabWinUi(),  1, winUiHasCycle,  i18n::Tr("gui.fontsub.tab.winui"));
+    styleChromeTab(TabFontSubCommon(), LblFontSubTabCommon(), 2, commonHasCycle, i18n::Tr("gui.fontsub.tab.common"));
 
     size_t nRulesActive = 0, nWinUiActive = 0, nCommonActive = 0;
     CountActiveFontSubReplacements(&nRulesActive, &nWinUiActive, &nCommonActive);
@@ -8281,9 +8279,12 @@ void MainWindow::RefreshWinUiPreviewRegionHighlights() {
         const bool isActive = (activeComp == static_cast<int>(comp));
         elem.BorderBrush(isActive ? highlightBdr : idleBdr);
         const std::wstring compName = FormatWinUiComponentShortName(comp);
-        const std::wstring tip = i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", compName.c_str());
-        ToolTipService::SetToolTip(elem, box_value(W2H(tip)));
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(elem, W2H(tip));
+        const winrt::hstring tipH = W2H(i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", compName.c_str()));
+        const auto curTip = ToolTipService::GetToolTip(elem).try_as<winrt::hstring>();
+        if (!curTip || *curTip != tipH) {
+            ToolTipService::SetToolTip(elem, box_value(tipH));
+            winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(elem, tipH);
+        }
     };
 
     styleRegion(MockDesktopIconsPanel(), WinUiFontComponent::Icon,         idleGlassBdr);
@@ -8303,13 +8304,18 @@ void MainWindow::RefreshWinUiPreviewRegionHighlights() {
             BadgeWinUiPreviewHover().Background(tb.bg);
             BadgeWinUiPreviewHover().BorderBrush(tb.border);
             LblWinUiPreviewHover().Foreground(tb.title);
-            LblWinUiPreviewHover().Text(W2H(
+            const winrt::hstring hoverText = W2H(
                 (m_hoveredWinUiPreviewComp >= 0)
                     ? i18n::TrFmt("gui.fontsub.winui.preview.click_region_tip", compName.c_str())
-                    : compName));
-            BadgeWinUiPreviewHover().Visibility(Visibility::Visible);
+                    : compName);
+            if (LblWinUiPreviewHover().Text() != hoverText) {
+                LblWinUiPreviewHover().Text(hoverText);
+            }
+            BadgeWinUiPreviewHover().Opacity(1.0);
+            if (PanelWinUiPreviewIdleHint()) PanelWinUiPreviewIdleHint().Opacity(0.0);
         } else {
-            BadgeWinUiPreviewHover().Visibility(Visibility::Collapsed);
+            BadgeWinUiPreviewHover().Opacity(0.0);
+            if (PanelWinUiPreviewIdleHint()) PanelWinUiPreviewIdleHint().Opacity(1.0);
         }
     }
 }
@@ -11554,11 +11560,6 @@ void MainWindow::UpdateMacInputTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
-    const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
-    const FontSubCycleReport tabCycleRep = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
-    const bool rulesHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CustomRule);
-    const bool winUiHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent);
-    const bool commonHasCycle = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle);
     const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
     const SolidColorBrush pageBg        = MakeBrushRgb(pal.surface.cardBg);
     const SolidColorBrush pageBorder    = MakeBrushRgb(pal.surface.cardBorder);
@@ -11567,7 +11568,6 @@ void MainWindow::UpdateMacInputTabChrome() {
     const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
     const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
     const SolidColorBrush mutedFg       = MakeBrushRgb(pal.surface.mutedText);
-    const SolidColorBrush offAccent     = MakeBrushRgb(pal.slate.dot);
     const SolidColorBrush sepBrush      = MakeBrushRgb(pal.surface.cardBorder);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
@@ -11607,8 +11607,8 @@ void MainWindow::UpdateMacInputTabChrome() {
         MacInputConnectedPageFrame().BorderBrush(pageBorder);
     }
 
-    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon, TextBlock const& lbl,
-                        int idx, bool enabled, const ToneBrushes& tone) {
+    auto styleTab = [&](Border const& tab, FontIcon const& icon, TextBlock const& lbl,
+                        int idx, const ToneBrushes& tone) {
         if (!tab) return;
         const bool active  = (m_macInputActiveTab == idx);
         const bool hovered = (!active && m_macInputHoveredTab == idx);
@@ -11618,10 +11618,6 @@ void MainWindow::UpdateMacInputTabChrome() {
             tab.CornerRadius({ 9, 9, 0, 0 });
             tab.Margin({ 0, 0, 0, 0 });
             Canvas::SetZIndex(tab, 3);
-            if (accent) {
-                accent.Background(enabled ? tone.dot : offAccent);
-                accent.Opacity(1.0);
-            }
             if (icon) icon.Foreground(tone.title);
             if (lbl) {
                 lbl.Foreground(activeFg);
@@ -11633,10 +11629,6 @@ void MainWindow::UpdateMacInputTabChrome() {
             tab.CornerRadius({ 8, 8, 0, 0 });
             tab.Margin({ 2, 3, 2, 1 });
             Canvas::SetZIndex(tab, 0);
-            if (accent) {
-                accent.Background(transparentBr);
-                accent.Opacity(0.0);
-            }
             if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
             if (lbl) {
                 lbl.Foreground(hovered ? hoverFg : mutedFg);
@@ -11645,12 +11637,9 @@ void MainWindow::UpdateMacInputTabChrome() {
         }
     };
 
-    const bool charsOn   = ChkMacCharsEnable()   ? ChkMacCharsEnable().IsChecked().Value()   : m_macInputDraft.specialCharsEnabled;
-    const bool subwordOn = ChkMacSubwordEnable() ? ChkMacSubwordEnable().IsChecked().Value() : m_macInputDraft.subwordNavEnabled;
-
-    styleTab(TabMacInputChars(),   AccentTabMacChars(),   FontIcon{ nullptr }, LblMacInputTabChars(),   0, charsOn,   emeraldTb);
-    styleTab(TabMacInputSubword(), AccentTabMacSubword(), FontIcon{ nullptr }, LblMacInputTabSubword(), 1, subwordOn, blueTb);
-    styleTab(TabMacInputCompat(),  AccentTabMacCompat(),  IconTabMacCompat(),  LblMacInputTabCompat(),  2, true,      amberTb);
+    styleTab(TabMacInputChars(),   FontIcon{ nullptr }, LblMacInputTabChars(),   0, emeraldTb);
+    styleTab(TabMacInputSubword(), FontIcon{ nullptr }, LblMacInputTabSubword(), 1, blueTb);
+    styleTab(TabMacInputCompat(),  IconTabMacCompat(),  LblMacInputTabCompat(),  2, amberTb);
 
     auto styleSep = [&](Border const& sep, int leftIdx, int rightIdx) {
         if (!sep) return;
@@ -13528,7 +13517,7 @@ void MainWindow::UpdateRenderingTabChrome() {
         RenderingConnectedPageFrame().BorderBrush(pageBorder);
     }
 
-    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
+    auto styleTab = [&](Border const& tab, FontIcon const& icon,
                         TextBlock const& lbl, int idx, const ToneBrushes& tone) {
         if (!tab) return;
         const bool active  = (m_renderingActiveTab == idx);
@@ -13539,10 +13528,6 @@ void MainWindow::UpdateRenderingTabChrome() {
             tab.CornerRadius({ 9, 9, 0, 0 });
             tab.Margin({ 0, 0, 0, 0 });
             Canvas::SetZIndex(tab, 3);
-            if (accent) {
-                accent.Background(tone.dot);
-                accent.Opacity(1.0);
-            }
             if (icon) icon.Foreground(tone.title);
             if (lbl) {
                 lbl.Foreground(activeFg);
@@ -13554,10 +13539,6 @@ void MainWindow::UpdateRenderingTabChrome() {
             tab.CornerRadius({ 8, 8, 0, 0 });
             tab.Margin({ 2, 3, 2, 1 });
             Canvas::SetZIndex(tab, 0);
-            if (accent) {
-                accent.Background(transparentBr);
-                accent.Opacity(0.0);
-            }
             if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
             if (lbl) {
                 lbl.Foreground(hovered ? hoverFg : mutedFg);
@@ -13566,8 +13547,8 @@ void MainWindow::UpdateRenderingTabChrome() {
         }
     };
 
-    styleTab(TabRendMain(),   AccentTabRendMain(),   IconTabRendMain(),   LblRendTabMain(),   0, blueTb);
-    styleTab(TabRendCompat(), AccentTabRendCompat(), IconTabRendCompat(), LblRendTabCompat(), 1, amberTb);
+    styleTab(TabRendMain(),   IconTabRendMain(),   LblRendTabMain(),   0, blueTb);
+    styleTab(TabRendCompat(), IconTabRendCompat(), LblRendTabCompat(), 1, amberTb);
 
     if (SepRendTab01()) {
         SepRendTab01().Background(sepBrush);

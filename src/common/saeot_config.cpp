@@ -1197,6 +1197,10 @@ bool IsHeadlessGpuDriverDaemonName(const std::wstring& procNameLower) {
         L"nvappmcpserver.exe",
         L"nvidia app permission.exe",
         L"nvspcaps64.exe",
+        L"nvsphelper64.exe",
+        L"nvsmartmaxapp.exe",
+        L"nvsmartmaxapp64.exe",
+        L"nvosc.exe",
         L"frameviewsdk.exe",
         L"presentmon_x64.exe",
         L"amdrsserv.exe",
@@ -1211,13 +1215,47 @@ bool IsHeadlessGpuDriverDaemonName(const std::wstring& procNameLower) {
     return false;
 }
 
+static std::mutex g_cefDirCacheMutex;
+static std::unordered_map<std::wstring, bool> g_cefDirCache;
+
+bool HasCefRuntimeSiblingFile(const std::wstring& fullExePath) {
+    if (fullExePath.empty()) return false;
+    size_t lastSlash = fullExePath.find_last_of(L"\\/");
+    if (lastSlash == std::wstring::npos || lastSlash < 2u) return false;
+    std::wstring dir = fullExePath.substr(0, lastSlash);
+    std::wstring dirKey = ToLower(dir);
+    for (wchar_t& ch : dirKey) {
+        if (ch == L'/') ch = L'\\';
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_cefDirCacheMutex);
+        auto it = g_cefDirCache.find(dirKey);
+        if (it != g_cefDirCache.end()) {
+            return it->second;
+        }
+    }
+    const std::wstring cefPath = dir + L"\\libcef.dll";
+    const DWORD attr = GetFileAttributesW(cefPath.c_str());
+    const bool hasCef = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
+    {
+        std::lock_guard<std::mutex> lock(g_cefDirCacheMutex);
+        if (g_cefDirCache.size() > 512u) {
+            g_cefDirCache.clear();
+        }
+        g_cefDirCache[std::move(dirKey)] = hasCef;
+    }
+    return hasCef;
+}
+
 bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower) {
     if (procNameLower.empty()) return false;
 
-    // Interactive GPU companion suites and in-game overlays (NVIDIA App, NVIDIA Overlay/ShadowPlay,
-    // GeForce Experience, NVIDIA Broadcast, Control Panel, AMD Adrenalin/Overlay, Intel Arc Control,
-    // RivaTuner/MSI Afterburner). These STAY ENABLED for GDI + DirectWrite + GDI+ macOS font rendering,
-    // while Safe Font-Only Mode skips only conflicting D2D/DXGI, CreateProcess APC, and Titlebar hooks.
+    // Interactive GPU companion suites, in-game/desktop overlays, and CEF desktop hosts
+    // (NVIDIA App, NVIDIA Overlay/ShadowPlay, GeForce Experience, NVIDIA Broadcast, Control Panel,
+    // AMD Adrenalin/Overlay, Intel Arc Control, RivaTuner/MSI Afterburner, Wallpaper Engine,
+    // MyDockFinder CefViewWing). These STAY ENABLED for GDI + DirectWrite + GDI+ macOS font
+    // rendering, while Safe Font-Only Mode skips only conflicting D2D/DXGI, CreateProcess APC,
+    // inline LoadLibraryExW, and Titlebar hooks.
     static const wchar_t* kGpuOverlayUiExact[] = {
         L"nvidia app.exe",
         L"nvidia overlay.exe",
@@ -1229,10 +1267,7 @@ bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower) {
         L"nvidia broadcast ui.exe",
         L"nvidia notification.exe",
         L"nvcplui.exe",
-        L"nvsphelper64.exe",
         L"nvtray.exe",
-        L"nvsmartmaxapp.exe",
-        L"nvsmartmaxapp64.exe",
         L"radeonsoftware.exe",
         L"amdow.exe",
         L"amddvr.exe",
@@ -1241,7 +1276,11 @@ bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower) {
         L"arc control.exe",
         L"intelgraphicssoftware.exe",
         L"rtss.exe",
-        L"msiafterburner.exe"
+        L"msiafterburner.exe",
+        L"cefviewwing.exe",
+        L"wallpaper64.exe",
+        L"wallpaper32.exe",
+        L"webwallpaper32.exe"
     };
     for (const wchar_t* name : kGpuOverlayUiExact) {
         if (procNameLower == name) return true;
@@ -1280,6 +1319,14 @@ bool IsGpuOverlayOrCefUiImagePath(const std::wstring& fullExePath) {
         if (pathLower.find(seg) != std::wstring::npos) {
             return true;
         }
+    }
+
+    // Generalized CEF detection (ZERO hardcoded names): any desktop app shipping libcef.dll
+    // alongside its executable (e.g. NVIDIA App, MyDockFinder CefViewWing, Steam Web Helper,
+    // Spotify, Overwolf, Wallpaper Engine webview) automatically receives Safe Font-Only Mode
+    // and post-settle startup attach!
+    if (HasCefRuntimeSiblingFile(fullExePath)) {
+        return true;
     }
     return false;
 }
@@ -1526,7 +1573,11 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
         addGroup(BuiltInExclusionCategory::GpuDaemon, {
             L"nvcontainer.exe", L"nvdisplay.container.exe", L"nvtelemetrycontainer.exe",
             L"nvbackend.exe", L"nvprofileupdater64.exe", L"nvoawrappercache.exe",
-            L"nvspcaps64.exe", L"frameviewsdk.exe", L"presentmon_x64.exe",
+            L"oawrapper.exe", L"darkmodecheck.exe", L"nvappmcpserver.exe",
+            L"nvidia app permission.exe",
+            L"nvspcaps64.exe", L"nvsphelper64.exe",
+            L"nvsmartmaxapp.exe", L"nvsmartmaxapp64.exe", L"nvosc.exe",
+            L"frameviewsdk.exe", L"presentmon_x64.exe",
             L"amdrsserv.exe", L"cncmd.exe", L"atieclxx.exe",
             L"rtsshooksloader.exe", L"rtsshooksloader64.exe"
         });

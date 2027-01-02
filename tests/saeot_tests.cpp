@@ -681,7 +681,6 @@ static void TestGeneralizedProcessAndEngineClassifier() {
         IsGpuOverlayOrCefUiProcessName(L"nvidia share.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"nvidia web helper.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"nvidia geforce experience.exe") &&
-        IsGpuOverlayOrCefUiProcessName(L"nvsphelper64.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"nvcplui.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"nvidia broadcast.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"radeonsoftware.exe") &&
@@ -689,6 +688,10 @@ static void TestGeneralizedProcessAndEngineClassifier() {
         IsGpuOverlayOrCefUiProcessName(L"arc control.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"rtss.exe") &&
         IsGpuOverlayOrCefUiProcessName(L"msiafterburner.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"cefviewwing.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"wallpaper64.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"wallpaper32.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"webwallpaper32.exe") &&
         // Interactive GPU/CEF/WPF GUI apps MUST NOT be excluded — font rendering stays ENABLED!
         !IsMandatoryExcludedProcess(L"nvidia app.exe") &&
         !IsMandatoryExcludedProcess(L"nvidia overlay.exe") &&
@@ -700,15 +703,23 @@ static void TestGeneralizedProcessAndEngineClassifier() {
         !IsMandatoryExcludedProcess(L"arc control.exe") &&
         !IsMandatoryExcludedProcess(L"rtss.exe") &&
         !IsMandatoryExcludedProcess(L"msiafterburner.exe") &&
+        !IsMandatoryExcludedProcess(L"cefviewwing.exe") &&
+        !IsMandatoryExcludedProcess(L"wallpaper64.exe") &&
         !IsMandatoryExcludedProcess(L"raidrive.exe") &&
-        // Pure headless driver daemons (zero UI text) stay excluded
+        // Pure headless driver daemons (zero UI text / zero GDI+DWrite imports) stay excluded
         IsHeadlessGpuDriverDaemonName(L"nvcontainer.exe") &&
         IsHeadlessGpuDriverDaemonName(L"nvdisplay.container.exe") &&
         IsHeadlessGpuDriverDaemonName(L"nvtelemetrycontainer.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsphelper64.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsmartmaxapp.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsmartmaxapp64.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvosc.exe") &&
         IsHeadlessGpuDriverDaemonName(L"atieclxx.exe") &&
         IsHeadlessGpuDriverDaemonName(L"rtsshooksloader64.exe") &&
         IsMandatoryExcludedProcess(L"nvcontainer.exe") &&
         IsMandatoryExcludedProcess(L"nvdisplay.container.exe") &&
+        IsMandatoryExcludedProcess(L"nvsphelper64.exe") &&
+        IsMandatoryExcludedProcess(L"nvsmartmaxapp64.exe") &&
         IsMandatoryExcludedProcess(L"rtsshooksloader64.exe") &&
         // Safe Font-Only image path classification
         IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA Overlay.exe") &&
@@ -18313,13 +18324,23 @@ static void TestTerminalNfdMinttyAndUiRefinements() {
             sc.find("const double tw = isOpen ? 40.0 : 30.0;") != std::string::npos;
 
         // ALL FontSub '*' badges have zero circles (no CornerRadius="7.5"/"9" on replaced badges, transparent StyleFontSubAsteriskBadge)
+        auto hasBareBadge = [&](const char* marker) {
+            const size_t pos = sx.find(marker);
+            if (pos == std::string::npos) return false;
+            const size_t tagEnd = sx.find('>', pos);
+            if (tagEnd == std::string::npos) return false;
+            const std::string tag = sx.substr(pos, tagEnd - pos);
+            return tag.find("Background=\"Transparent\"") != std::string::npos &&
+                   tag.find("BorderThickness=\"0\"") != std::string::npos &&
+                   tag.find("CornerRadius=") == std::string::npos;
+        };
         const bool bareAsteriskBadgesOk =
-            sx.find("x:Name=\"BadgeTabRulesReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"\r\n                                                                Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
-            sx.find("x:Name=\"BadgeTabWinUiReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"\r\n                                                                Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
-            sx.find("x:Name=\"BadgeTabCommonReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"\r\n                                                                Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
-            sx.find("x:Name=\"BadgeReplacedCommonSans\" Width=\"12\" Height=\"16\"\r\n                                                            Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
-            sx.find("x:Name=\"BadgeReplacedCommonSerif\" Width=\"12\" Height=\"16\"\r\n                                                            Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
-            sx.find("x:Name=\"BadgeReplacedCommonMono\" Width=\"12\" Height=\"16\"\r\n                                                            Background=\"Transparent\" BorderThickness=\"0\"") != std::string::npos &&
+            hasBareBadge("x:Name=\"BadgeTabRulesReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"") &&
+            hasBareBadge("x:Name=\"BadgeTabWinUiReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"") &&
+            hasBareBadge("x:Name=\"BadgeTabCommonReplaced\" Grid.Column=\"2\" Width=\"12\" Height=\"16\"") &&
+            hasBareBadge("x:Name=\"BadgeReplacedCommonSans\" Width=\"12\" Height=\"16\"") &&
+            hasBareBadge("x:Name=\"BadgeReplacedCommonSerif\" Width=\"12\" Height=\"16\"") &&
+            hasBareBadge("x:Name=\"BadgeReplacedCommonMono\" Width=\"12\" Height=\"16\"") &&
             sx.find("Width=\"15\" Height=\"15\" CornerRadius=\"7.5\"") == std::string::npos &&
             sx.find("Width=\"18\" Height=\"18\" CornerRadius=\"9\"") == std::string::npos &&
             sx.find("BadgeReplacedCommonSans\" Width=\"18\"") == std::string::npos &&
@@ -18961,10 +18982,10 @@ static void TestChromiumUtilWinAndFontSubGaspWarnings() {
 }
 
 // ============================================================================
-// Test 38: System-Color Harmonized Complementary Theme Palette (OKLab/OKLCH)
+// Test 38: Monochromatic Windows-System-Color Palette & Bar-Free Sub-Tabs
 // ============================================================================
 static void TestSystemHarmonizedComplementaryPalette() {
-    printf("\n[Test 38] System-Color Harmonized Complementary Theme Palette (OKLab/OKLCH)\n");
+    printf("\n[Test 38] Monochromatic Windows-System-Color Palette & Bar-Free Sub-Tabs\n");
 
     // 1. Exhaustive 360-degree sweep + real Windows 11 system accent presets (Dark & Light)
     {
@@ -18982,9 +19003,27 @@ static void TestSystemHarmonizedComplementaryPalette() {
         }
 
         const ThemeRgb kWhite{ 255, 255, 255 };
-        bool contrastOk = true;
-        bool geometryOk = true;
-        bool comfortOk  = true;
+        bool contrastOk      = true;
+        bool hueFamilyOk     = true;
+        bool tonalDistinctOk = true;
+        bool comfortOk       = true;
+
+        auto oklchL = [](ThemeRgb c) {
+            double L = 0, C = 0, H = 0;
+            detail::RgbToOklch(c, L, C, H);
+            return L;
+        };
+        auto oklchC = [](ThemeRgb c) {
+            double L = 0, C = 0, H = 0;
+            detail::RgbToOklch(c, L, C, H);
+            return C;
+        };
+        auto checkHueClose = [](ThemeRgb c, double anchorH, double maxDeg) {
+            double L = 0, C = 0, H = 0;
+            detail::RgbToOklch(c, L, C, H);
+            if (C < 0.015) return true; // Near-neutral highlights have unstable hue under 8-bit quantization
+            return std::fabs(detail::ShortestHueDeltaDeg(anchorH, H)) <= maxDeg;
+        };
 
         for (const ThemeRgb acc : samples) {
             double sL = 0, sC = 0, sH = 0;
@@ -18997,34 +19036,66 @@ static void TestSystemHarmonizedComplementaryPalette() {
                 for (const ThemeToneColors* t : tones) {
                     const double crTitle = ComputeWcagContrastRatio(t->title, t->bg);
                     const double crWhite = ComputeWcagContrastRatio(kWhite, t->toggleTrack);
-                    if (crTitle < 7.0 || crWhite < 4.0) {
+                    if (crTitle < 7.0 || crWhite < 4.2) {
                         contrastOk = false;
                     }
-                    double dL = 0, dC = 0, dH = 0;
-                    detail::RgbToOklch(t->dot, dL, dC, dH);
-                    if (dC > 0.130) {
+                    if (oklchC(t->dot) > 0.130) {
                         comfortOk = false;
+                    }
+                    if (achromatic) {
+                        if (oklchC(t->dot) > 0.032) hueFamilyOk = false;
+                    } else {
+                        if (!checkHueClose(t->dot, pal.anchorHueDeg, 7.0) ||
+                            !checkHueClose(t->border, pal.anchorHueDeg, 7.0)) {
+                            hueFamilyOk = false;
+                        }
                     }
                 }
 
-                if (!achromatic) {
-                    const double dActiveSys    = std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.activeHueDeg));
-                    const double dActiveDanger = std::fabs(detail::ShortestHueDeltaDeg(pal.activeHueDeg, pal.dangerHueDeg));
-                    const double dInfoSys      = std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.infoHueDeg));
-                    const double dInfoDanger   = std::fabs(detail::ShortestHueDeltaDeg(pal.infoHueDeg, pal.dangerHueDeg));
-                    if (dActiveSys < 105.0 || dActiveDanger < 45.0 || dInfoSys > 48.0 || dInfoDanger < 30.0) {
-                        geometryOk = false;
+                // Every emphasis role hue metadata must lock strictly onto Windows anchorH (0 deg divergence)
+                if (std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.activeHueDeg)) > 0.1 ||
+                    std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.infoHueDeg))   > 0.1 ||
+                    std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.warnHueDeg))   > 0.1 ||
+                    std::fabs(detail::ShortestHueDeltaDeg(pal.anchorHueDeg, pal.dangerHueDeg)) > 0.1) {
+                    hueFamilyOk = false;
+                }
+
+                // All 6 performance chart series must stay within Windows anchorH & maintain strong |dL| pair separation
+                const ThemeRgb chartCols[] = {
+                    pal.charts.memPrimary, pal.charts.memSecondary,
+                    pal.charts.ioPrimary,  pal.charts.ioSecondary,
+                    pal.charts.cpuPrimary, pal.charts.gpuSecondary
+                };
+                for (ThemeRgb cc : chartCols) {
+                    if (!achromatic && !checkHueClose(cc, pal.anchorHueDeg, 8.0)) {
+                        hueFamilyOk = false;
                     }
+                }
+                const double dMemL = std::fabs(oklchL(pal.charts.memPrimary) - oklchL(pal.charts.memSecondary));
+                const double dIoL  = std::fabs(oklchL(pal.charts.ioPrimary)  - oklchL(pal.charts.ioSecondary));
+                const double dCgL  = std::fabs(oklchL(pal.charts.cpuPrimary) - oklchL(pal.charts.gpuSecondary));
+                if (dMemL < 0.16 || dIoL < 0.16 || dCgL < 0.16) {
+                    tonalDistinctOk = false;
+                }
+
+                // Verify tonal luminance/highlight differentiation across active / info / warn / danger
+                const double dWarnInfoBg   = std::fabs(oklchL(pal.warn.bg)     - oklchL(pal.info.bg));
+                const double dDangerActBdr = std::fabs(oklchL(pal.danger.border) - oklchL(pal.active.border));
+                const double dActInfoBdr   = std::fabs(oklchL(pal.active.border) - oklchL(pal.info.border));
+                const double dActWarnDot   = std::fabs(oklchL(pal.active.dot)  - oklchL(pal.warn.dot));
+                if (dWarnInfoBg < 0.06 || dDangerActBdr < 0.15 || dActInfoBdr < 0.10 || dActWarnDot < 0.07) {
+                    tonalDistinctOk = false;
                 }
             }
         }
 
-        CHECK(contrastOk, "All 5 harmonized tones achieve WCAG >= 7.0:1 (title/bg) & >= 4.0:1 (white/toggleTrack) across all 360deg accents (Dark & Light)");
-        CHECK(geometryOk, "Primary active accent stays complementary (>= 105deg from system, >= 45deg from danger) while info stays near system color family");
-        CHECK(comfortOk,  "All status point colors maintain restrained eye-comfortable OKLCH chroma (C <= 0.130, zero neon glare)");
+        CHECK(contrastOk,      "All 5 monochrome Windows-accent tones achieve WCAG >= 7.0:1 (title/bg) & >= 4.2:1 (white/toggleTrack) across all 360deg accents");
+        CHECK(hueFamilyOk,     "All status tones & 6 Perf chart series stay strictly within Windows system color hue family (0 deg hue divergence; neutral for gray themes)");
+        CHECK(tonalDistinctOk, "Roles & dual-series Perf charts differentiate cleanly via luminance, brightness & highlight (chart |dL| >= 0.16, border/bg steps)");
+        CHECK(comfortOk,       "All accent point colors maintain restrained eye-comfortable OKLCH chroma (C <= 0.130, zero neon glare)");
     }
 
-    // 2. Verify MainWindow XAML & C++ wire ComputeHarmonizedThemePalette + ThemeDictionaries + Perf legend dots
+    // 2. Verify MainWindow & SetupWindow wire Windows-accent palette and remove all colored sub-tab bars
     {
         auto readSrc = [](const wchar_t* relPath) -> std::string {
             std::wstring dir = GetExecutableDirectory();
@@ -19040,8 +19111,9 @@ static void TestSystemHarmonizedComplementaryPalette() {
             }
             return {};
         };
-        const std::string uiCpp  = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
-        const std::string uiXaml = readSrc(L"src\\ui\\MainWindow.xaml");
+        const std::string uiCpp    = readSrc(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::string uiXaml   = readSrc(L"src\\ui\\MainWindow.xaml");
+        const std::string setupCpp = readSrc(L"src\\ui\\SetupWindow.xaml.cpp");
         const bool wired =
             uiCpp.find("saeot_theme_palette.h") != std::string::npos &&
             uiCpp.find("ComputeHarmonizedThemePalette") != std::string::npos &&
@@ -19049,9 +19121,19 @@ static void TestSystemHarmonizedComplementaryPalette() {
             uiCpp.find("SaeotBrandBrush") != std::string::npos &&
             uiCpp.find("DotPerfMemPrimary") != std::string::npos &&
             uiCpp.find("DotPerfGpuSecondary") != std::string::npos &&
+            uiCpp.find("NavFontSubRebootBadge().Background(") != std::string::npos &&
+            uiCpp.find("NavDiagBadge().Background(") != std::string::npos &&
+            uiCpp.find("NavGeneralUpdateBadge().Background(") != std::string::npos &&
+            setupCpp.find("SyncSetupThemeDictionaries") != std::string::npos &&
+            setupCpp.find("ComputeHarmonizedThemePalette") != std::string::npos &&
             uiXaml.find("x:Name=\"DotPerfMemPrimary\"") != std::string::npos &&
             uiXaml.find("x:Name=\"DotPerfGpuSecondary\"") != std::string::npos;
-        CHECK(wired, "MainWindow wires OKLab/OKLCH harmonized palette into GetToneBrushes, ThemeDictionaries, toggle/badges & Perf charts");
+        CHECK(wired, "MainWindow & SetupWindow unify ThemeDictionaries, InfoBadges, toggle/cards & Perf charts into Windows system color family");
+
+        const bool noSubTabColorBars =
+            uiXaml.find("AccentTab") == std::string::npos &&
+            uiCpp.find("AccentTab") == std::string::npos;
+        CHECK(noSubTabColorBars, "All 14 colored top sub-tab indicator bars (AccentTab*) are completely removed across Rendering, FontSub, MacInput & Diag");
     }
 }
 
@@ -19121,6 +19203,15 @@ static void TestAuthenticWinUiPreviewAndClickToFocus() {
         cpp.find("wireRegion(MockStatusBar(),         WinUiFontComponent::Status)") != std::string::npos &&
         cpp.find("m_winUiFocusFlashTimer") != std::string::npos;
     CHECK(interactiveOk, "All 7 WinUI preview regions wire hover highlight, click-to-scroll/focus & 1.5s highlight pulse on target setting card");
+
+    const bool zeroJitterHoverSlotOk =
+        xaml.find("x:Name=\"GridWinUiPreviewStatusBar\" Height=\"30\" HorizontalAlignment=\"Stretch\"") != std::string::npos &&
+        xaml.find("x:Name=\"PanelWinUiPreviewIdleHint\"") != std::string::npos &&
+        xaml.find("x:Name=\"BadgeWinUiPreviewHover\" CornerRadius=\"6\" Padding=\"10,0\" Height=\"28\"") != std::string::npos &&
+        cpp.find("BadgeWinUiPreviewHover().Opacity(1.0);") != std::string::npos &&
+        cpp.find("BadgeWinUiPreviewHover().Opacity(0.0);") != std::string::npos &&
+        cpp.find("BadgeWinUiPreviewHover().Visibility(") == std::string::npos;
+    CHECK(zeroJitterHoverSlotOk, "WinUI preview hover badge uses a fixed-height status slot with Opacity swaps (no Visibility reflow or scrollbar jitter)");
 }
 
 // ============================================================================
@@ -19267,27 +19358,95 @@ static void TestNvidiaAppAndCefSafeAttachHardening() {
         !EvaluateGpuOverlayCefStartupSettled(2000ULL, false, true,  false) && // Visible window hung -> never inject!
         EvaluateGpuOverlayCefStartupSettled(1500ULL,  false, true,  true)  && // Settled & responsive visible window -> inject!
         EvaluateGpuOverlayCefStartupSettled(1500ULL,  false, false, false) && // Hidden tray/overlay (NVIDIA Overlay.exe) -> inject!
-        // Renderer subprocess: waits >= 450ms past TargetServices::LowerToken() (no visible window required)
+        // Renderer subprocess: waits >= 1500ms past TargetServices::LowerToken() + SPA "Site load done"
         !EvaluateGpuOverlayCefStartupSettled(100ULL,  true,  false, false) &&
-        !EvaluateGpuOverlayCefStartupSettled(449ULL,  true,  false, false) &&
-        EvaluateGpuOverlayCefStartupSettled(450ULL,   true,  false, false);
-    CHECK(settlePolicyOk, "GPU/CEF startup settling policy defers main (>=1500ms + WM_NULL responsive) & renderer (>=450ms post-LowerToken)");
+        !EvaluateGpuOverlayCefStartupSettled(450ULL,  true,  false, false) &&
+        !EvaluateGpuOverlayCefStartupSettled(1499ULL, true,  false, false) &&
+        EvaluateGpuOverlayCefStartupSettled(1500ULL,  true,  false, false);
+    CHECK(settlePolicyOk, "GPU/CEF startup settling policy defers main (>=1500ms + WM_NULL responsive) & renderer (>=1500ms post-Site-load)");
 
-    // 3. Pure headless NVIDIA App helpers excluded; interactive NVIDIA App/Overlay UI stays enabled
+    // 3. Pure headless NVIDIA App helpers excluded & synced into Built-in Exclusions catalog; interactive UI stays enabled
+    const auto& builtInExcls = GetBuiltInExclusionEntries();
+    auto hasBuiltIn = [&](const wchar_t* name) {
+        for (const auto& e : builtInExcls) {
+            if (e.processName == name) return true;
+        }
+        return false;
+    };
     const bool helpersOk =
         IsHeadlessGpuDriverDaemonName(L"darkmodecheck.exe") &&
         IsHeadlessGpuDriverDaemonName(L"oawrapper.exe") &&
         IsHeadlessGpuDriverDaemonName(L"nvappmcpserver.exe") &&
         IsHeadlessGpuDriverDaemonName(L"nvidia app permission.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsphelper64.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsmartmaxapp.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvsmartmaxapp64.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvosc.exe") &&
         IsMandatoryExcludedProcess(L"darkmodecheck.exe") &&
         IsMandatoryExcludedProcess(L"oawrapper.exe") &&
         IsMandatoryExcludedProcess(L"nvappmcpserver.exe") &&
         IsMandatoryExcludedProcess(L"nvidia app permission.exe") &&
+        IsMandatoryExcludedProcess(L"nvsphelper64.exe") &&
+        IsMandatoryExcludedProcess(L"nvsmartmaxapp64.exe") &&
+        IsMandatoryExcludedProcess(L"nvosc.exe") &&
+        hasBuiltIn(L"darkmodecheck.exe") &&
+        hasBuiltIn(L"oawrapper.exe") &&
+        hasBuiltIn(L"nvappmcpserver.exe") &&
+        hasBuiltIn(L"nvidia app permission.exe") &&
+        hasBuiltIn(L"nvsphelper64.exe") &&
+        hasBuiltIn(L"nvsmartmaxapp64.exe") &&
         !IsMandatoryExcludedProcess(L"nvidia app.exe") &&
-        !IsMandatoryExcludedProcess(L"nvidia overlay.exe");
-    CHECK(helpersOk, "Headless NVIDIA App helpers (DarkModeCheck/OAWrapper/McpServer/Permission) excluded while interactive UI stays enabled");
+        !IsMandatoryExcludedProcess(L"nvidia overlay.exe") &&
+        !IsMandatoryExcludedProcess(L"cefviewwing.exe") &&
+        !IsMandatoryExcludedProcess(L"wallpaper64.exe");
+    CHECK(helpersOk, "Headless NVIDIA helpers (DarkModeCheck/OAWrapper/McpServer/Permission/nvsphelper64/nvSmartMaxapp64) excluded & listed; interactive UI enabled");
 
-    // 4. Source contract checks: SafeFontOnly LoadLibraryExW skip, mutex-free WaitForLoaderLockDrain+MH_ApplyQueued, Early APC & ETW defer
+    // 4. Generalized CEF (libcef.dll sibling) detection & passive UIA focus probe guard (prevents unhooked NVIDIA App / CEF stalls!)
+    bool cefSiblingAndUiaGuardOk = false;
+    {
+        wchar_t tmpRoot[MAX_PATH]{};
+        if (GetTempPathW(_countof(tmpRoot), tmpRoot) > 0) {
+            const std::wstring nonce = std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+            const std::wstring cefDir    = std::wstring(tmpRoot) + L"saeot_cef_test_" + nonce;
+            const std::wstring nonCefDir = std::wstring(tmpRoot) + L"saeot_noncef_test_" + nonce;
+            CreateDirectoryW(cefDir.c_str(), nullptr);
+            CreateDirectoryW(nonCefDir.c_str(), nullptr);
+            const std::wstring fakeLibcef = cefDir + L"\\libcef.dll";
+            {
+                std::ofstream f(fakeLibcef, std::ios::binary);
+                f << "MZ";
+            }
+            const std::wstring cefExe    = cefDir + L"\\CustomCefHost.exe";
+            const std::wstring nonCefExe = nonCefDir + L"\\chrome.exe";
+
+            cefSiblingAndUiaGuardOk =
+                HasCefRuntimeSiblingFile(cefExe) &&
+                IsGpuOverlayOrCefUiImagePath(cefExe) &&
+                !HasCefRuntimeSiblingFile(nonCefExe) &&
+                !IsGpuOverlayOrCefUiImagePath(nonCefExe) &&
+                // Passive UIA guard: skips NVIDIA App, Overlay, CefViewWing, Wallpaper Engine, generic libcef.dll hosts, SystemSettings, and CapsLock!
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"nvidia app.exe",     L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA App.exe") &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"nvidia overlay.exe", L"") &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"cefviewwing.exe",    L"") &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"wallpaper64.exe",    L"") &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"customcefhost.exe",  cefExe) &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  true,  L"systemsettings.exe", L"") &&
+                !ShouldRunPassiveUiaNonEditProbe(true,  false, L"chrome.exe",         nonCefExe) &&
+                !ShouldRunPassiveUiaNonEditProbe(false, true,  L"chrome.exe",         nonCefExe) &&
+                // Real browsers & Explorer under LeftAlt/RightAlt KEEP passive UIA Alt+Left/Right Back/Forward!
+                ShouldRunPassiveUiaNonEditProbe(true, true, L"chrome.exe",   nonCefExe) &&
+                ShouldRunPassiveUiaNonEditProbe(true, true, L"msedge.exe",   L"") &&
+                ShouldRunPassiveUiaNonEditProbe(true, true, L"explorer.exe", L"");
+
+            DeleteFileW(fakeLibcef.c_str());
+            RemoveDirectoryW(cefDir.c_str());
+            RemoveDirectoryW(nonCefDir.c_str());
+        }
+    }
+    CHECK(cefSiblingAndUiaGuardOk, "Generalized libcef.dll sibling detection & passive UIA guard protect CEF/NVIDIA/MyDock/Wallpaper without breaking browsers");
+
+    // 5. Source contract checks: SafeFontOnly LoadLibraryExW skip, mutex-free WaitForLoaderLockDrain+MH_ApplyQueued,
+    //    Early APC & ETW defer, deferred WinEvent tree-scan throttle, dedicated non-blocking shutdown watcher thread, and passive UIA guard
     auto readSrc = [](const wchar_t* relPath) -> std::string {
         std::wstring dir = GetExecutableDirectory();
         for (int up = 0; up < 4; ++up) {
@@ -19305,6 +19464,8 @@ static void TestNvidiaAppAndCefSafeAttachHardening() {
     const std::string dllmainCpp = readSrc(L"src\\hook\\dllmain.cpp");
     const std::string procCpp    = readSrc(L"src\\hook\\process_hook.cpp");
     const std::string injCpp     = readSrc(L"src\\service\\injector.cpp");
+    const std::string svcMainCpp = readSrc(L"src\\service\\main.cpp");
+    const std::string macInCpp   = readSrc(L"src\\service\\mac_input_engine.cpp");
 
     const size_t lazyPos  = dllmainCpp.find("static void TryInstallLazyModuleHooks(");
     const size_t drainPos = (lazyPos != std::string::npos) ? dllmainCpp.find("WaitForLoaderLockDrain();", lazyPos) : std::string::npos;
@@ -19314,10 +19475,14 @@ static void TestNvidiaAppAndCefSafeAttachHardening() {
         lazyPos != std::string::npos && drainPos != std::string::npos && applyPos != std::string::npos &&
         (applyPos - drainPos) < 256 &&
         dllmainCpp.find("if (!safeFontOnly && !officeClickToRun && !winShellXamlHost && !cygwinMsysTerm)") != std::string::npos &&
+        dllmainCpp.find("? (RDW_INVALIDATE | RDW_ALLCHILDREN)") != std::string::npos &&
         procCpp.find("if (IsGpuOverlayOrCefUiProcessName(baseLower) || IsGpuOverlayOrCefUiImagePath(exePath))") != std::string::npos &&
         injCpp.find("EvaluateGpuOverlayCefStartupSettled(uptimeMs, isRendererSub, hasVisWin, visResponsive)") != std::string::npos &&
-        injCpp.find("} else if (IsGpuOverlayOrCefUiProcessName(nameLower) || IsGpuOverlayOrCefUiImagePath(fullPath))") != std::string::npos;
-    CHECK(wiringOk, "dllmain (lock-free lazy WaitForLoaderLockDrain+MH_ApplyQueued, !safeFontOnly LoadLibraryExW), process_hook (no Early APC) & injector (post-settle) wired");
+        injCpp.find("} else if (IsGpuOverlayOrCefUiProcessName(nameLower) || IsGpuOverlayOrCefUiImagePath(fullPath))") != std::string::npos &&
+        injCpp.find("isDeferredStartupBackoff") != std::string::npos &&
+        svcMainCpp.find("shutdownWndThread = std::thread") != std::string::npos &&
+        macInCpp.find("ShouldRunPassiveUiaNonEditProbe(") != std::string::npos;
+    CHECK(wiringOk, "dllmain, process_hook, injector (post-settle + deferred tree throttle), service/main (dedicated shutdown thread) & mac_input_engine (UIA guard) wired");
 }
 
 int main(int argc, char** argv) {

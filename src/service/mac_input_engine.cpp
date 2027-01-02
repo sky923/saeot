@@ -2770,15 +2770,15 @@ struct MacInputEngine::Impl {
 
     void RefreshFocusCacheOnWorker(IUIAutomation* uia) {
         CachedFocusState next{};
+        std::wstring fgFullPath;
         HWND fg = GetForegroundWindow();
         next.fgHwnd = fg;
         if (fg) {
             GetWindowThreadProcessId(fg, &next.fgPid);
             if (next.fgPid > 4) {
-                std::wstring fullPath;
-                GetProcessFullImagePath(next.fgPid, fullPath, &next.fgProcLower);
+                GetProcessFullImagePath(next.fgPid, fgFullPath, &next.fgProcLower);
                 next.fgIsGameOrAntiCheat =
-                    IsGameOrAntiCheatProcess(next.fgProcLower, fullPath) ||
+                    IsGameOrAntiCheatProcess(next.fgProcLower, fgFullPath) ||
                     IsFullscreenD3DGameActive(fg, next.fgProcLower);
             }
         }
@@ -2806,18 +2806,19 @@ struct MacInputEngine::Impl {
         }
 
         // Probe editable / text-pattern capability for subword navigation.
-        // CRITICAL PERFORMANCE FIX:
+        // CRITICAL PERFORMANCE & COMPATIBILITY FIX:
         // Never invoke cross-process UIA GetFocusedElement() passively on every focus change when:
         //  1) Subword navigation is disabled, OR
         //  2) The active trigger is CapsLock / RightCtrl (which NEVER conflict with browser Alt+Left/Right
         //     and ALWAYS probe live focus on the actual subword keypress!), OR
-        //  3) The foreground app is a Windows 11 XAML Settings/Shell host (SystemSettings.exe,
-        //     ApplicationFrameHost.exe, ShellHost.exe, etc.), where passive UIA queries force
-        //     heavy accessibility tree construction during Settings/Display page transitions!
+        //  3) The foreground app is a Windows 11 XAML Settings/Shell host (SystemSettings.exe, etc.), OR
+        //  4) The foreground app is a GPU companion / overlay / CEF host (NVIDIA App.exe, NVIDIA Overlay.exe,
+        //     CefViewWing.exe, Wallpaper Engine, etc. — even when unhooked/excluded!), where passive UIA
+        //     WM_GETOBJECT RPCs during CEF window bootstrap can stall browser initialization!
+        const bool isAltSubwordTrig =
+            (subwordTrig == MacInputTriggerKey::LeftAlt || subwordTrig == MacInputTriggerKey::RightAlt);
         const bool needPassiveUiaNonEditProbe =
-            subwordEnabled &&
-            (subwordTrig == MacInputTriggerKey::LeftAlt || subwordTrig == MacInputTriggerKey::RightAlt) &&
-            !IsWindowsShellXamlSystemAppName(next.fgProcLower);
+            ShouldRunPassiveUiaNonEditProbe(subwordEnabled, isAltSubwordTrig, next.fgProcLower, fgFullPath);
 
         if (subwordEnabled && !next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && !next.fgIsJetBrainsIde && fg) {
             DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);

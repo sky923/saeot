@@ -28,7 +28,7 @@
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </Grid>
 
-        <!-- Emerald Brand Header Banner -->
+        <!-- Windows-Accent Brand Header Banner -->
         <Border x:Name="BrandHeaderBanner" Grid.Row="1" Margin="20,4,20,0" CornerRadius="10" Padding="18,14" BorderThickness="1"
                 Background="{ThemeResource SaeotBrandSoftBg}"
                 BorderBrush="{ThemeResource SaeotBrandSoftBorder}">

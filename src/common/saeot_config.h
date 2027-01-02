@@ -116,9 +116,12 @@ bool IsAntiCheatProcessName(const std::wstring& procNameLower);
 bool IsAntiCheatProtectedImagePath(const std::wstring& fullExePath);
 // Pure headless GPU driver containers/telemetry/hook-loaders with ZERO UI text (excluded from injection).
 bool IsHeadlessGpuDriverDaemonName(const std::wstring& procNameLower);
+// Returns true if a Chromium Embedded Framework (CEF) `libcef.dll` sits alongside `fullExePath`
+// (cached per directory). Never matches Chrome/Edge/WebView2/Firefox/Electron/Win32/Office apps.
+bool HasCefRuntimeSiblingFile(const std::wstring& fullExePath);
 // Interactive GPU companion/overlay/CEF GUI apps (NVIDIA App, NVIDIA Overlay, AMD Adrenalin,
-// Intel Arc Control, RTSS, MSI Afterburner): NOT excluded — injected in Safe Font-Only Mode
-// (GDI + DirectWrite + GDI+ active; D2D/CreateProcess/Titlebar hooks skipped to prevent DXGI/CEF conflicts).
+// Intel Arc Control, RTSS, MSI Afterburner, Wallpaper Engine, CefViewWing, and any CEF host
+// shipping libcef.dll): NOT excluded — injected in Safe Font-Only Mode after startup settles.
 bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower);
 bool IsGpuOverlayOrCefUiImagePath(const std::wstring& fullExePath);
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower);

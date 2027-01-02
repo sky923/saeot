@@ -513,13 +513,19 @@ void TryInjectSinglePid(
             if (!IsProcessReadyForClickToRunInjection(pid)) {
                 return;
             }
-        } else if (IsGpuOverlayOrCefUiProcessName(nameLower)) {
-            // Respect post-settle backoff for GPU companion / CEF suites (NVIDIA App, Overlay, etc.)
-            // so rapid startup WinEvents never spam before plugin & CEF broker bootstrap completes.
-            return;
-        } else if (!HasVisibleTopLevelWindowForPid(pid) &&
-                   !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
-            return;
+        } else {
+            std::wstring deferPath;
+            if (IsGpuOverlayOrCefUiProcessName(nameLower) ||
+                (GetProcessFullImagePath(pid, deferPath) && IsGpuOverlayOrCefUiImagePath(deferPath))) {
+                // Respect post-settle backoff for GPU companion / CEF suites (NVIDIA App, Overlay,
+                // CefViewWing, Wallpaper Engine, libcef.dll hosts) so rapid startup WinEvents never
+                // spam before plugin & CEF broker bootstrap completes.
+                return;
+            }
+            if (!HasVisibleTopLevelWindowForPid(pid) &&
+                !HasGuiOrFontFrameworkFlags(ClassifyProcessRenderingModules(pid))) {
+                return;
+            }
         }
     }
 
@@ -1382,12 +1388,21 @@ void InjectGuiProcessByPid(
         TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
     }
 
-    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
-    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    // Throttle process-tree BFS / sibling snapshots per PID:
+    // 1. If `pid` itself is currently in startup deferral (e.g. NVIDIA App / CEF / Office C2R / mintty
+    //    waiting to settle with attempts==0 and now < nextRetryTick), skip sibling TH32CS_SNAPPROCESS +
+    //    TH32CS_SNAPMODULE storms completely (avoids remote LdrpLoaderLock probes on bootstrapping CEF
+    //    subprocesses across dozens of rapid startup WinEvents!).
+    // 2. If `pid` was ALREADY settled and scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
     {
         const ULONGLONG nowTick = GetTickCount64();
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
+        const bool isDeferredStartupBackoff =
+            (!st.settled && st.attempts == 0 && st.deferredCount > 0 && nowTick < st.nextRetryTick);
+        if (isDeferredStartupBackoff) {
+            return;
+        }
         if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
             nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
             return;
@@ -1604,12 +1619,21 @@ void InjectGuiProcessByPidEarly(
         TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
     }
 
-    // Throttle process-tree BFS / sibling snapshots per PID: if this PID was ALREADY settled
-    // and its descendants/siblings were scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
+    // Throttle process-tree BFS / sibling snapshots per PID:
+    // 1. If `pid` itself is currently in startup deferral (e.g. NVIDIA App / CEF / Office C2R / mintty
+    //    waiting to settle with attempts==0 and now < nextRetryTick), skip sibling TH32CS_SNAPPROCESS +
+    //    TH32CS_SNAPMODULE storms completely (avoids remote LdrpLoaderLock probes on bootstrapping CEF
+    //    subprocesses across dozens of rapid startup WinEvents!).
+    // 2. If `pid` was ALREADY settled and scanned within the last 3s, skip redundant TH32CS_SNAPPROCESS!
     {
         const ULONGLONG nowTick = GetTickCount64();
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
+        const bool isDeferredStartupBackoff =
+            (!st.settled && st.attempts == 0 && st.deferredCount > 0 && nowTick < st.nextRetryTick);
+        if (isDeferredStartupBackoff) {
+            return;
+        }
         if (alreadySettledBefore && st.lastTreeScanTick != 0 &&
             nowTick >= st.lastTreeScanTick && (nowTick - st.lastTreeScanTick) < 3000ULL) {
             return;

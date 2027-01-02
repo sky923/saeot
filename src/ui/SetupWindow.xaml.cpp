@@ -8,6 +8,7 @@
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_i18n.h"
+#include "../common/saeot_theme_palette.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,54 @@ namespace {
 
 inline hstring W2H(const std::wstring& s) {
     return hstring(s);
+}
+
+inline Color QuerySetupWindowsAccentColor() {
+    try {
+        winrt::Windows::UI::ViewManagement::UISettings uis;
+        return uis.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
+    } catch (...) {}
+    return Color{ 255, 0, 120, 212 };
+}
+
+inline void SyncSetupThemeDictionaries() {
+    try {
+        const Color acc = QuerySetupWindowsAccentColor();
+        const ThemeRgb rgb{ acc.R, acc.G, acc.B };
+        const SaeotThemePalette darkPal  = ComputeHarmonizedThemePalette(rgb, true);
+        const SaeotThemePalette lightPal = ComputeHarmonizedThemePalette(rgb, false);
+        auto themeDicts = Application::Current().Resources().ThemeDictionaries();
+        auto syncDict = [&](const wchar_t* key, const SaeotThemePalette& p) {
+            if (auto dict = themeDicts.TryLookup(box_value(key)).try_as<ResourceDictionary>()) {
+                auto setRes = [&](const wchar_t* rk, ThemeRgb c) {
+                    if (auto br = dict.TryLookup(box_value(rk)).try_as<winrt::Microsoft::UI::Xaml::Media::SolidColorBrush>()) {
+                        br.Color(Color{ 255, c.r, c.g, c.b });
+                    }
+                };
+                setRes(L"SaeotCardBackground",   p.surface.cardBg);
+                setRes(L"SaeotCardBorder",       p.surface.cardBorder);
+                setRes(L"SaeotSubtleSurface",    p.surface.subtleSurface);
+                setRes(L"SaeotTabStripBg",       p.surface.tabStripBg);
+                setRes(L"SaeotTabHoverBg",       p.surface.tabHoverBg);
+                setRes(L"SaeotMutedText",        p.surface.mutedText);
+                setRes(L"SaeotBrandBrush",       p.active.dot);
+                setRes(L"SaeotBrandSoftBg",      p.active.bg);
+                setRes(L"SaeotBrandSoftBorder",  p.active.border);
+                setRes(L"SaeotBrandTitle",       p.active.title);
+                setRes(L"SaeotWarnSoftBg",       p.warn.bg);
+                setRes(L"SaeotWarnSoftBorder",   p.warn.border);
+                setRes(L"SaeotWarnTitle",        p.warn.title);
+                setRes(L"SaeotDangerSoftBg",     p.danger.bg);
+                setRes(L"SaeotDangerSoftBorder", p.danger.border);
+                setRes(L"SaeotDangerTitle",      p.danger.title);
+                setRes(L"SaeotInfoSoftBg",       p.info.bg);
+                setRes(L"SaeotInfoSoftBorder",   p.info.border);
+                setRes(L"SaeotInfoTitle",        p.info.title);
+            }
+        };
+        syncDict(L"Dark",  darkPal);
+        syncDict(L"Light", lightPal);
+    } catch (...) {}
 }
 
 void SetSetupButtonLabel(Button const& btn, const std::wstring& text) {
@@ -118,6 +167,7 @@ void SetupWindow::ConfigureChrome() {
     });
 
     const bool dark = QuerySystemAppsDarkMode();
+    SyncSetupThemeDictionaries();
     ApplyTitlebarDarkMode(m_hwnd, dark);
     if (customTitleBarSupported) {
         auto tb = appWin.TitleBar();
@@ -639,14 +689,17 @@ void SetupWindow::ShowPostInstallRestartDialog(const InstallOutcomeInfo& info) {
     root.Spacing(12);
     root.HorizontalAlignment(HorizontalAlignment::Stretch);
 
+    const Color setupAccent = QuerySetupWindowsAccentColor();
+    const SaeotThemePalette dlgPal = ComputeHarmonizedThemePalette(
+        ThemeRgb{ setupAccent.R, setupAccent.G, setupAccent.B }, dark);
     Border banner;
     banner.CornerRadius({ 8, 8, 8, 8 });
     banner.Padding({ 14, 12, 14, 12 });
     banner.BorderThickness({ 1, 1, 1, 1 });
     banner.Background(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
-        dark ? Color{ 255, 23, 37, 56 } : Color{ 255, 239, 246, 255 }));
+        Color{ 255, dlgPal.active.bg.r, dlgPal.active.bg.g, dlgPal.active.bg.b }));
     banner.BorderBrush(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
-        dark ? Color{ 255, 45, 92, 152 } : Color{ 255, 191, 219, 254 }));
+        Color{ 255, dlgPal.active.border.r, dlgPal.active.border.g, dlgPal.active.border.b }));
 
     StackPanel bannerSp;
     bannerSp.Spacing(6);
@@ -655,7 +708,7 @@ void SetupWindow::ShowPostInstallRestartDialog(const InstallOutcomeInfo& info) {
     hdrTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     hdrTb.TextWrapping(TextWrapping::Wrap);
     hdrTb.Foreground(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(
-        dark ? Color{ 255, 147, 197, 253 } : Color{ 255, 29, 78, 216 }));
+        Color{ 255, dlgPal.active.title.r, dlgPal.active.title.g, dlgPal.active.title.b }));
     hdrTb.Text(W2H(info.isUpgrade
         ? i18n::TrFmt("gui.rst.setup_hdr_upgrade", targetVer.c_str())
         : i18n::TrFmt("gui.rst.setup_hdr_install", targetVer.c_str())));

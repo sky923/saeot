@@ -13,6 +13,7 @@
 #include <atomic>
 #include <sddl.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace saeot;
@@ -21,6 +22,7 @@ namespace {
 
 std::atomic<bool> g_stopRequested{false};
 std::atomic<bool> g_osShutdownDetected{false};
+std::atomic<HANDLE> g_shutdownWakeEvent{nullptr};
 SERVICE_STATUS_HANDLE g_svcStatusHandle = nullptr;
 SERVICE_STATUS g_svcStatus{};
 
@@ -30,9 +32,20 @@ LRESULT CALLBACK ServiceShutdownWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     }
     if (msg == WM_ENDSESSION) {
         if (wParam != 0) {
-            g_osShutdownDetected.store(true);
-            g_stopRequested.store(true);
+            g_osShutdownDetected.store(true, std::memory_order_release);
+            g_stopRequested.store(true, std::memory_order_release);
+            if (HANDLE hWake = g_shutdownWakeEvent.load(std::memory_order_acquire)) {
+                SetEvent(hWake);
+            }
         }
+        return 0;
+    }
+    if (msg == WM_CLOSE) {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    if (msg == WM_DESTROY) {
+        PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -387,20 +400,40 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     };
     HANDLE hStopEvent = createStopEvent();
     HANDLE hSyncEvent = CreateMediumIlEvent(kEventConfigSyncName, FALSE, FALSE);
+    g_shutdownWakeEvent.store(hStopEvent, std::memory_order_release);
 
-    // Hidden top-level window (never HWND_MESSAGE!) so interactive daemon receives WM_QUERYENDSESSION
-    // and WM_ENDSESSION on Windows logoff/reboot, allowing HKCU symbol shadows to stay ready at next logon
-    // while explicit stop/pause/uninstall still reverts 100% cleanly.
-    HWND hShutdownWnd = nullptr;
+    // Hidden top-level window (never HWND_MESSAGE!) on a DEDICATED non-blocking message thread so
+    // interactive daemon receives WM_QUERYENDSESSION / WM_ENDSESSION cleanly AND responds to desktop
+    // SendMessageW(HWND_BROADCAST, ...) in <0.05ms even while the main daemon thread runs injection
+    // waits, process sweeps, or DirectWrite FontCache flushes (eliminates cross-process broadcast stalls!).
+    std::atomic<HWND>  shutdownWndHandle{ nullptr };
+    std::atomic<DWORD> shutdownWndTid{ 0u };
+    std::atomic<bool>  shutdownWndReady{ false };
+    std::thread        shutdownWndThread;
     if (interactiveDesktopMode) {
-        WNDCLASSEXW swc{ sizeof(swc) };
-        swc.lpfnWndProc   = ServiceShutdownWndProc;
-        swc.hInstance     = GetModuleHandleW(nullptr);
-        swc.lpszClassName = L"SaeotSvcShutdownWatcher";
-        RegisterClassExW(&swc);
-        hShutdownWnd = CreateWindowExW(
-            0, swc.lpszClassName, L"saeot Service", 0,
-            0, 0, 0, 0, nullptr, nullptr, swc.hInstance, nullptr);
+        shutdownWndThread = std::thread([&]() {
+            shutdownWndTid.store(GetCurrentThreadId(), std::memory_order_release);
+            WNDCLASSEXW swc{ sizeof(swc) };
+            swc.lpfnWndProc   = ServiceShutdownWndProc;
+            swc.hInstance     = GetModuleHandleW(nullptr);
+            swc.lpszClassName = L"SaeotSvcShutdownWatcher";
+            RegisterClassExW(&swc);
+            HWND hw = CreateWindowExW(
+                0, swc.lpszClassName, L"saeot Service", 0,
+                0, 0, 0, 0, nullptr, nullptr, swc.hInstance, nullptr);
+            shutdownWndHandle.store(hw, std::memory_order_release);
+            shutdownWndReady.store(true, std::memory_order_release);
+            if (!hw) return;
+            MSG smsg{};
+            while (GetMessageW(&smsg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&smsg);
+                DispatchMessageW(&smsg);
+            }
+            shutdownWndHandle.store(nullptr, std::memory_order_release);
+        });
+        for (int i = 0; i < 40 && !shutdownWndReady.load(std::memory_order_acquire); ++i) {
+            Sleep(5);
+        }
     }
 
     ULONGLONG lastReconcileTick = GetTickCount64();
@@ -557,9 +590,14 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     publishMacInputStatus();
     stopProcessMonitor();
     removeEventHooks();
-    if (hShutdownWnd) {
-        DestroyWindow(hShutdownWnd);
-        hShutdownWnd = nullptr;
+    g_shutdownWakeEvent.store(nullptr, std::memory_order_release);
+    if (shutdownWndThread.joinable()) {
+        if (HWND hw = shutdownWndHandle.load(std::memory_order_acquire)) {
+            PostMessageW(hw, WM_CLOSE, 0, 0);
+        } else if (DWORD stid = shutdownWndTid.load(std::memory_order_acquire)) {
+            PostThreadMessageW(stid, WM_QUIT, 0, 0);
+        }
+        shutdownWndThread.join();
     }
     const bool keepForOsReboot =
         g_osShutdownDetected.load() && wasActive && (shared.Get()->emergencyKill == 0);

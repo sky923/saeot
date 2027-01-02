@@ -250,8 +250,9 @@ bool IsNonRenderingChromiumSubprocessPid(DWORD pid);
 // Returns true for Chromium/CEF renderer subprocess command lines (`--type=renderer`).
 bool IsChromiumRendererSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
 // Pure startup-settling policy for GPU companion / overlay / CEF UI processes (NVIDIA App, NVIDIA Overlay,
-// AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner):
-// - Renderer subprocess (`--type=renderer`): waits >= 450ms so sandbox::TargetServices::LowerToken() settles first.
+// AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, CefViewWing, Wallpaper Engine, libcef.dll hosts):
+// - Renderer subprocess (`--type=renderer`): waits >= 1500ms so sandbox::TargetServices::LowerToken(),
+//   initial SPA/JS bootstrap, and GPU compositor IPC settle cleanly before hook attachment.
 // - Main UI/overlay process: waits >= 1500ms (past chrome_elf + CefInitialize + multi-plugin LoadLibraryExW storm)
 //   and, if a visible top-level window exists, verifies it responds to WM_NULL without hanging!
 bool EvaluateGpuOverlayCefStartupSettled(
@@ -259,6 +260,15 @@ bool EvaluateGpuOverlayCefStartupSettled(
     bool isRendererSubprocess,
     bool hasVisibleWindow,
     bool visibleWindowResponsive) noexcept;
+// Pure policy for passive cross-process UIA focus probing (used only when LeftAlt/RightAlt is the
+// macOS subword trigger to preserve browser Alt+Left/Right Back/Forward). Always returns false for
+// Windows 11 XAML Settings/Shell hosts and GPU companion/overlay/CEF hosts (e.g. NVIDIA App.exe,
+// which links OLEACC + UIAutomationCore) so passive UIA RPCs never stall startup even when unhooked!
+bool ShouldRunPassiveUiaNonEditProbe(
+    bool subwordEnabled,
+    bool isAltTrigger,
+    const std::wstring& procNameLower,
+    const std::wstring& fullExePath) noexcept;
 // Checks whether `pid` owns any visible top-level window and, if so, whether at least one responds to WM_NULL.
 bool HasResponsiveVisibleTopLevelWindowForPid(DWORD pid, bool& outHasVisibleWindow) noexcept;
 // Queries the full command line of another process via NtQueryInformationProcess(ProcessCommandLineInformation)

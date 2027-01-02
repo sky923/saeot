@@ -1920,9 +1920,10 @@ bool EvaluateGpuOverlayCefStartupSettled(
     bool visibleWindowResponsive) noexcept
 {
     if (isRendererSubprocess) {
-        // Wait past Chromium/CEF sandbox::TargetServices::LowerToken() so QueryProcessKernelSandboxBlock
-        // sees the final mitigation policy and DeferredInitThread never races mid-lockdown.
-        return uptimeMs >= 450ULL;
+        // Wait >= 1500ms past Chromium/CEF sandbox::TargetServices::LowerToken(), initial SPA/JS
+        // page load ("Site load done"), service worker registration, and GPU compositor IPC so
+        // MH_ApplyQueued() never freezes the CEF renderer mid-startup!
+        return uptimeMs >= 1500ULL;
     }
     // Main GPU companion / CEF UI process (e.g. NVIDIA App loads 19 plugins concurrently during t=0..800ms):
     // wait until initial plugin/CEF bootstrap settles and, if visible, UI thread answers WM_NULL cleanly.
@@ -1930,6 +1931,25 @@ bool EvaluateGpuOverlayCefStartupSettled(
         return false;
     }
     if (hasVisibleWindow && !visibleWindowResponsive) {
+        return false;
+    }
+    return true;
+}
+
+bool ShouldRunPassiveUiaNonEditProbe(
+    bool subwordEnabled,
+    bool isAltTrigger,
+    const std::wstring& procNameLower,
+    const std::wstring& fullExePath) noexcept
+{
+    if (!subwordEnabled || !isAltTrigger) {
+        return false;
+    }
+    if (IsWindowsShellXamlSystemAppName(procNameLower)) {
+        return false;
+    }
+    if (IsGpuOverlayOrCefUiProcessName(procNameLower) ||
+        IsGpuOverlayOrCefUiImagePath(fullExePath)) {
         return false;
     }
     return true;
