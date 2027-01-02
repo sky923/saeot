@@ -246,6 +246,7 @@ void ActionChangeApplyToTray(bool enabled);
 void ActionChangeTraceLog(bool enabled);
 void ActionChangeErrorNotifications(bool enabled);
 void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide);
+void ActionSaveSettingsWindowState(const SettingsWindowSavedState& state);
 void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck = true);
 
 struct DiagQuickExcludeResult {

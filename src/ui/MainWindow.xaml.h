@@ -620,6 +620,12 @@ private:
     void SyncCachedUpdateFromBackend();
     void UpdateTitleBarBrandIconForCurrentDpi();
     void UpdateMinWindowSizeForCurrentDpi();
+    void ApplyResolvedWindowGeometry(const saeot::ResolvedWindowPlacement& placement, bool allowImmediateMaximize);
+    void ApplyRestoredNavPaneState();
+    void EnsureWindowVisibleOnCurrentDisplays();
+    void RecordCurrentNormalWindowBounds();
+    void ScheduleSaveWindowState();
+    void FlushPendingWindowStateSave();
     void SyncUpdatePageUi();
     void StartUpdateCheck(bool isInitial);
     void StartUpgradeFlow();
@@ -634,6 +640,7 @@ private:
     winrt::Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_updateCooldownTimer{ nullptr };
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_copyFlashTimer{ nullptr };
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_winStateSaveTimer{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_flashedBtn{ nullptr };
     std::wstring m_flashedRestoreKey;
 
@@ -641,6 +648,12 @@ private:
     bool m_windowActive = true;
     winrt::Windows::UI::Color m_lastViewportBorder{ 255, 50, 56, 68 };
     bool m_allowRealClose = false;
+    bool m_restoringWindowPlacement = false;
+    bool m_pendingMaximizeOnShow = false;
+    bool m_desiredNavPaneOpen = true;
+    bool m_navPaneStateRestored = false;
+    bool m_winStateDirty = false;
+    saeot::SettingsWindowSavedState m_trackedWinState{};
     bool m_syncingUi = true; // Stay true during InitializeComponent() so early Slider/Combo events never read unconstructed siblings!
     bool m_tuningEditUnlocked = false; // Locked by default every time Settings opens; unlocks only when user clicks Edit
     saeot::ui::UiNavPage m_currentPage = saeot::ui::UiNavPage::Rendering;

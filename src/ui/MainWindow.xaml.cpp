@@ -129,6 +129,46 @@ inline int ColorLuma(Color c) {
     return (299 * static_cast<int>(c.R) + 587 * static_cast<int>(c.G) + 114 * static_cast<int>(c.B)) / 1000;
 }
 
+inline uint32_t QueryMonitorDpiSafe(HMONITOR hMon) noexcept {
+    if (hMon) {
+        using GetDpiForMonitorFn = HRESULT (WINAPI*)(HMONITOR, int, UINT*, UINT*);
+        static GetDpiForMonitorFn pGetDpiForMonitor = []() noexcept -> GetDpiForMonitorFn {
+            HMODULE hShcore = GetModuleHandleW(L"shcore.dll");
+            if (!hShcore) hShcore = LoadLibraryW(L"shcore.dll");
+            return hShcore ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(hShcore, "GetDpiForMonitor")) : nullptr;
+        }();
+        if (pGetDpiForMonitor) {
+            UINT dpiX = 96, dpiY = 96;
+            if (SUCCEEDED(pGetDpiForMonitor(hMon, /*MDT_EFFECTIVE_DPI=*/0, &dpiX, &dpiY)) && dpiX >= 96 && dpiX <= 576) {
+                return dpiX;
+            }
+        }
+    }
+    const UINT sysDpi = GetDpiForSystem();
+    return (sysDpi >= 96 && sysDpi <= 576) ? sysDpi : 96u;
+}
+
+inline std::vector<saeot::DisplayWorkAreaInfo> EnumCurrentDisplayWorkAreas() {
+    std::vector<saeot::DisplayWorkAreaInfo> out;
+    auto enumProc = [](HMONITOR hMon, HDC, LPRECT, LPARAM lp) -> BOOL {
+        auto* vec = reinterpret_cast<std::vector<saeot::DisplayWorkAreaInfo>*>(lp);
+        MONITORINFO mi{ sizeof(mi) };
+        if (GetMonitorInfoW(hMon, &mi) && mi.rcWork.right > mi.rcWork.left && mi.rcWork.bottom > mi.rcWork.top) {
+            saeot::DisplayWorkAreaInfo info{};
+            info.left      = mi.rcWork.left;
+            info.top       = mi.rcWork.top;
+            info.right     = mi.rcWork.right;
+            info.bottom    = mi.rcWork.bottom;
+            info.dpi       = QueryMonitorDpiSafe(hMon);
+            info.isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            vec->push_back(info);
+        }
+        return TRUE;
+    };
+    EnumDisplayMonitors(nullptr, nullptr, enumProc, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
 inline Color QueryWindowsSystemAccentForSurface(bool isDark) {
     const Color base = QueryWindowsSystemAccentColor();
     try {
@@ -490,8 +530,22 @@ MainWindow::MainWindow() {
         TriggerPerfSampleAsync(/*forceRefreshProcesses=*/false, /*forceRefreshSpecs=*/false);
     });
 
+    // Debounced window placement & menu collapse state persistence timer (400ms)
+    m_winStateSaveTimer = DispatcherTimer();
+    m_winStateSaveTimer.Interval(std::chrono::milliseconds(400));
+    m_winStateSaveTimer.Tick([this](auto&&, auto&&) {
+        m_winStateSaveTimer.Stop();
+        FlushPendingWindowStateSave();
+    });
+
     // Hide instead of closing when user clicks 'X', keeping tray resident!
     AppWindow().Closing([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowClosingEventArgs const& args) {
+        if (AppWindow().IsVisible()) {
+            RecordCurrentNormalWindowBounds();
+            m_pendingMaximizeOnShow = m_trackedWinState.maximized;
+            m_winStateDirty = true;
+            FlushPendingWindowStateSave();
+        }
         if (m_allowRealClose || Backend().shuttingDownTray) {
             return;
         }
@@ -550,32 +604,80 @@ MainWindow::MainWindow() {
     // Keep sidebar version footer, admin shield, toggle switch, FontSub reboot badge & inner responsive layout
     // synchronized INSTANTLY on PaneOpening / PaneClosing / IsPaneOpenProperty (zero 1-beat animation lag!)
     if (auto nav = NavView()) {
-        nav.PaneOpening([this](NavigationView const&, IInspectable const&) {
+        nav.IsPaneOpen(m_desiredNavPaneOpen);
+        nav.PaneOpening([this](NavigationView const& sender, IInspectable const&) {
+            if (!m_navPaneStateRestored && !m_desiredNavPaneOpen) {
+                sender.IsPaneOpen(false);
+                OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
+                return;
+            }
             OnNavPaneOpenStateTransition(true);
+            if (m_navPaneStateRestored && sender.DisplayMode() == NavigationViewDisplayMode::Expanded) {
+                if (!m_desiredNavPaneOpen) {
+                    m_desiredNavPaneOpen = true;
+                    m_trackedWinState.navPaneOpen = true;
+                    ScheduleSaveWindowState();
+                }
+            }
         });
-        nav.PaneClosing([this](NavigationView const&, NavigationViewPaneClosingEventArgs const&) {
+        nav.PaneClosing([this](NavigationView const& sender, NavigationViewPaneClosingEventArgs const&) {
             OnNavPaneOpenStateTransition(false);
+            if (m_navPaneStateRestored && sender.DisplayMode() == NavigationViewDisplayMode::Expanded) {
+                if (m_desiredNavPaneOpen) {
+                    m_desiredNavPaneOpen = false;
+                    m_trackedWinState.navPaneOpen = false;
+                    ScheduleSaveWindowState();
+                }
+            }
         });
         m_navIsPaneOpenPropToken = nav.RegisterPropertyChangedCallback(
             NavigationView::IsPaneOpenProperty(),
             [weak = get_weak()](DependencyObject const& sender, DependencyProperty const&) {
                 if (auto self = weak.get()) {
                     if (auto n = sender.try_as<NavigationView>()) {
+                        if (!self->m_navPaneStateRestored && !self->m_desiredNavPaneOpen && n.IsPaneOpen()) {
+                            n.IsPaneOpen(false);
+                            self->OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
+                            return;
+                        }
                         self->OnNavPaneOpenStateTransition(n.IsPaneOpen());
                     }
                 }
             });
         m_hasNavIsPaneOpenPropToken = true;
-        nav.PaneOpened([this](NavigationView const&, IInspectable const&) {
-            OnNavPaneOpenStateTransition(true, /*isSettled=*/true);
-        });
-        nav.PaneClosed([this](NavigationView const&, IInspectable const&) {
-            OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
-        });
-        nav.DisplayModeChanged([this](NavigationView const&, NavigationViewDisplayModeChangedEventArgs const&) {
-            if (auto n = NavView()) {
-                OnNavPaneOpenStateTransition(n.IsPaneOpen(), /*isSettled=*/true);
+        nav.PaneOpened([this](NavigationView const& sender, IInspectable const&) {
+            if (!m_navPaneStateRestored && !m_desiredNavPaneOpen) {
+                sender.IsPaneOpen(false);
+                OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
+                return;
             }
+            OnNavPaneOpenStateTransition(true, /*isSettled=*/true);
+            if (m_navPaneStateRestored && sender.DisplayMode() == NavigationViewDisplayMode::Expanded) {
+                if (!m_desiredNavPaneOpen) {
+                    m_desiredNavPaneOpen = true;
+                    m_trackedWinState.navPaneOpen = true;
+                    ScheduleSaveWindowState();
+                }
+            }
+        });
+        nav.PaneClosed([this](NavigationView const& sender, IInspectable const&) {
+            OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
+            if (m_navPaneStateRestored && sender.DisplayMode() == NavigationViewDisplayMode::Expanded) {
+                if (m_desiredNavPaneOpen) {
+                    m_desiredNavPaneOpen = false;
+                    m_trackedWinState.navPaneOpen = false;
+                    ScheduleSaveWindowState();
+                }
+            }
+        });
+        nav.DisplayModeChanged([this](NavigationView const& n, NavigationViewDisplayModeChangedEventArgs const&) {
+            if (!m_navPaneStateRestored) {
+                ApplyRestoredNavPaneState();
+            } else if (!m_desiredNavPaneOpen && n.DisplayMode() == NavigationViewDisplayMode::Expanded && n.IsPaneOpen()) {
+                // Keep user's explicit collapsed preference when widening back from Compact -> Expanded
+                n.IsPaneOpen(false);
+            }
+            OnNavPaneOpenStateTransition(n.IsPaneOpen(), /*isSettled=*/true);
         });
     }
 
@@ -655,6 +757,8 @@ MainWindow::~MainWindow() {
     }
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
+    if (m_winStateSaveTimer) m_winStateSaveTimer.Stop();
+    FlushPendingWindowStateSave();
     if (m_perfTimer) m_perfTimer.Stop();
     if (m_perfWorker.joinable()) m_perfWorker.join();
     if (m_updWorker.joinable()) m_updWorker.join();
@@ -686,37 +790,209 @@ void MainWindow::ConfigureWindowChrome() {
     }
     UpdateTitleBarBrandIconForCurrentDpi();
 
-    // Responsive initial size clamped cleanly to current monitor work area
-    int targetW = 1060;
-    int targetH = 840;
-    UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
-    if (dpi == 0) dpi = 96;
-    int physW = MulDiv(targetW, static_cast<int>(dpi), 96);
-    int physH = MulDiv(targetH, static_cast<int>(dpi), 96);
-
-    UpdateMinWindowSizeForCurrentDpi();
-
-    HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
-                          : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{ sizeof(mi) };
-    if (GetMonitorInfoW(mon, &mi)) {
-        const int workW = (mi.rcWork.right - mi.rcWork.left) - 48;
-        const int workH = (mi.rcWork.bottom - mi.rcWork.top) - 48;
-        physW = std::min(physW, std::max(560, workW));
-        physH = std::min(physH, std::max(460, workH));
-        appWin.Resize({ physW, physH });
-        int cx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - physW) / 2;
-        int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
-        appWin.Move({ cx, cy });
-    } else {
-        appWin.Resize({ physW, physH });
+    // Restore saved window position, size, maximized flag & sidebar collapse state cleanly.
+    // If display topology/resolution/DPI changed so saved geometry can no longer be restored smoothly,
+    // ResolveSettingsWindowPlacement preserves navPaneOpen while fitting the window safely on screen.
+    m_trackedWinState = Backend().generalSettings.settingsWin;
+    if (GetLaunchConfig().demoShowcase) {
+        m_trackedWinState = SettingsWindowSavedState{};
     }
+    m_desiredNavPaneOpen = m_trackedWinState.navPaneOpen;
+
+    const auto monitors = EnumCurrentDisplayWorkAreas();
+    const ResolvedWindowPlacement resolved = ResolveSettingsWindowPlacement(m_trackedWinState, monitors);
+    ApplyResolvedWindowGeometry(resolved, /*allowImmediateMaximize=*/false);
 
     // Transparent caption buttons blending cleanly into Mica titlebar
     if (AppWindowTitleBar::IsCustomizationSupported()) {
         auto tb = appWin.TitleBar();
         tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+    }
+}
+
+void MainWindow::ApplyResolvedWindowGeometry(const ResolvedWindowPlacement& placement, bool allowImmediateMaximize) {
+    auto appWin = AppWindow();
+    if (!appWin) return;
+
+    m_restoringWindowPlacement = true;
+    try {
+        if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+            if (presenter.State() == OverlappedPresenterState::Maximized ||
+                presenter.State() == OverlappedPresenterState::Minimized) {
+                presenter.Restore();
+            }
+        }
+
+        const winrt::Windows::Graphics::RectInt32 targetRect{
+            placement.x, placement.y, placement.width, placement.height
+        };
+        appWin.MoveAndResize(targetRect);
+
+        // Cross-monitor DPI guard: if crossing a DPI boundary triggered WM_DPICHANGED scaling,
+        // re-apply exact target physical rect once on the destination monitor's DPI context.
+        const auto curPos = appWin.Position();
+        const auto curSz  = appWin.Size();
+        if (std::abs(curPos.X - placement.x) > 2 || std::abs(curPos.Y - placement.y) > 2 ||
+            std::abs(curSz.Width - placement.width) > 2 || std::abs(curSz.Height - placement.height) > 2) {
+            appWin.MoveAndResize(targetRect);
+        }
+
+        UpdateMinWindowSizeForCurrentDpi();
+
+        HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+        const uint32_t monDpi = QueryMonitorDpiSafe(mon);
+
+        m_trackedWinState.hasGeometry = true;
+        m_trackedWinState.x           = placement.x;
+        m_trackedWinState.y           = placement.y;
+        m_trackedWinState.width       = placement.width;
+        m_trackedWinState.height      = placement.height;
+        m_trackedWinState.dpi         = monDpi;
+        m_trackedWinState.maximized   = placement.maximized;
+        m_trackedWinState.navPaneOpen = placement.navPaneOpen;
+
+        if (placement.maximized) {
+            if (allowImmediateMaximize) {
+                if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+                    presenter.Maximize();
+                }
+                m_pendingMaximizeOnShow = false;
+            } else {
+                // Defer Maximize() until ShowAndNavigate() so a hidden tray startup never flashes visible
+                m_pendingMaximizeOnShow = true;
+            }
+        } else {
+            m_pendingMaximizeOnShow = false;
+        }
+    } catch (...) {}
+    m_restoringWindowPlacement = false;
+}
+
+void MainWindow::ApplyRestoredNavPaneState() {
+    auto nav = NavView();
+    if (!nav) return;
+    const auto dm = nav.DisplayMode();
+    if (!m_desiredNavPaneOpen) {
+        if (nav.IsPaneOpen()) {
+            nav.IsPaneOpen(false);
+        }
+        OnNavPaneOpenStateTransition(false, /*isSettled=*/true);
+    } else if (dm == NavigationViewDisplayMode::Expanded) {
+        if (!nav.IsPaneOpen()) {
+            nav.IsPaneOpen(true);
+        }
+        OnNavPaneOpenStateTransition(true, /*isSettled=*/true);
+    } else {
+        // In Compact/Minimal mode keep pane closed (do not block content with an overlay drawer on launch)
+        OnNavPaneOpenStateTransition(nav.IsPaneOpen(), /*isSettled=*/true);
+    }
+}
+
+void MainWindow::EnsureWindowVisibleOnCurrentDisplays() {
+    if (GetLaunchConfig().demoShowcase) return;
+    const auto monitors = EnumCurrentDisplayWorkAreas();
+    const ResolvedWindowPlacement resolved = ResolveSettingsWindowPlacement(m_trackedWinState, monitors);
+    if (resolved.usedSafeFallback) {
+        ApplyResolvedWindowGeometry(resolved, /*allowImmediateMaximize=*/false);
+        m_winStateDirty = true;
+        ScheduleSaveWindowState();
+    } else if (auto appWin = AppWindow()) {
+        // Ensure hidden window hasn't drifted from saved normal rect while displays changed
+        if (!m_pendingMaximizeOnShow) {
+            const auto pos = appWin.Position();
+            const auto sz  = appWin.Size();
+            if (std::abs(pos.X - resolved.x) > 2 || std::abs(pos.Y - resolved.y) > 2 ||
+                std::abs(sz.Width - resolved.width) > 2 || std::abs(sz.Height - resolved.height) > 2) {
+                ApplyResolvedWindowGeometry(resolved, /*allowImmediateMaximize=*/false);
+            }
+        }
+    }
+}
+
+void MainWindow::RecordCurrentNormalWindowBounds() {
+    if (m_restoringWindowPlacement || GetLaunchConfig().standalonePreview) return;
+    auto appWin = AppWindow();
+    if (!appWin) return;
+
+    auto presenter = appWin.Presenter().try_as<OverlappedPresenter>();
+    if (!presenter) return;
+    const auto st = presenter.State();
+    if (st == OverlappedPresenterState::Minimized) {
+        // Never overwrite saved normal bounds or maximized state with minimized off-screen coords
+        return;
+    }
+
+    HMONITOR curMon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+    const uint32_t curDpi = QueryMonitorDpiSafe(curMon);
+
+    if (st == OverlappedPresenterState::Maximized) {
+        m_trackedWinState.maximized = true;
+        // If user moved a maximized window to another monitor (e.g. Win+Shift+Arrow), re-anchor normal rect there
+        MONITORINFO mi{ sizeof(mi) };
+        if (curMon && GetMonitorInfoW(curMon, &mi)) {
+            const int32_t cx = m_trackedWinState.x + m_trackedWinState.width / 2;
+            const int32_t cy = m_trackedWinState.y + m_trackedWinState.height / 2;
+            const bool insideCurMon = m_trackedWinState.hasGeometry &&
+                cx >= mi.rcWork.left && cx <= mi.rcWork.right &&
+                cy >= mi.rcWork.top  && cy <= mi.rcWork.bottom;
+            if (!insideCurMon) {
+                DisplayWorkAreaInfo monInfo{
+                    mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom,
+                    curDpi, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0
+                };
+                const ResolvedWindowPlacement safe = detail::MakeSafeCenteredPlacement(
+                    monInfo, m_desiredNavPaneOpen, /*isFallback=*/false);
+                m_trackedWinState.hasGeometry = true;
+                m_trackedWinState.x           = safe.x;
+                m_trackedWinState.y           = safe.y;
+                m_trackedWinState.width       = safe.width;
+                m_trackedWinState.height      = safe.height;
+                m_trackedWinState.dpi         = curDpi;
+            }
+        }
+        return;
+    }
+
+    // Restored (normal) window state: capture exact virtual-screen physical pixels
+    const auto pos = appWin.Position();
+    const auto sz  = appWin.Size();
+    if (sz.Width >= 320 && sz.Height >= 240 && pos.X > -30000 && pos.Y > -30000) {
+        m_trackedWinState.hasGeometry = true;
+        m_trackedWinState.x           = pos.X;
+        m_trackedWinState.y           = pos.Y;
+        m_trackedWinState.width       = sz.Width;
+        m_trackedWinState.height      = sz.Height;
+        m_trackedWinState.dpi         = curDpi;
+        m_trackedWinState.maximized   = false;
+    }
+}
+
+void MainWindow::ScheduleSaveWindowState() {
+    if (GetLaunchConfig().standalonePreview || m_restoringWindowPlacement) return;
+    m_winStateDirty = true;
+    if (m_winStateSaveTimer) {
+        m_winStateSaveTimer.Stop();
+        m_winStateSaveTimer.Start();
+    }
+}
+
+void MainWindow::FlushPendingWindowStateSave() {
+    if (GetLaunchConfig().standalonePreview) return;
+    m_trackedWinState.navPaneOpen = m_desiredNavPaneOpen;
+    const auto& prev = Backend().generalSettings.settingsWin;
+    const bool changed =
+        prev.hasGeometry != m_trackedWinState.hasGeometry ||
+        prev.x           != m_trackedWinState.x ||
+        prev.y           != m_trackedWinState.y ||
+        prev.width       != m_trackedWinState.width ||
+        prev.height      != m_trackedWinState.height ||
+        prev.dpi         != m_trackedWinState.dpi ||
+        prev.maximized   != m_trackedWinState.maximized ||
+        prev.navPaneOpen != m_trackedWinState.navPaneOpen;
+    if (m_winStateDirty || changed) {
+        m_winStateDirty = false;
+        ActionSaveSettingsWindowState(m_trackedWinState);
     }
 }
 
@@ -1047,11 +1323,21 @@ void MainWindow::SnapNavSplitViewVisualState(bool targetOpen, bool allowHighDefe
 void MainWindow::OnNavViewLoaded(IInspectable const&, RoutedEventArgs const&) {
     DisableNavFooterScrollbars();
     WireNavSplitViewInstantSnap();
-    UpdateNavPaneFooterAndBadges();
+    if (!m_navPaneStateRestored) {
+        ApplyRestoredNavPaneState();
+    } else {
+        UpdateNavPaneFooterAndBadges();
+    }
     if (m_dispatcher) {
         m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this]() {
             DisableNavFooterScrollbars();
             WireNavSplitViewInstantSnap();
+            if (!m_navPaneStateRestored) {
+                ApplyRestoredNavPaneState();
+                if (AppWindow() && AppWindow().IsVisible()) {
+                    m_navPaneStateRestored = true;
+                }
+            }
         });
     }
 }
@@ -2234,12 +2520,37 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
     RefreshFromBackend();
 
     auto appWin = AppWindow();
+    const bool wasHidden = !appWin.IsVisible();
+    if (wasHidden) {
+        EnsureWindowVisibleOnCurrentDisplays();
+    }
     if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
         if (presenter.State() == OverlappedPresenterState::Minimized) {
             presenter.Restore();
         }
     }
     appWin.Show();
+    if (m_pendingMaximizeOnShow) {
+        m_restoringWindowPlacement = true;
+        try {
+            if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+                presenter.Maximize();
+            }
+        } catch (...) {}
+        m_pendingMaximizeOnShow = false;
+        m_restoringWindowPlacement = false;
+    }
+    if (!m_navPaneStateRestored) {
+        ApplyRestoredNavPaneState();
+        if (m_dispatcher) {
+            m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this]() {
+                if (!m_navPaneStateRestored) {
+                    ApplyRestoredNavPaneState();
+                    m_navPaneStateRestored = true;
+                }
+            });
+        }
+    }
     Activate();
     ApplyTheme(Backend().uiDarkMode);
     if (m_hwnd && IsWindow(m_hwnd)) {
@@ -2343,10 +2654,15 @@ void MainWindow::InstallDropdownDismissGuards() {
     guardScrollViewer(PageGeneral());
 
     // 3. Dismiss open dropdowns whenever the Settings window moves, resizes, or loses activation
-    //    so no popup can ever remain stranded outside the window frame.
+    //    so no popup can ever remain stranded outside the window frame, and persist window geometry.
     AppWindow().Changed([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowChangedEventArgs const& args) {
         if (args.DidPositionChange() || args.DidSizeChange()) {
             DismissAllOpenDropdowns();
+        }
+        if (!m_restoringWindowPlacement && AppWindow().IsVisible() &&
+            (args.DidPositionChange() || args.DidSizeChange() || args.DidPresenterChange())) {
+            RecordCurrentNormalWindowBounds();
+            ScheduleSaveWindowState();
         }
     });
     this->Activated([this](IInspectable const&, WindowActivatedEventArgs const& args) {
